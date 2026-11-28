@@ -187,7 +187,9 @@ engine does if the source disappears just before creation.
 
 The managed startup test covers model file edits and instruction approvals
 through CLI and WebApp chat, host access after WebApp editor saves, and
-authenticated Code terminal writes. It also checks executor recovery
+authenticated Code terminal writes. It checks two-way editing in a project
+supplied without preset ACLs and host write access to a workspace upgraded
+from a prior Linux revision. It also checks executor recovery
 through `make up` and clearing all shares without shutting down the stack.
 Stop stacks that use the fixed subnets before running the test.
 

@@ -268,10 +268,13 @@ networks. This covers `make up`, offline setup and treasury jobs, and
   (Podman 5.4.2's Docker-compatible API does not enforce
   `create_host_path: false`).
 
-Managed startup adds configured project binds only to the executor. It checks
-sources from the host before starting containers. On rootless Podman, it
-also compares the API service's filesystem view. It checks the selected
-mount sources again before creating the executor.
+Managed startup checks configured project sources from the host. On rootless
+Podman, it also compares the API service's filesystem view. On Linux, a
+networkless setup container applies sharing ACLs to the workspace and
+validated project sources. It mounts only these directories and its
+read-only setup script, and checks source identities before applying ACLs.
+Managed startup checks the project sources again before creating the executor,
+the only runtime service that mounts these projects.
 Project shares grant the executor write access to host files under the chosen
 directories. See [security considerations for shared projects](configuration.md#security-considerations-for-shared-projects).
 

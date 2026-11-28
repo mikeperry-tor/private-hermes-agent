@@ -14,6 +14,7 @@ from addressing import DEFAULT_NETWORK_PREFIX, validate_network_prefix
 from auth import validate
 from x402_treazury import Controller, operation_lock
 from provisioning import initialize_setup, ensure_research_config_dir
+import shared_permissions
 from project_mounts import (PROJECTS, SETTING, bind_sources, check_project_model, engine_views, parse_mounts,
                             overlaps, project_override, source_ids, valid_destination, validate_sources)
 
@@ -261,14 +262,20 @@ def start_stack(config, prefix, command, mounts, original_sources):
     # A changed bind-mounted credential file does not itself recreate a
     # completed container. Always apply current settings before startup.
     ensure_research_config_dir(ROOT)
-    initialize_setup(command)
+    workspace_acls = shared_permissions.enabled()
+    initialize_setup(command, workspace_acls=workspace_acls)
     model = check_bind_sources(command, ['up', '--no-deps', *selected])
-    prepare_launch(command, model)
     if mounts:
         check_project_model(model, mounts)
         for source, identity in source_ids(mounts).items():
             if identity != original_sources[source]:
                 raise ValueError(f'{SETTING} source changed before creation: {source}.')
+    if workspace_acls:
+        shared_permissions.prepare(command, model['services']['executor']['image'],
+                                   ROOT / 'data/executor/workspace', original_sources)
+        if source_ids(mounts) != original_sources:
+            raise ValueError(f'{SETTING} source changed before creation.')
+    prepare_launch(command, model)
     run(command + ['up', '-d', '--wait', '--no-deps', *infrastructure])
     executor = running_service(command, 'executor')
     attached = attached_project_mounts(executor)

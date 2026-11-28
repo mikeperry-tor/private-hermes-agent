@@ -72,6 +72,7 @@ services:
       TEEP_INSTALL_MODEL: ${TEEP_INSTALL_MODEL:-}
       TEEP_ENABLED: ${TEEP_ENABLED-true}
       WEBAPP_EXTERNAL_CONTENT: ${WEBAPP_EXTERNAL_CONTENT-tor_proxied}
+      PRIVATE_HERMES_WORKSPACE_ACLS: ${PRIVATE_HERMES_WORKSPACE_ACLS:-0}
       HERMES_HOME: /opt/data
       # Root provisioning must never execute tools from the writable profile.
       PATH: /opt/hermes/bin:/opt/hermes/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

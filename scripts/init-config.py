@@ -27,7 +27,8 @@ def initialize(root, wallet_only=False):
     if not target.is_file():
         raise SystemExit('config/network/mcp-allowlist.json must be a file')
     ensure_research_config_dir(root)
-    initialize_storage(root / 'data', paths=('tor',) if wallet_only else None)
+    initialize_storage(root / 'data', paths=('tor',) if wallet_only else None,
+                       host_workspace=sys.platform == 'linux')
     if not wallet_only:
         initialize_credentials(root)
 

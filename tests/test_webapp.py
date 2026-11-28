@@ -156,8 +156,9 @@ class ShutdownTests(unittest.TestCase):
                 events = []
                 run.side_effect = lambda command, **kwargs: events.append(command)
                 seed.side_effect = lambda *args: events.append(['ensure-config-dir'])
-                provision.side_effect = lambda command: events.append(['offline-setup'])
-                with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}):
+                provision.side_effect = lambda *args, **kwargs: events.append(['offline-setup'])
+                with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}), \
+                        patch.object(stack.shared_permissions, 'enabled', return_value=False):
                     stack.main()
                 commands = [call.args[0] for call in run.call_args_list]
                 provision.assert_called_once()

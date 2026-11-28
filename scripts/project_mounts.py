@@ -486,16 +486,26 @@ def project_override(mounts, root):
     if not mounts:
         yield ()
         return
-    volumes = [{'type': 'bind', 'source': str(source).replace('$', '$$'),
-                'target': str(target).replace('$', '$$'),
-                'bind': {'create_host_path': False, 'recursive': 'disabled'}} for target, source in mounts.items()]
+    volumes = [nonrecursive_bind(source, target) for target, source in mounts.items()]
+    model = {'services': {'executor': {'restart': 'no', 'volumes': volumes}}}
+    with mount_override(model, root) as path:
+        yield (str(path),)
+
+
+def nonrecursive_bind(source, target):
+    return {'type': 'bind', 'source': str(source).replace('$', '$$'),
+            'target': str(target).replace('$', '$$'),
+            'bind': {'create_host_path': False, 'recursive': 'disabled'}}
+
+
+@contextmanager
+def mount_override(model, root):
     with tempfile.TemporaryDirectory(prefix='.executor-projects-', dir=root) as directory:
-        path = Path(directory) / 'projects.json'
+        path = Path(directory) / 'mounts.json'
         # Compose parses the overlay as YAML, which rejects JSON surrogate pairs.
-        model = {'services': {'executor': {'restart': 'no', 'volumes': volumes}}}
         escapes = {ord(char): f'\\u{ord(char):04x}' for char in '\u2028\u2029\ufffe\uffff'}
         path.write_text(json.dumps(model, ensure_ascii=False).translate(escapes), encoding='utf-8')
-        yield (str(path),)
+        yield path
 
 
 def check_project_model(model, mounts):

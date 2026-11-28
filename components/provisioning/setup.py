@@ -9,7 +9,7 @@ COMPONENTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(COMPONENTS / 'network'))
 sys.path.insert(0, str(COMPONENTS / 'webapp'))
 sys.path.insert(0, str(COMPONENTS / 'x402_treazury'))
-from storage import prepare, verify_filesystem
+from storage import LAYOUT, WORKSPACE, prepare, verify_filesystem
 from bootstrap import initialize
 from registration import configure
 
@@ -35,7 +35,9 @@ def main():
     if args.action == 'mcp':
         print(json.dumps(configure(args.mode, HERMES, DATA / 'x402_treazury-auth')))
         return
-    prepare(DATA, HERMES, WALLET)
+    paths = [path for path in LAYOUT if path != WORKSPACE] if args.action == 'storage' else None
+    prepare(DATA, HERMES, WALLET, paths=paths,
+            host_workspace=os.environ.get('PRIVATE_HERMES_WORKSPACE_ACLS') == '1')
     if args.action == 'init':
         initialize(DATA, HERMES, COMPONENTS / 'hermes/config.example.yaml',
                    Path('/run/webapp/auth.json'), os.environ['WEBAPP_USERNAME'])

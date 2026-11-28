@@ -22,9 +22,10 @@ def setup_container(command):
     return subprocess.check_output([*command, 'ps', '-a', '-q', 'setup'], cwd=ROOT, text=True).strip()
 
 
-def initialize_setup(command):
+def initialize_setup(command, *, workspace_acls=False):
     # --wait expects a running/healthy service and can reject a successfully
     # exited one-shot. Wait for this container's exit status explicitly instead.
+    command = ['env', f'PRIVATE_HERMES_WORKSPACE_ACLS={int(workspace_acls)}', *command]
     check_bind_sources(command, ['up', '--no-deps', 'setup'])
     subprocess.run([*command, 'up', '-d', '--no-deps', '--force-recreate', 'setup'], cwd=ROOT, check=True)
     identifier = setup_container(command)

@@ -19,19 +19,20 @@ LAYOUT = {
     'tor': (101, 102, 0o700),
     'tailscale': (0, 0, 0o700),
 }
+WORKSPACE = 'executor/workspace'
 
 
-def directory(path, create=False):
+def directory(path, create=False, mode=0o700):
     if create:
         try:
-            path.mkdir(mode=0o700)
+            path.mkdir(mode=mode)
         except FileExistsError:
             pass
     if not stat.S_ISDIR(path.lstat().st_mode):
         raise ValueError(f'Persistent storage path must be a directory, not a symlink: {path}')
 
 
-def initialize(root, ownership=False, paths=None):
+def initialize(root, ownership=False, paths=None, *, host_workspace=False):
     root = Path(root)
     directory(root, create=not ownership)
     # This parent remains host-owned, protecting leaves whose application needs
@@ -42,8 +43,9 @@ def initialize(root, ownership=False, paths=None):
         leaf = root
         for part in Path(relative).parts:
             leaf /= part
-            directory(leaf, create=not ownership)
-        if ownership:
+            creation_mode = 0o777 if host_workspace and leaf == root / WORKSPACE else 0o700
+            directory(leaf, create=not ownership, mode=creation_mode)
+        if ownership and (relative != WORKSPACE or not host_workspace):
             current = leaf.stat()
             if (current.st_uid, current.st_gid) != (uid, gid):
                 os.chown(leaf, uid, gid, follow_symlinks=False)
@@ -83,8 +85,8 @@ def initialize_volume(root, uid, gid, mode):
     root.chmod(mode)
 
 
-def prepare(root, hermes, wallet):
-    initialize(root, ownership=True)
+def prepare(root, hermes, wallet, *, host_workspace=False, paths=None):
+    initialize(root, ownership=True, paths=paths, host_workspace=host_workspace)
     initialize_volume(hermes, 10000, 10000, 0o755)
     initialize_volume(wallet, 10003, 10003, 0o700)
     print('Persistent bind directories and database volumes prepared; existing files were not changed.')

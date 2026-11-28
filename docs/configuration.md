@@ -74,7 +74,7 @@ Offline maintenance jobs use minimal mounts and have no network access (except
 | --- | --- |
 | `setup` | Full stack provisioning. Shares `<COMPOSE_PROJECT_NAME>-agent:local` with read-only root, no network, and `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Mounts persistent directories, `hermes-data`, and `x402_treazury-data` for ownership and lock checks, without running the wallet CLI. |
 | `hermes-config` | Runs the Hermes configuration CLI as UID/GID 10000 with only `hermes-data` mounted and no startup validation. Repairs incompatible settings without touching webapp credentials, executor paths, or wallet state. |
-| `setup-storage` | Prepares the full storage layout and runs named-volume filesystem lock probes. |
+| `setup-storage` | Prepares storage outside the executor workspace and runs named-volume filesystem lock probes. |
 | `mcp-config` | Publishes the MCP bearer token and Hermes registrations using `hermes-data` and `data/x402_treazury-auth/` (no webapp credentials or wallet mounts). Disconnection runs as UID 10000 via `hermes-config` so missing auth paths never block removal. |
 | `x402_treazury-inspect` | Reads wallet state using only `x402_treazury-data` (no serving policy bind mount). |
 | `x402_treazury-admin` | Runs offline, policy-aware treasury administration (`config show`, `wallet preview`, `wallet rename`). |
@@ -244,7 +244,6 @@ network namespace owner also needs recovery, follow the
 
 ### Shared project filesystem permissions
 
-Setup leaves project ownership, labels, modes, and ACLs under your control.
 `make up` gives the SSH file tools and WebApp editor write roots at
 `/workspace` and the applied project destinations. The runner needs write
 access to the file and its containing directory. The file tools keep
@@ -256,32 +255,31 @@ instruction-file approvals and credential denials within shared projects.
 | Native Docker on Linux | Use the standard local Docker socket and direct UID mapping. The host sees `runner` as UID `10000`. |
 | Rootless Podman on Linux | Use the local user API socket and default user namespace. The host sees `runner` as a subordinate UID. |
 
-Check `ls -ldn` in the executor to see how the mounted project appears to
-`runner`. On Linux, set `runner_uid=10000` for native Docker. For rootless
-Podman, derive the host ID from the default namespace:
+With native Docker or rootless Podman on Linux, `make up` adds missing POSIX
+ACL entries for the host user and the executor in the built-in workspace and
+configured projects, including during an upgrade. Use an ACL-capable ext4,
+XFS, or Btrfs filesystem mounted at its filesystem root for extra projects.
+The host user needs to list and traverse each project directory so startup
+can validate the source. On macOS, Docker Desktop handles file sharing.
 
-```sh
-runner_uid=$(podman unshare awk '$1 <= 10000 && 10000 < $1 + $3 { print $2 + 10000 - $1 }' /proc/self/uid_map)
-test -n "$runner_uid"
-```
+Startup preserves ownership and adds access for the other writer to files
+and directories owned by either writer. It uses the owner's read, write,
+and execute permissions for the new grant and preserves existing effective
+access for other ACL entries. Startup keeps existing grants for the two
+writers and skips owner-only descendants, descendants owned by other
+accounts, files with multiple hard links, symlinks, and special files.
+If another account owns a share root, startup checks eligible children
+without changing the root's ACLs. It preserves
+broader group and other access and keeps setgid on entries whose group
+rootless Podman cannot map. Startup reports the path and stops if a
+required ACL update fails, for example on a filesystem without POSIX ACLs.
+Correct the problem and rerun `make up`.
 
-On Linux, use an ACL-capable ext4, XFS, or Btrfs filesystem mounted at its
-filesystem root. Install the host ACL utilities if needed. Grant access to
-the directories and files you intend to share. This example grants access
-to one directory and one existing file:
-
-```sh
-host_uid=$(id -u)
-project=/home/me/my-app
-setfacl -m "u:${runner_uid}:rwx,d:u:${runner_uid}:rwx,d:u:${host_uid}:rwx" "$project"
-setfacl -m "u:${runner_uid}:rw" "$project/notes.md"
-```
-
-Repeat the directory step for existing subdirectories that both users
-should write to. New files inherit the destination directory's default ACL.
-A tool that creates private files with mode `0600` can keep the other writer
-out. The host user also needs permission to list and traverse each directory
-for the startup scan to complete.
+Default ACLs grant both writers access to new entries, subject to the
+creation mode. Linux uses these ACLs in place of the process umask for new
+entries. A file created explicitly with mode `0600` stays private.
+ACLs remain on disk after `make down` or removal from
+`CODE_EXECUTOR_BIND_MOUNTS`. Use `getfacl` on the host to inspect them.
 
 The SSH file tools and WebApp editor replace changed files atomically.
 Replacement can change ownership to the runner. On Linux, Hermes preserves
@@ -619,10 +617,12 @@ review the [risks of opening executor-written files](#security-considerations-fo
 | `data/tailscale/` | Optional Tailscale Funnel enrollment and node identity |
 | `config/x402_treazury/` | Optional opt-in research desk policy (`research_desk.toml`), base snapshot (`.research_desk.toml.base`), and any reset backups |
 
-`make init` creates missing directories without overwriting files. Before
-services start, `setup` sets the declared leaf-directory ownership and modes
-without recursively changing existing files; restore backups with ownership and
-permissions intact.
+`make init` creates missing directories without overwriting files. On Linux,
+it creates a new executor workspace as the host user with that user's
+umask. On native Docker and rootless Podman, `make up` preserves workspace
+ownership and [sets sharing ACLs](#shared-project-filesystem-permissions).
+Offline setup sets ownership and modes on service directories. Restore
+backups with ownership and permissions intact.
 
 - The `data/` parent directory has mode `0700`. Only offline `setup`,
   `setup-storage`, and `mcp-config` mount the whole `data/` parent; runtime
@@ -689,7 +689,6 @@ A complete backup covers:
 
 Back up the host sources listed in `CODE_EXECUTOR_BIND_MOUNTS` separately.
 Their files live outside the stack's `data/` directory and named volumes.
-Preserve any filesystem ACLs you use for two-way editing on Linux.
 
 Protect all of these artifacts as secrets: `.env` holds provider API keys and
 optional Tailscale keys, `data/tor/onion-service/` holds the onion identity
@@ -713,13 +712,15 @@ includes that key).
   `<COMPOSE_PROJECT_NAME>_x402_treazury-data`); changing `COMPOSE_PROJECT_NAME`
   on an initialized instance detaches it from its existing volumes and creates a
   separate volume set.
-- **Preserve ownership and modes:** Do not loosen private directory or wallet
-  permissions so host tools can read them. On Linux, use privileged access or a
-  container helper for service-owned files. On rootless Podman, files under
-  `data/` belong to subordinate UIDs; copy them inside the user namespace:
+- **Preserve ownership, modes, and ACLs:** Use privileged access or a
+  container helper for service-owned files on Linux. Keep private directory
+  and wallet permissions intact. Preserve access and
+  default ACLs for the built-in workspace and project shares. With GNU tar,
+  pass `--acls` on both backup and restore. On rootless Podman, copy files
+  under `data/` inside the user namespace to retain subordinate UIDs:
 
   ```sh
-  podman unshare tar -C data -cpf backup.tar .
+  podman unshare tar --acls -C data -cpf backup.tar .
   ```
 
 - **Exclude runtime IPC:** The Tor socket volume and the project-root

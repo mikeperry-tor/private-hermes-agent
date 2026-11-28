@@ -306,8 +306,10 @@ write and patch project files, and you can save them in the WebApp editor.
 Model edits to non-instruction files proceed without an approval prompt when
 the runner has write access. The agent requests approval before editing an
 instruction file such as `AGENTS.md`.
-See [shared project setup](docs/configuration.md#shared-project-setup) for
-applying changes and removing shares.
+On native Docker and rootless Podman on Linux, `make up` prepares permission
+grants for the host user and executor. See
+[shared project setup](docs/configuration.md#shared-project-setup) for applying
+changes, filesystem requirements, and removing shares.
 
 Share only folders whose contents the agent and any software it runs may
 read, change, or delete. Keep credentials outside shared folders and include

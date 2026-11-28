@@ -141,7 +141,9 @@ def managed_probe(scratch, backend, variant, prior, browser):
     (read_only / 'file.txt').chmod(0o444)
     read_only.chmod(0o555)
     nested = scratch / 'second project'
-    prepare_fixture(nested, uid)
+    nested.mkdir()
+    (nested / 'host.txt').write_text('host')
+    (nested / 'host.txt').chmod(0o644)
     current = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     extract_revision(checkout, prior or current)
     project = 'hermes-project-test-' + uuid.uuid4().hex[:10]
@@ -378,6 +380,14 @@ assert decide(False) and not undecided()
         if prior:
             assert before == identities()
             ssh('test "$(cat /workspace/prior-work)" = preserved; test "$(cat ~/prior-home)" = preserved')
+            if sys.platform == 'linux':
+                with (checkout / 'data/executor/workspace/prior-work').open('a') as file:
+                    file.write(' and editable from the host')
+        target = shlex.quote(POLICY_TARGET)
+        ssh(f"cd {target}; printf ' runner' >> host.txt; printf runner > runner.txt")
+        assert (nested / 'host.txt').read_text() == 'host runner'
+        (nested / 'runner.txt').write_text('host edit')
+        ssh(f'cd {target}; test "$(cat runner.txt)" = "host edit"')
         two_way_writes(source, uid, ssh, target=TARGET)
 
         # These use Hermes's SSH-backed tools, in addition to direct authenticated SSH.

@@ -438,6 +438,7 @@ class ProjectMountTests(unittest.TestCase):
                 {'type': 'bind', 'source': str(source), 'target': str(target),
                  'bind': {'create_host_path': False}}]}}}
             patches.enter_context(patch.object(stack, 'ROOT', root))
+            patches.enter_context(patch.object(stack.shared_permissions, 'enabled', return_value=False))
             for name in ('require_same_project_mounts', 'run_preflight', 'validate', 'render',
                          'stop_funnel', 'ensure_research_config_dir',
                          'initialize_setup', 'prepare_launch', 'compose'):
