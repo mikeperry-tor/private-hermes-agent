@@ -47,7 +47,8 @@ def main():
         'src/app/session/hooks/use-message-stream/gateway-event/server-requests.test.ts',
         'src/store/gateway.test.ts',
         'src/hooks/use-media-image.test.tsx', 'src/lib/media.remote.test.ts',
-        'src/app/chat/right-rail/preview-pane.test.tsx')
+        'src/app/chat/right-rail/preview-pane.test.tsx',
+        'src/components/assistant-ui/tool/fallback.test.ts')
     print('PASS: full renderer TypeScript check and focused media, preview, and terminal tests')
 
 

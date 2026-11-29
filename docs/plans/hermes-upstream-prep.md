@@ -103,6 +103,15 @@ Update this table in place as each phase and branch completes.
   opens upstream PRs starting with Wave 1 (`W1-1` first for contributor email
   mapping, then `W1-2` through `W1-5`), following
   [Section 2](#2-upstream-submission-and-merge-order-checklist).
+- Standalone downstream candidate held back from Waves 1-3:
+  `components/hermes/patches/0013-mcp-unwrap-result.patch` (unwrapping plain
+  model-facing MCP `tools/call` results, out-of-band MCP handler error tracking,
+  disabling prose and shape failure heuristics for MCP tools, and pretty-printing
+  JSON lines inside multi-block or `<untrusted_tool_result>` outputs in WebApp
+  Technical mode) stays as a standalone downstream patch so stack users can
+  exercise it before deciding on an upstream PR. If upstreamed later, update
+  upstream `tests/tools/test_mcp_structured_content.py` (which currently asserts
+  the `{"result": ...}` wrapper on `native_images=True` handlers).
 
 ## 1. Branches to submit
 
