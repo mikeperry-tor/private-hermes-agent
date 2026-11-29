@@ -81,12 +81,13 @@ This keeps research tools available without relying on direct website browsing.
 Funding swaps use Zcash, unique shielded refund addresses, and isolated Tor
 circuits. The main remaining funding linkability is correlation by timing and
 amount among Near Intents Base USDC swaps when overall swap volume is low.
-`x402_treazury` reduces this by varying swap sizes, rotating early before a
-wallet runs dry, and staggering background refill delays across two tiers: a
-randomized 30 seconds to 48 hours while a group still has a healthy active
-wallet or funded reserve, shortened to 30-120 seconds when a group runs low or a
-deferred group needs its first wallet. Keeping the stack running between
-sessions lets those background refill delays finish.
+`x402_treazury` reduces this by varying swap sizes, rotating early at a
+randomized 25%-50% threshold of initial credit before a wallet runs dry, and
+staggering background refill delays across three tiers: 30 seconds to 48 hours
+while a group still has a healthy active wallet or funded reserve, 30 seconds
+to 2 hours when an uncredited deferred group needs its first wallet, and
+30-120 seconds when a group runs low without a funded reserve. Keeping the
+stack running between sessions lets those background refill delays finish.
 
 To reduce content linkability within a single wallet, `x402_treazury` sizes
 small USDC wallets automatically based on each group's per-call payment cap (up
