@@ -541,6 +541,13 @@ on an initialized instance: named volumes (`<COMPOSE_PROJECT_NAME>_hermes-data`
 and `<COMPOSE_PROJECT_NAME>_x402_treazury-data`) are scoped to the project name.
 See [configuration and backups](docs/configuration.md) for full details.
 
+For lighter-weight separation among trusted contacts (such as separate
+messaging bots without separate checkouts), one instance can serve multiple
+named profiles through Hermes's multiplexed gateway. Named profiles share the
+same `hermes` container, `hermes-data` volume, and executor; see
+[messaging connectors and named profiles](docs/configuration.md#messaging-connectors-and-named-profiles)
+for supported connector types, per-profile caveats, and isolation limits.
+
 ## Service hardening
 
 Private Hermes adds substantially stronger containment than the

@@ -797,6 +797,70 @@ unless required; servers that need Internet access should get a separate
 reviewed Tor route. The twelve `x402_treazury` endpoints activate automatically
 after preparation and do not use this file.
 
+## Messaging connectors and named profiles
+
+Hermes bundles messaging platform adapters (such as Telegram, Discord, Slack,
+Matrix, Signal, and SimpleX) that run inside the `hermes` gateway container.
+
+### Messaging connectors
+
+- **Direct outbound connectors:** Platforms that connect directly outbound from
+  Hermes to remote servers (such as Telegram long-polling, Discord Gateway
+  WebSockets, Slack Socket Mode, and Matrix sync) route over the transparent
+  Tor gateway with no ingress changes.
+- **Daemon-backed connectors:** Adapters that talk to a separate local daemon
+  (such as Signal via `signal-cli` or SimpleX via `simplex-chat`) are not
+  bundled with their external daemons. When you run those daemons on the
+  container engine host or LAN, allowlist their endpoints with the
+  [local integration settings](#local-inference-and-http-mcp).
+- **Inbound webhook and TCP callback connectors:** Platforms that require
+  inbound TCP connections or HTTP callbacks (such as BlueBubbles, WhatsApp
+  Cloud, Twilio SMS, or LINE) are not currently exposed because `agent-net`
+  accepts inbound connections only from HAProxy to the authenticated WebApp.
+  Planned support for allowlisting host-loopback TCP ingress ports for local
+  integrations (such as BlueBubbles on the container engine host) is tracked in
+  [host-only TCP ingress](plans/host-tcp-ingress.md). Remote public webhook
+  callbacks remain outside that plan's scope.
+
+### Named profiles on the multiplexed gateway
+
+The `hermes` service runs `hermes gateway run`, which multiplexes the default
+profile and named profiles under `/opt/data/profiles/<name>/` in one gateway
+process (`gateway.multiplex_profiles: true` by default in upstream Hermes).
+Each named profile keeps its own `config.yaml`, `.env`, `SOUL.md`, `state.db`,
+memories, skills, and cron jobs, and can use its own messaging bot token and
+user allowlist.
+
+Private Hermes applies these deployment rules and limits across named profiles:
+
+- **Managed policy applies container-wide:** `/etc/hermes/config.yaml` and
+  `/etc/hermes/.env` apply to every profile, so all profiles inherit SSH
+  executor routing, `ssh_workspace_roots`, `bot_desktop.executor_only: true`,
+  `cron.ssh_scripts_base: /workspace/cron`, managed `tools.disabled`
+  restrictions, sandboxed browser settings, and cleared proxy environment
+  variables. A named profile cannot override `terminal.backend` back to
+  `local`.
+- **Default-profile-only provisioning:** Offline setup writes and updates
+  `providers.teep.base_url` (`http://<NETWORK_PREFIX>.83.3:8337/v1`) only in
+  the default profile (`/opt/data/config.yaml`). Copy the `providers.teep`
+  block into a named profile's `config.yaml` if it was not inherited at
+  creation time and the profile uses Teep, and update that address manually if
+  you later change `NETWORK_PREFIX`.
+- **`x402_treazury` stays on the default profile:** Offline setup writes
+  `x402_treazury` MCP server entries and `X402_TREAZURY_MCP_TOKEN` only to the
+  default profile. Creating a named profile without `--clone` omits the
+  `mcp_servers` entries, and passing `--no-credentials` also keeps
+  `X402_TREAZURY_MCP_TOKEN` out of the new profile's `.env`.
+- **Restricting executor tools per profile:** To stop a named profile from
+  calling the shared SSH executor, disable executor-backed toolsets under
+  `agent.disabled_toolsets` in that profile's `config.yaml` (for example,
+  `terminal`, `code_execution`, `file`, `browser`, and `computer_use`).
+- **Isolation limits:** All profiles in one instance share UID `10000`, the
+  `hermes-data` volume, and the same executor container, so named profiles are
+  an operational boundary rather than a hard security boundary. For hard
+  multi-user isolation, run separate instances (see
+  [Running multiple instances](../README.md#running-multiple-instances)).
+
 ## WebApp terminal environment
 
 `WEBAPP_TERMINAL_ENVIRONMENT` controls the WebApp terminal and `!command` in
