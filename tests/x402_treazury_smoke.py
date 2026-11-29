@@ -30,14 +30,14 @@ def run_suite():
                                                   'deferred_groups': ['personal', 'health', 'financial']}
         assert set(production['wallets']) == {'general', 'personal', 'health', 'financial'}
         for wallet, names in {
-            'general': ('toolbox', 'web', 'science', 'shopping', 'world'),
-            'personal': ('social', 'property', 'travel'),
+            'general': ('toolbox', 'web', 'science', 'shopping'),
+            'personal': ('world', 'social', 'property', 'travel'),
             'health': ('health',),
             'financial': ('business', 'finance', 'security'),
         }.items():
             assert all(production['servers'][name]['wallet'] == wallet for name in names)
         identity = json.loads(subprocess.check_output(command + ['build-info'], text=True))
-        assert identity['source_revision'] == 'f27c89cadc6f8000e30ef613474dae18bb55c6d1'
+        assert identity['source_revision'] == '464998f7734e67749cb50f9dbf16ba8c480b35ee'
         assert identity['source_dirty'] is False
         gate = subprocess.run([*engine_command(), 'run', '--rm', '--network', 'none', '--entrypoint', 'python3',
                                'private-hermes-x402-treazury-test-x402_treazury:local', '-c',

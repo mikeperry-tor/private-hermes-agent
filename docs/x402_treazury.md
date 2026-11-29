@@ -39,7 +39,7 @@ staged wallet preparation; Hermes and its WebApp work normally beforehand.
 | `x402_treazury_web` | 3011 | `general` |
 | `x402_treazury_science` | 3012 | `general` |
 | `x402_treazury_shopping` | 3013 | `general` |
-| `x402_treazury_world` | 3014 | `general` |
+| `x402_treazury_world` | 3014 | `personal` |
 | `x402_treazury_social` | 3015 | `personal` |
 | `x402_treazury_property` | 3016 | `personal` |
 | `x402_treazury_travel` | 3017 | `personal` |
@@ -60,11 +60,11 @@ New Hermes profiles disable Hermes Tool Search while keeping
 ### Upstream pin and deferred funding policy
 
 The image builds unmodified upstream commit
-`f27c89cadc6f8000e30ef613474dae18bb55c6d1` (Rust 1.99.1, locked dependencies).
+`464998f7734e67749cb50f9dbf16ba8c480b35ee` (Rust 1.99.1, locked dependencies).
 The wrapper overrides only the Tor SOCKS socket path, persistent state path, and
 HTTP `Host` allowlists; wallet groups, rotation, funding, payment caps, and tool
 lists follow upstream policy
-([upstream wallet rotation guide](https://github.com/mikeperry-tor/x402_treazury/blob/f27c89cadc6f8000e30ef613474dae18bb55c6d1/docs/wallet-rotation.md)).
+([upstream wallet rotation guide](https://github.com/mikeperry-tor/x402_treazury/blob/464998f7734e67749cb50f9dbf16ba8c480b35ee/docs/wallet-rotation.md)).
 
 The packaged `research_desk.toml` sets `[wallet_bootstrap]` with
 `bootstrap_group = "general"` and
@@ -73,21 +73,23 @@ The packaged `research_desk.toml` sets `[wallet_bootstrap]` with
 - **Initial funding and reserve sizing:** `make x402_treazury-prepare` funds
   only `general`'s initial small reserve (plus Zcash and bridge fees). Each
   group uses automatic small reserve sizing: the target starts at the group's
-  per-call payment cap ($1.00 for `general`, `personal`, and `financial`;
-  $0.50 for `health`) or the current bridge minimum if higher, and draws
-  randomly up to twice that floor, capped at $3.00. Allow up to $3 nominal
-  per small wallet, plus Zcash fees, bridge costs, relay payments, and later
-  replacements.
+  per-call payment cap ($0.25 for `general` and `health`; $1.00 for `personal`
+  and `financial`) or the current bridge minimum if higher, and draws randomly
+  up to twice that floor, capped at $3.00. Keeping `general` (the shared
+  bootstrap group) and `health` at a $0.25 cap gives them smaller reserve
+  targets and faster wallet rotation to reduce content linkability within a
+  wallet. Allow up to $3 nominal per small wallet, plus Zcash fees, bridge
+  costs, relay payments, and later replacements.
 - **Deferred group activation and refill delays:** Until a deferred group
   receives its first positive credit, its API calls use `general`'s payer and
-  $1 cap (including `health` calls). The first validated API call in a
-  deferred group (even a free response or cache hit) triggers funding on the
-  urgent refill tier (an independent 30-120-second wait). Once funded, future
-  calls permanently use that group's own payer and cap ($0.50 for `health`),
-  even if later depleted. During ongoing serving, groups with a healthy active
-  wallet or funded reserve schedule replacement swaps on the lazy tier (30
-  seconds to 48 hours), shortening to 30-120 seconds when a group runs low.
-  Restarting `x402_treazury` re-schedules pending refill delays.
+  $0.25 cap. The first validated API call in a deferred group (even a free
+  response or cache hit) triggers funding on the urgent refill tier (an
+  independent 30-120-second wait). Once funded, future calls permanently use
+  that group's own payer and cap ($1.00 for `personal` and `financial`; $0.25
+  for `health`), even if later depleted. During ongoing serving, groups with a
+  healthy active wallet or funded reserve schedule replacement swaps on the
+  lazy tier (30 seconds to 48 hours), shortening to 30-120 seconds when a group
+  runs low. Restarting `x402_treazury` re-schedules pending refill delays.
 - **Metadata relays:** Paid metadata relays for catalogs, pricing, help, and
   discovery always pay from `general` under this policy (overriding
   `relay_fallback.wallet`) and do not trigger deferred group funding.
@@ -231,7 +233,7 @@ Renaming preserves the group's UUID, payer keys, funds, history, and pending
 work (as well as its historical payer correlation). The destination name must be
 unused. Changing the name only in TOML creates a brand-new empty group on
 startup and leaves the old group's funds unused. See the
-[upstream wallet rename guide](https://github.com/mikeperry-tor/x402_treazury/blob/f27c89cadc6f8000e30ef613474dae18bb55c6d1/docs/wallet-cli.md#rename-a-managed-wallet-group).
+[upstream wallet rename guide](https://github.com/mikeperry-tor/x402_treazury/blob/464998f7734e67749cb50f9dbf16ba8c480b35ee/docs/wallet-cli.md#rename-a-managed-wallet-group).
 
 ## Create the wallet and deposit when ready
 
@@ -273,7 +275,7 @@ python3 scripts/stack.py compose run --rm --no-deps --entrypoint /usr/local/bin/
 ```
 
 See the
-[upstream wallet CLI guide](https://github.com/mikeperry-tor/x402_treazury/blob/f27c89cadc6f8000e30ef613474dae18bb55c6d1/docs/wallet-cli.md)
+[upstream wallet CLI guide](https://github.com/mikeperry-tor/x402_treazury/blob/464998f7734e67749cb50f9dbf16ba8c480b35ee/docs/wallet-cli.md)
 for `wallet preview` and `wallet rename` constraints.
 
 ## Prepare and connect research tools
