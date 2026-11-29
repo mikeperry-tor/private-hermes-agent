@@ -80,13 +80,20 @@ This keeps research tools available without relying on direct website browsing.
 
 Funding swaps use Zcash, unique shielded refund addresses, and isolated Tor
 circuits. The main remaining funding linkability is correlation by timing and
-amount among Near Intents Base USDC swaps, because closely spaced swaps are
-easier to correlate. `x402_treazury` schedules swaps early to decouple their
-execution from prior transactions, though unlinkability still depends on overall
-Near Intents Base USDC swap volume during your usage. After an initial single
-bootstrap wallet phase, the provided configuration uses four distinct sets of
-rotating USDC wallets assigned by x402 API endpoint topic, and these wallets
-rotate independently.
+amount among Near Intents Base USDC swaps when overall swap volume is low.
+`x402_treazury` reduces this by varying swap sizes, rotating early before a
+wallet runs dry, and staggering background refill delays across two tiers: a
+randomized 30 seconds to 48 hours while a group still has a healthy active
+wallet or funded reserve, shortened to 30-120 seconds when a group runs low or a
+deferred group needs its first wallet. Keeping the stack running between
+sessions lets those background refill delays finish.
+
+To reduce content linkability within a single wallet, `x402_treazury` sizes
+small USDC wallets automatically based on each group's per-call payment cap (up
+to $3, adjusted for the current bridge minimum) so wallets hold smaller balances
+and rotate more often. After an initial single bootstrap wallet phase, the
+provided configuration separates APIs into four independent wallet groups by
+topic so unrelated research does not share a wallet.
 
 ## Prerequisites
 
@@ -216,20 +223,22 @@ make x402_treazury-init
 
 The packaged `research_desk.toml` configuration inside the `x402_treazury` image
 defines 12 MCP endpoints organized by topic, automatically connected to your
-Hermes Agent. Funding this wallet with $5 worth of ZEC enables all endpoints
-sharing a pair of ~$2.50 USDC wallets.
+Hermes Agent. Funding this wallet with $5 worth of ZEC covers the initial
+bootstrap wallet and fees, enabling all 12 endpoints right away while sharing
+the `general` group's wallet and payment cap.
 
-This gets you started, while adding $20 worth of ZEC improves privacy: the 12
-MCP endpoints split across four independent wallet groups after your agent uses
-an API from each group for the first time, avoiding linking research across
-broad topic areas.
+This gets you started, while adding around $20 worth of ZEC supports sustained
+use with better privacy: the 12 MCP endpoints split across four independent
+wallet groups after your agent uses an API from each group for the first time,
+avoiding linking research across broad topic areas.
 
 You can still start with $5 worth of ZEC to try it out and add more ZEC to the
-agent's shielded wallet at any time; the four isolated wallet groups are created
+agent's shielded wallet at any time; the four isolated wallet groups are funded
 as you use those topics.
 
-USDC wallet addresses also rotate to reduce long-term linkability of your
-research over time. See the
+USDC wallets are automatically sized from each group's per-call payment cap (up
+to $3) and rotate early with staggered background refill delays to reduce
+linkability over time. See the
 [x402_treazury README](https://github.com/mikeperry-tor/x402_treazury/#how-it-works)
 for details on this process and its privacy properties.
 

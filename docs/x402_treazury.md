@@ -12,10 +12,16 @@ payer identity, reducing wallet and network linkability across API calls.
 - **Funding privacy:** Funding swaps run over isolated Tor circuits using Zcash
   with a unique shielded refund address per swap. The main remaining funding
   linkability is correlation by timing and amount against overall Near Intents
-  ZEC-to-Base USDC swap volume; closely spaced swaps are easier to correlate.
-  Deferred first-use funding spreads initial swaps out, though calls made before
-  a group's first funding share the `general` payer and later separation cannot
-  undo earlier links.
+  ZEC-to-Base USDC swap volume when volume is low. To reduce linkability within
+  a wallet, `x402_treazury` sizes small swaps automatically from each group's
+  per-call payment cap (up to $3, adjusted for the current bridge minimum) and
+  rotates early before the active wallet runs dry. To reduce timing linkability
+  across swaps, it staggers background refill delays across two tiers: 30
+  seconds to 48 hours while a group has a healthy active wallet or funded
+  reserve, and 30-120 seconds when a group runs low or a deferred group needs
+  its first wallet. Deferred first-use funding spreads initial swaps out, though
+  calls made before a group's first funding share the `general` payer and later
+  separation cannot undo earlier links.
 - **Key isolation:** Wallet keys stay inside the `x402_treazury` container;
   Hermes receives authenticated MCP tool access only.
 
@@ -54,26 +60,34 @@ New Hermes profiles disable Hermes Tool Search while keeping
 ### Upstream pin and deferred funding policy
 
 The image builds unmodified upstream commit
-`03b45e4caa6fe82af64a8fff968f4d248999ea69` (Rust 1.99.1, locked dependencies).
+`f27c89cadc6f8000e30ef613474dae18bb55c6d1` (Rust 1.99.1, locked dependencies).
 The wrapper overrides only the Tor SOCKS socket path, persistent state path, and
 HTTP `Host` allowlists; wallet groups, rotation, funding, payment caps, and tool
 lists follow upstream policy
-([upstream wallet rotation guide](https://github.com/mikeperry-tor/x402_treazury/blob/03b45e4caa6fe82af64a8fff968f4d248999ea69/docs/wallet-rotation.md)).
+([upstream wallet rotation guide](https://github.com/mikeperry-tor/x402_treazury/blob/f27c89cadc6f8000e30ef613474dae18bb55c6d1/docs/wallet-rotation.md)).
 
 The packaged `research_desk.toml` sets `[wallet_bootstrap]` with
 `bootstrap_group = "general"` and
 `deferred_groups = ["personal", "health", "financial"]`:
 
-- **Initial funding:** `make x402_treazury-prepare` funds only `general`'s
-  initial $2-3 reserve (plus swap and bridge fees). Funding all four groups over
-  time needs $8-12 nominal, plus ongoing relay and refill capital.
-- **Deferred group activation:** Until a deferred group receives its first
-  positive credit, its API calls use `general`'s payer and $1 cap (including
-  `health` calls). The first validated API call in a deferred group (even a free
-  response or cache hit) triggers funding, with its first refill opportunity
-  scheduled after an independent 30-120-second wait. Once funded, future calls
-  permanently use that group's own payer and cap (`$0.50` for `health`), even if
-  later depleted.
+- **Initial funding and reserve sizing:** `make x402_treazury-prepare` funds
+  only `general`'s initial small reserve (plus Zcash and bridge fees). Each
+  group uses automatic small reserve sizing: the target starts at the group's
+  per-call payment cap ($1.00 for `general`, `personal`, and `financial`;
+  $0.50 for `health`) or the current bridge minimum if higher, and draws
+  randomly up to twice that floor, capped at $3.00. Allow up to $3 nominal
+  per small wallet, plus Zcash fees, bridge costs, relay payments, and later
+  replacements.
+- **Deferred group activation and refill delays:** Until a deferred group
+  receives its first positive credit, its API calls use `general`'s payer and
+  $1 cap (including `health` calls). The first validated API call in a
+  deferred group (even a free response or cache hit) triggers funding on the
+  urgent refill tier (an independent 30-120-second wait). Once funded, future
+  calls permanently use that group's own payer and cap ($0.50 for `health`),
+  even if later depleted. During ongoing serving, groups with a healthy active
+  wallet or funded reserve schedule replacement swaps on the lazy tier (30
+  seconds to 48 hours), shortening to 30-120 seconds when a group runs low.
+  Restarting `x402_treazury` re-schedules pending refill delays.
 - **Metadata relays:** Paid metadata relays for catalogs, pricing, help, and
   discovery always pay from `general` under this policy (overriding
   `relay_fallback.wallet`) and do not trigger deferred group funding.
@@ -81,8 +95,9 @@ The packaged `research_desk.toml` sets `[wallet_bootstrap]` with
   packaged image default across upgrades. To pin and customize the policy, run
   `make x402_treazury-config` and edit `config/x402_treazury/research_desk.toml`
   (existing saved files are preserved across updates). To fund every group
-  separately from the start, remove the `[wallet_bootstrap]` table. Omitted
-  reserve bounds use upstream's $2-3 default.
+  separately from the start, remove the `[wallet_bootstrap]` table. Omitted or
+  empty small reserve tables use upstream's automatic cap-aware sizing (up to
+  $3).
 
 Inspect the packaged default policy offline before funding (no private mounts;
 replace `private-hermes` with your `COMPOSE_PROJECT_NAME` if customized):
@@ -216,7 +231,7 @@ Renaming preserves the group's UUID, payer keys, funds, history, and pending
 work (as well as its historical payer correlation). The destination name must be
 unused. Changing the name only in TOML creates a brand-new empty group on
 startup and leaves the old group's funds unused. See the
-[upstream wallet rename guide](https://github.com/mikeperry-tor/x402_treazury/blob/03b45e4caa6fe82af64a8fff968f4d248999ea69/docs/wallet-cli.md#rename-a-managed-wallet-group).
+[upstream wallet rename guide](https://github.com/mikeperry-tor/x402_treazury/blob/f27c89cadc6f8000e30ef613474dae18bb55c6d1/docs/wallet-cli.md#rename-a-managed-wallet-group).
 
 ## Create the wallet and deposit when ready
 
@@ -258,7 +273,7 @@ python3 scripts/stack.py compose run --rm --no-deps --entrypoint /usr/local/bin/
 ```
 
 See the
-[upstream wallet CLI guide](https://github.com/mikeperry-tor/x402_treazury/blob/03b45e4caa6fe82af64a8fff968f4d248999ea69/docs/wallet-cli.md)
+[upstream wallet CLI guide](https://github.com/mikeperry-tor/x402_treazury/blob/f27c89cadc6f8000e30ef613474dae18bb55c6d1/docs/wallet-cli.md)
 for `wallet preview` and `wallet rename` constraints.
 
 ## Prepare and connect research tools
@@ -418,7 +433,7 @@ make test
 
 ### Current qualification
 
-Commit `03b45e4caa6fe82af64a8fff968f4d248999ea69` is qualified on Linux ARM64
+Commit `5a0220fb665eba514a4656d5b2e20bb6bcc7d810` is qualified on Linux ARM64
 under Docker Desktop 29.9.3 / Compose 5.7.1 (unit tests, effective Compose
 models, native treasury build, endpoint readiness, offline configuration,
 degraded warming during Tor outage, and unfunded smoke fixtures).
@@ -426,7 +441,7 @@ degraded warming during Tor outage, and unfunded smoke fixtures).
 Rootless Podman qualification was last run on commit
 `ee92a067655d8d34d5cbc490ddbeb938635d0144` (Debian 13 ARM64 rootless Podman
 5.4.2 / Compose 5.7.1, with a native treasury build and an imported ARM64 Teep
-image) and has not been re-run on `03b45e4caa6fe82af64a8fff968f4d248999ea69`.
+image) and has not been re-run on `5a0220fb665eba514a4656d5b2e20bb6bcc7d810`.
 Unfunded fixtures do not test live wallet sync, funded bootstrap, paid relay
 downloads, or settlement.
 
