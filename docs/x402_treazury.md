@@ -61,11 +61,11 @@ New Hermes profiles disable Hermes Tool Search while keeping
 ### Upstream pin and deferred funding policy
 
 The image builds unmodified upstream commit
-`ca0bb1d7f446e781edf966e69e833192269c427a` (Rust 1.99.1, locked dependencies).
+`7456c610cd5fba87378660a0998bb7c4ef0665f0` (Rust 1.99.1, locked dependencies).
 The wrapper overrides only the Tor SOCKS socket path, persistent state path, and
 HTTP `Host` allowlists; wallet groups, rotation, funding, payment caps, and tool
 lists follow upstream policy
-([upstream wallet rotation guide](https://github.com/mikeperry-tor/x402_treazury/blob/ca0bb1d7f446e781edf966e69e833192269c427a/docs/wallet-rotation.md)).
+([upstream wallet rotation guide](https://github.com/mikeperry-tor/x402_treazury/blob/7456c610cd5fba87378660a0998bb7c4ef0665f0/docs/wallet-rotation.md)).
 
 The packaged `research_desk.toml` sets `[wallet_bootstrap]` with
 `bootstrap_group = "general"` and
@@ -236,7 +236,7 @@ Renaming preserves the group's UUID, payer keys, funds, history, and pending
 work (as well as its historical payer correlation). The destination name must be
 unused. Changing the name only in TOML creates a brand-new empty group on
 startup and leaves the old group's funds unused. See the
-[upstream wallet rename guide](https://github.com/mikeperry-tor/x402_treazury/blob/ca0bb1d7f446e781edf966e69e833192269c427a/docs/wallet-cli.md#rename-a-managed-wallet-group).
+[upstream wallet rename guide](https://github.com/mikeperry-tor/x402_treazury/blob/7456c610cd5fba87378660a0998bb7c4ef0665f0/docs/wallet-cli.md#rename-a-managed-wallet-group).
 
 ## Create the wallet and deposit when ready
 
@@ -278,7 +278,7 @@ python3 scripts/stack.py compose run --rm --no-deps --entrypoint /usr/local/bin/
 ```
 
 See the
-[upstream wallet CLI guide](https://github.com/mikeperry-tor/x402_treazury/blob/ca0bb1d7f446e781edf966e69e833192269c427a/docs/wallet-cli.md)
+[upstream wallet CLI guide](https://github.com/mikeperry-tor/x402_treazury/blob/7456c610cd5fba87378660a0998bb7c4ef0665f0/docs/wallet-cli.md)
 for `wallet preview` and `wallet rename` constraints.
 
 ## Prepare and connect research tools
