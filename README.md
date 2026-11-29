@@ -145,45 +145,39 @@ If you prefer terminal use, open the terminal client with:
 make chat
 ```
 
-## Local inference and HTTP MCP
+## Sharing directories with Private Hermes agents
 
-To use local inference or local MCP servers, allow their ports in `.env`:
+Without any extra configuration, you can copy files or projects into
+`data/executor/workspace/` on the host and work on them with the agent at
+`/workspace` inside the code executor sandbox.
+
+Any directory shared with the code executor (including the built-in
+`data/executor/workspace/` and `data/executor/home/` directories) can be read,
+changed, or deleted by the agent and any software it runs. Keep credentials
+outside shared folders, and review changes in the WebApp's **Code** terminal (or
+with the agent's terminal tool) before using host tools that can run
+build scripts, Git hooks, or editor tasks. See
+[security considerations for shared projects](docs/configuration.md#security-considerations-for-shared-projects)
+for details and safe Git review commands.
+
+To let the agent work on existing host directories in place without copying
+them, add a comma-separated list of `host:executor` pairs to `.env`. Each pair
+starts with the absolute path on your computer followed by the path inside the
+executor, which must sit under `/mnt/projects/` so bind mounts cannot shadow
+system files in the executor container:
 
 ```dotenv
-# Set false if you only need local inference. Keep true to switch at runtime.
-TEEP_ENABLED=false
-
-# Allow port 11434 and 8080 to be accessed on the host by the hermes framework:
-HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS=11434,8080
-
-# Allow these three LAN endpoints to be accessed by the hermes framework:
-HERMES_INTEGRATIONS_LAN_ENDPOINTS=192.168.1.50:8765,192.168.1.50:8766,192.168.1.51:9000
+CODE_EXECUTOR_BIND_MOUNTS="/home/me/my-app:/mnt/projects/my-app,/home/me/notes:/mnt/projects/notes"
 ```
 
-> **NOTE**: Docker's default AppArmor profile can keep host port grants closed
-> on Linux hosts (including Debian). Rootless Podman supports host and LAN
-> grants on Linux. If you need to keep Docker, see the
-> [gateway-only AppArmor workaround](docs/configuration.md#native-linux-docker-with-apparmor)
-> for host port grants.
+Replace the example paths with your own, then run `make down && make up`. Ask
+the agent to work in `/mnt/projects/my-app` or `/mnt/projects/notes`, or select
+the project in the WebApp. Include mounted host folders in your
+[backups](docs/configuration.md#backup-scope).
 
-Run `make down` followed by `make up` after changing either allow list or Teep
-mode.
-
-To configure local inference, use Hermes
-[provider setup](http://localhost:9120/#/settings?tab=providers&pview=custom-endpoints)
-to add an OpenAI-compatible provider for the local endpoint. You can configure
-HTTP MCP services and credentials in Hermes as well. **Use
-`host.docker.internal` for host endpoints rather than `localhost`**, and
-configure your host inference or MCP server to accept
-`Host: host.docker.internal` (with its port) if it validates the `Host` header.
-See the
-[configuration guide](docs/configuration.md#local-inference-and-http-mcp) for
-provider and MCP setup.
-
-> **NOTE**: Agent-created code can still invoke allowlisted Hermes tools by RPC
-> from the code sandbox container, including tools that access a local backend.
-> By default, none of these tools can access host or LAN addresses, but plugin
-> tools you add may not block access to your allowed host or LAN endpoints.
+See [shared project setup](docs/configuration.md#shared-project-setup) for
+applying or removing shares, Linux permission grants and troubleshooting, and
+filesystem requirements.
 
 ## Paid Research APIs and Cryptocurrency Wallet
 
@@ -243,7 +237,7 @@ with `make x402_treazury-config` if you have not already, stop with `make down`,
 edit `config/x402_treazury/research_desk.toml`, and restart with `make up`;
 there is no hot reload.
 
-## Living Dangerously: Full wallet access
+### Living Dangerously: Full wallet access
 
 You can give the agent a general-purpose cryptocurrency wallet by running
 `make x402_treazury-config` to create an editable local copy and uncommenting
@@ -273,41 +267,49 @@ independently isolated Tor circuits.
 > other than enabling this feature and politely asking your agent to send you
 > its remaining ZEC. **Be kind to your agents!**
 
-## Sharing directories with Private Hermes agents
+## Additional features
 
-Without any extra configuration, you can copy files or projects into
-`data/executor/workspace/` on the host and work on them with the agent at
-`/workspace` inside the code executor sandbox.
+### Local inference and HTTP MCP
 
-Any directory shared with the code executor (including the built-in
-`data/executor/workspace/` and `data/executor/home/` directories) can be read,
-changed, or deleted by the agent and any software it runs. Keep credentials
-outside shared folders, and review changes in the WebApp's **Code** terminal (or
-with the agent's terminal tool) before using host tools that can run
-build scripts, Git hooks, or editor tasks. See
-[security considerations for shared projects](docs/configuration.md#security-considerations-for-shared-projects)
-for details and safe Git review commands.
-
-To let the agent work on existing host directories in place without copying
-them, add a comma-separated list of `host:executor` pairs to `.env`. Each pair
-starts with the absolute path on your computer followed by the path inside the
-executor, which must sit under `/mnt/projects/` so bind mounts cannot shadow
-system files in the executor container:
+To use local inference or local MCP servers, allow their ports in `.env`:
 
 ```dotenv
-CODE_EXECUTOR_BIND_MOUNTS="/home/me/my-app:/mnt/projects/my-app,/home/me/notes:/mnt/projects/notes"
+# Set false if you only need local inference. Keep true to switch at runtime.
+TEEP_ENABLED=false
+
+# Allow port 11434 and 8080 to be accessed on the host by the hermes framework:
+HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS=11434,8080
+
+# Allow these three LAN endpoints to be accessed by the hermes framework:
+HERMES_INTEGRATIONS_LAN_ENDPOINTS=192.168.1.50:8765,192.168.1.50:8766,192.168.1.51:9000
 ```
 
-Replace the example paths with your own, then run `make down && make up`. Ask
-the agent to work in `/mnt/projects/my-app` or `/mnt/projects/notes`, or select
-the project in the WebApp. Include mounted host folders in your
-[backups](docs/configuration.md#backup-scope).
+> **NOTE**: Docker's default AppArmor profile can keep host port grants closed
+> on Linux hosts (including Debian). Rootless Podman supports host and LAN
+> grants on Linux. If you need to keep Docker, see the
+> [gateway-only AppArmor workaround](docs/configuration.md#native-linux-docker-with-apparmor)
+> for host port grants.
 
-See [shared project setup](docs/configuration.md#shared-project-setup) for
-applying or removing shares, Linux permission grants and troubleshooting, and
-filesystem requirements.
+Run `make down` followed by `make up` after changing either allow list or Teep
+mode.
 
-## Web Page Previews
+To configure local inference, use Hermes
+[provider setup](http://localhost:9120/#/settings?tab=providers&pview=custom-endpoints)
+to add an OpenAI-compatible provider for the local endpoint. You can configure
+HTTP MCP services and credentials in Hermes as well. **Use
+`host.docker.internal` for host endpoints rather than `localhost`**, and
+configure your host inference or MCP server to accept
+`Host: host.docker.internal` (with its port) if it validates the `Host` header.
+See the
+[configuration guide](docs/configuration.md#local-inference-and-http-mcp) for
+provider and MCP setup.
+
+> **NOTE**: Agent-created code can still invoke allowlisted Hermes tools by RPC
+> from the code sandbox container, including tools that access a local backend.
+> By default, none of these tools can access host or LAN addresses, but plugin
+> tools you add may not block access to your allowed host or LAN endpoints.
+
+### Web Page Previews
 
 By default, the Web UI uses a Content Security Policy and an internal Tor proxy
 to retrieve supported external raster images. External audio, video, and
@@ -320,13 +322,13 @@ the webapp, and start a new conversation.
 
 If IP address privacy is important to you, use this mode only with Tor Browser
 or Brave Browser's Private Window with Tor. For remote access, choose
-[Funnel or onion ingress](#webapp-ingress); the stack does not detect or verify
-browser Tor routing in `browser_native` content access mode.
+[Funnel or onion ingress](#remote-webapp-ingress); the stack does not detect or
+verify browser Tor routing in `browser_native` content access mode.
 
 See the [webapp content policy](docs/webapp.md#external-content-policy) for
 modes and limits.
 
-## Browser and Computer Use
+### Browser and Computer Use
 
 To give Hermes Agent a full Linux graphical desktop environment inside an
 isolated container service, set `COMPUTER_USE_ENABLED=true` in `.env`, then run
@@ -335,14 +337,14 @@ isolated container service, set `COMPUTER_USE_ENABLED=true` in `.env`, then run
 This selects a substantially larger image and enables computer-use and browser
 automation tools for the agent.
 
-## WebApp Ingress
+### Remote WebApp Ingress
 
 Local access at **[http://localhost:9120](http://localhost:9120)** is always
 enabled. Remote ingress is optional: you can enable a Tor onion service,
 Tailscale Funnel, or both. Each hostname requires its own login as `admin` with
 the password in `config/webapp/password`.
 
-### Tor onion service
+#### Tor onion service
 
 Create or display your onion address offline (after `make build`, with the stack
 stopped for first creation):
@@ -357,7 +359,7 @@ the printed `http://...onion` URL in Tor Browser. Back up
 [optional onion ingress](docs/webapp.md#optional-onion-ingress) for identity
 repair, disabling ingress, and security details.
 
-### Public HTTPS with Tailscale Funnel
+#### Public HTTPS with Tailscale Funnel
 
 Tailscale Funnel provides a **public HTTPS** URL accessible from any browser
 without a Tailscale account (including on Tailscale's free plan). To enable it,
@@ -368,6 +370,15 @@ auth key, add the `TAILSCALE_*` settings and `TS_AUTHKEY` to `.env`, and run
 See [optional public Funnel](docs/webapp.md#optional-public-funnel) for the
 required tailnet policy JSON, `.env` variables, key expiry notes, and DNS
 troubleshooting.
+
+### Running multiple instances
+
+You can run multiple Private Hermes instances on the same host using separate
+repository checkouts with distinct `.env` project, subnet, and port settings;
+see [running multiple instances](docs/configuration.md#running-multiple-instances).
+For lighter-weight separation among trusted contacts within a single instance,
+see
+[messaging connectors and named profiles](docs/configuration.md#messaging-connectors-and-named-profiles).
 
 ## Updates and Backups
 
@@ -400,15 +411,6 @@ applying plugin updates and understanding plugin authority.
 
 Backups must include the named volumes as well as local `config` and `data`
 directories; see [backup scope](docs/configuration.md#backup-scope).
-
-## Running multiple instances
-
-You can run multiple Private Hermes instances on the same host using separate
-repository checkouts with distinct `.env` project, subnet, and port settings;
-see [running multiple instances](docs/configuration.md#running-multiple-instances).
-For lighter-weight separation among trusted contacts within a single instance,
-see
-[messaging connectors and named profiles](docs/configuration.md#messaging-connectors-and-named-profiles).
 
 ## Service hardening
 
