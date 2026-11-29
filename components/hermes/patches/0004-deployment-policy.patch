@@ -26,3 +26,15 @@
 
  _IS_WINDOWS = sys.platform == "win32"
  _bootstrap_applied = False
+--- a/agent/system_prompt.py
++++ b/agent/system_prompt.py
+@@ -450,6 +450,9 @@
+                 hint = " ".join([hint.rstrip(), *_notes])
+         except Exception:
+             pass
++    if platform_key == "desktop" and hint:
++        from hermes_cli.private_external_content import desktop_platform_hint
++        hint = desktop_platform_hint(hint)
+     if platform_key == "telegram" and hint and _telegram_rich_messages_enabled():
+         hint = hint.rstrip() + " " + TELEGRAM_RICH_MESSAGES_HINT
+     return hint

@@ -36,6 +36,15 @@ assert os.environ['WEBAPP_EXTERNAL_CONTENT'] == 'browser_native'
 assert deployment_mode() == original
 from hermes_cli.web_server import _external_content_mode
 assert _external_content_mode == original
+from agent.prompt_builder import PLATFORM_HINTS
+from agent.system_prompt import _default_platform_hint
+desktop_hint = _default_platform_hint('desktop')
+if original == 'browser_native':
+    assert desktop_hint == PLATFORM_HINTS['desktop']
+else:
+    assert 'window.hermes.send' not in desktop_hint
+    assert 'inert source text' in desktop_hint and 'Mermaid' in desktop_hint
+    assert ('![alt](url)' in desktop_hint) == (original in ('tor_proxied', 'ask'))
 """
         result = run('run', '--rm', '--network', 'none', '-e', f'WEBAPP_EXTERNAL_CONTENT={mode}',
                      '--entrypoint', PYTHON, IMAGE, '-c', proof, check=False)

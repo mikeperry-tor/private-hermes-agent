@@ -20,6 +20,32 @@ def deployment_mode():
     return value
 
 
+def desktop_platform_hint(default_hint: str) -> str:
+    """Replace the HTML-widget desktop hint in private external-content modes."""
+    mode = PRIVATE_HERMES_EXTERNAL_CONTENT
+    if mode not in ('tor_proxied', 'ask', 'off'):
+        return default_hint
+    remote_note = (
+        'Remote image URLs render via ![alt](url); local files ONLY via MEDIA: '
+        '(local markdown images are blocked). '
+        if mode in ('tor_proxied', 'ask')
+        else 'Local files ONLY via MEDIA: (local and external markdown images are blocked). '
+    )
+    return (
+        'You are chatting inside the Hermes desktop app, a graphical chat surface. '
+        'Markdown renders with full GitHub flavor (tables, syntax-highlighted code, '
+        'math via $...$, task lists, callouts, and Mermaid diagrams). '
+        'Deliver files by writing MEDIA:/absolute/path/to/file -- local images, SVG, '
+        'audio, and video render inline, and other files become a card with a Download button. '
+        + remote_note
+        + 'Do NOT write HTML files or ::preview{file="path.html"} directives for charts '
+        'or interactive widgets: active HTML and plugin previews are disabled in private mode '
+        'and render only as inert source text. For charts, plots, and diagrams, use Mermaid '
+        'code blocks, local SVG files, or generated PNG images delivered via '
+        'MEDIA:/absolute/path/to/file.'
+    )
+
+
 @contextmanager
 def consent_db():
     try:

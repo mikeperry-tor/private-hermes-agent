@@ -345,9 +345,12 @@ placeholders.
 - **HTML and plugin previews:** In private modes, HTML and plugin previews
   display inert source text rather than executing untrusted HTML, frames,
   workers, or scripts (CSP alone cannot contain arbitrary preview JavaScript).
-  Sanitized local SVG and Mermaid diagrams still render with external SVG
-  references blocked. Active HTML, SVG, and plugin-asset files serve as binary
-  attachments with an inert sandbox header even on direct navigation.
+  The desktop system-prompt hint also omits Hermes's HTML-widget instructions
+  and directs the model to use Mermaid diagrams, local SVG, or generated PNG
+  images via `MEDIA:` instead. Sanitized local SVG and Mermaid diagrams still
+  render with external SVG references blocked. Active HTML, SVG, and
+  plugin-asset files serve as binary attachments with an inert sandbox header
+  even on direct navigation.
 - **Preview tools:** `desktop_preview`, `drive_preview`, and `annotate_preview`
   are available only in `browser_native` mode (omitted from discovery and
   rejected on stale calls in private modes). `read_window_below`, `browser_cdp`,
