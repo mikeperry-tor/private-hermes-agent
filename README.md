@@ -61,40 +61,14 @@ browser's connection.
   payment identity**. Rotating wallets and changing the Tor isolation identity
   reduce the linkability of API usage across payments. Hermes receives
   authenticated tool access while wallet files and spending keys stay in a
-  separate container.
+  separate container. You can start using Hermes before creating or funding the
+  research treasury.
 - **[Teep](https://github.com/13rac1/teep)** connects Hermes to
   confidential-computing inference providers through an OpenAI-compatible API.
   It handles provider credentials and upstream attestation checks in a separate
   service with its own direct Internet connection. The stack preserves Teep's
   upstream verification policy, including its allowed failures. Teep is not
   required; [local inference](#local-inference-and-http-mcp) is also supported.
-
-`x402_treazury` exposes twelve research tool groups covering web, science,
-shopping, world, social, property, travel, health, business, finance, security,
-and general API discovery. You can start using Hermes before creating or funding
-the research treasury.
-
-To avoid blocking during catalog and metadata downloads, `x402_treazury` tries
-three isolated Tor circuits, then falls back to up to two paid relay downloads.
-This keeps research tools available without relying on direct website browsing.
-
-Funding swaps use Zcash, unique shielded refund addresses, and isolated Tor
-circuits. The main remaining funding linkability is correlation by timing and
-amount among Near Intents Base USDC swaps when overall swap volume is low.
-`x402_treazury` reduces this by varying swap sizes, rotating early at a
-randomized 25%-50% threshold of initial credit before a wallet runs dry, and
-staggering background refill delays across three tiers: 30 seconds to 48 hours
-while a group still has a healthy active wallet or funded reserve, 30 seconds
-to 2 hours when an uncredited deferred group needs its first wallet, and
-30-120 seconds when a group runs low without a funded reserve. Keeping the
-stack running between sessions lets those background refill delays finish.
-
-To reduce content linkability within a single wallet, `x402_treazury` sizes
-small USDC wallets automatically based on each group's per-call payment cap (up
-to $3, adjusted for the current bridge minimum) so wallets hold smaller balances
-and rotate more often. After an initial single bootstrap wallet phase, the
-provided configuration separates APIs into four independent wallet groups by
-topic so unrelated research does not share a wallet.
 
 ## Prerequisites
 
@@ -197,12 +171,14 @@ mode.
 
 To configure local inference, use Hermes
 [provider setup](http://localhost:9120/#/settings?tab=providers&pview=custom-endpoints)
-to add an OpenAI-compatible provider for the local endpoint. **Use
-`host.docker.internal` for the host, rather than `localhost`**.
-
-You can configure HTTP MCP services and credentials in Hermes as well. See the
+to add an OpenAI-compatible provider for the local endpoint. You can configure
+HTTP MCP services and credentials in Hermes as well. **Use
+`host.docker.internal` for host endpoints rather than `localhost`**, and
+configure your host inference or MCP server to accept
+`Host: host.docker.internal` (with its port) if it validates the `Host` header.
+See the
 [configuration guide](docs/configuration.md#local-inference-and-http-mcp) for
-provider setup.
+provider and MCP setup.
 
 > **NOTE**: Agent-created code can still invoke allowlisted Hermes tools by RPC
 > from the code sandbox container, including tools that access a local backend.
@@ -211,10 +187,13 @@ provider setup.
 
 ## Paid Research APIs and Cryptocurrency Wallet
 
-The stack includes
-[x402_treazury](https://github.com/mikeperry-tor/x402_treazury/), which gives
-Hermes Agent x402 APIs for web search, web page access, and a collection of data
-services using privacy-enhanced [x402 micropayments](https://x402.org/).
+Private Hermes works without enabling any paid APIs, but setting up
+[x402_treazury](https://github.com/mikeperry-tor/x402_treazury/) is recommended
+for reliable web research. It gives your agent paid APIs for web search, page
+access, and data services using privacy-enhanced
+[x402 micropayments](https://x402.org/), avoiding the HTTP 403s, 429s,
+CAPTCHAs, and bot challenges that routinely block Tor traffic and automated
+agents in general.
 
 To create a treasury and back it up before depositing ZEC:
 
@@ -223,23 +202,18 @@ make x402_treazury-init
 ```
 
 The packaged `research_desk.toml` configuration inside the `x402_treazury` image
-defines 12 MCP endpoints organized by topic, automatically connected to your
-Hermes Agent. Funding this wallet with $5 worth of ZEC covers the initial
-bootstrap wallet and fees, enabling all 12 endpoints right away while sharing
-the `general` group's wallet and payment cap.
-
-This gets you started, while adding around $20 worth of ZEC supports sustained
-use with better privacy: the 12 MCP endpoints split across four independent
-wallet groups after your agent uses an API from each group for the first time,
-avoiding linking research across broad topic areas.
-
-You can still start with $5 worth of ZEC to try it out and add more ZEC to the
-agent's shielded wallet at any time; the four isolated wallet groups are funded
-as you use those topics.
+defines 12 MCP endpoints covering web, science, shopping, world, social,
+property, travel, health, business, finance, security, and general API
+discovery, automatically connected to your Hermes Agent. Starting with $5 worth
+of ZEC covers the initial bootstrap wallet and fees, enabling all 12 endpoints
+right away on the shared `general` wallet; adding around $20 worth of ZEC
+supports sustained use and funds four independent topic-based wallet groups as
+your agent uses them, avoiding linking research across broad topic areas.
 
 USDC wallets are automatically sized from each group's per-call payment cap (up
 to $3) and rotate early with staggered background refill delays to reduce
-linkability over time. See the
+linkability over time. Keeping the stack running between sessions lets those
+background refill delays finish. See the
 [x402_treazury README](https://github.com/mikeperry-tor/x402_treazury/#how-it-works)
 for details on this process and its privacy properties.
 
@@ -301,42 +275,37 @@ independently isolated Tor circuits.
 
 ## Sharing directories with Private Hermes agents
 
-Share folders from your computer when you want an agent to work on an existing
-project. Add a comma-separated list of `host:executor` pairs to `.env`. For
-each pair, enter the absolute path on your computer first and the path the agent
-will use below `/mnt/projects/` second.
+Without any extra configuration, you can copy files or projects into
+`data/executor/workspace/` on the host and work on them with the agent at
+`/workspace` inside the code executor sandbox.
+
+Any directory shared with the code executor (including the built-in
+`data/executor/workspace/` and `data/executor/home/` directories) can be read,
+changed, or deleted by the agent and any software it runs. Keep credentials
+outside shared folders, and review changes in the WebApp's **Code** terminal (or
+with the agent's terminal tool) before using host tools that can run
+build scripts, Git hooks, or editor tasks. See
+[security considerations for shared projects](docs/configuration.md#security-considerations-for-shared-projects)
+for details and safe Git review commands.
+
+To let the agent work on existing host directories in place without copying
+them, add a comma-separated list of `host:executor` pairs to `.env`. Each pair
+starts with the absolute path on your computer followed by the path inside the
+executor, which must sit under `/mnt/projects/` so bind mounts cannot shadow
+system files in the executor container:
 
 ```dotenv
 CODE_EXECUTOR_BIND_MOUNTS="/home/me/my-app:/mnt/projects/my-app,/home/me/notes:/mnt/projects/notes"
 ```
 
-Use your own folder paths, then run `make down && make up`. Ask the agent to
-work in `/mnt/projects/my-app` or `/mnt/projects/notes`. Its file tools can
-write and patch project files, and you can save them in the WebApp editor.
-Model edits to non-instruction files proceed without an approval prompt when
-the runner has write access. The agent requests approval before editing an
-instruction file such as `AGENTS.md`.
-On native Docker and rootless Podman on Linux, `make up` prepares permission
-grants for the host user and executor. See
-[shared project setup](docs/configuration.md#shared-project-setup) for applying
-changes, filesystem requirements, and removing shares.
+Replace the example paths with your own, then run `make down && make up`. Ask
+the agent to work in `/mnt/projects/my-app` or `/mnt/projects/notes`, or select
+the project in the WebApp. Include mounted host folders in your
+[backups](docs/configuration.md#backup-scope).
 
-Share only folders whose contents the agent and any software it runs may
-read, change, or delete. Keep credentials outside shared folders and include
-the host folders in your [backups](docs/configuration.md#backup-scope).
-Review changes before using host tools that can run project scripts,
-Git hooks, or editor tasks. The same risk applies when you work on the host
-with files from `data/executor/workspace/` or `data/executor/home/`, even if
-you never set `CODE_EXECUTOR_BIND_MOUNTS`.
-
-Review Git changes in the WebApp's **Code** terminal, or ask the agent to use
-its terminal tool in chat. See [reviewing changes in the executor](docs/configuration.md#reviewing-changes-in-the-executor)
-and [Git's security guidance](https://git-scm.com/docs/git#_security).
-
-See [project permissions](docs/configuration.md#shared-project-filesystem-permissions)
-for UID mappings and permission troubleshooting. Run the
-[project mount tests](docs/development.md#project-mount-tests) to check
-compatibility with your local engine.
+See [shared project setup](docs/configuration.md#shared-project-setup) for
+applying or removing shares, Linux permission grants and troubleshooting, and
+filesystem requirements.
 
 ## Web Page Previews
 
@@ -369,114 +338,36 @@ automation tools for the agent.
 ## WebApp Ingress
 
 Local access at **[http://localhost:9120](http://localhost:9120)** is always
-enabled. Remote ingress is optional: you can enable Tailscale Funnel, a Tor
-onion service, or both.
-
-Each hostname requires its own login using the same username and password: log
-in as `admin` with the password in `config/webapp/password`.
+enabled. Remote ingress is optional: you can enable a Tor onion service,
+Tailscale Funnel, or both. Each hostname requires its own login as `admin` with
+the password in `config/webapp/password`.
 
 ### Tor onion service
 
-Onion ingress is disabled by default. Its image is included in `make build` and
-`make up`, even while onion ingress is disabled. Create or display your address
-with:
+Create or display your onion address offline (after `make build`, with the stack
+stopped for first creation):
 
 ```sh
 make onion-address
 ```
 
-If you have only run `make init` and have not built the stack yet, run
-`make build` first.
-
-Creating the identity is offline and does not publish the service. If the stack
-is already running, run `make down` before first creation or repair. Once
-created, the same command displays the address while the stack is running.
-
-Add `TOR_ONION_ENABLED=true` to root `.env`, then run `make up`. Open the
-printed `http://...onion` URL in Tor Browser and log in. If changing a running
-deployment, run `make down` followed by `make up` to apply the setting. Funnel
-can stay off.
-
-The address and private key are stored together in `data/tor/onion-service/`.
-Back up the whole Tor state directory with its ownership and permissions intact;
-the address alone cannot restore the identity. Repeating `make onion-address`,
-rebuilding, or disabling and re-enabling ingress preserves the address. Restore
-damaged keys from backup; the command refuses to replace them silently.
-
-Set `TOR_ONION_ENABLED=false` and run `make down` followed by `make up` to
-withdraw onion ingress without deleting its key or changing localhost and Funnel
-access. See
-[onion operation and recovery](docs/webapp.md#optional-onion-ingress) and
-[backup scope](docs/configuration.md#backup-scope).
+Set `TOR_ONION_ENABLED=true` in `.env`, run `make down && make up`, and open
+the printed `http://...onion` URL in Tor Browser. Back up
+`data/tor/onion-service/` with its ownership and permissions intact. See
+[optional onion ingress](docs/webapp.md#optional-onion-ingress) for identity
+repair, disabling ingress, and security details.
 
 ### Public HTTPS with Tailscale Funnel
 
-Tailscale Funnel provides a **public HTTPS** URL you can access from anywhere;
-visitors do not need a Tailscale account. Funnel is available on the Tailscale
-free plan, so it costs nothing to sign up and use, though it is not enabled by
-default and requires manual configuration in the Tailscale Admin WebUI.
+Tailscale Funnel provides a **public HTTPS** URL accessible from any browser
+without a Tailscale account (including on Tailscale's free plan). To enable it,
+permit Funnel for `tag:private-hermes` in your tailnet policy, generate a tagged
+auth key, add the `TAILSCALE_*` settings and `TS_AUTHKEY` to `.env`, and run
+`make down && make up`.
 
-> **NOTE**: You must regenerate a new auth key every 90 days. Tailscale does not
-> support permanent Funnel registration keys.
-
-To use Funnel, permit Funnel for a tag in your tailnet policy, then generate a
-tagged auth key for that tag:
-
-1. In the [Tailscale admin JSON editor](https://console.tailscale.com/admin/acls/file)
-   (open **Access controls -> JSON editor**), register a tag owner for
-   `tag:private-hermes` under `tagOwners` plus a top-level `nodeAttrs` entry
-   allowing Funnel for it, merged with your tailnet policy (not nested inside
-   `acls` or `grants`):
-
-```json
-{
-  "tagOwners": {
-    "tag:private-hermes": ["autogroup:admin"]
-  },
-  "nodeAttrs": [
-    { "target": ["tag:private-hermes"], "attr": ["funnel"] }
-  ]
-}
-```
-
-   Defining `tagOwners` only authorizes who can assign `tag:private-hermes`;
-   the tag itself is applied to the container when it enrolls with the auth key
-   below. (If you enroll with an untagged user auth key instead, `"target"`
-   must match that user or `"autogroup:member"`, which permits Funnel for all
-   user-owned nodes; a tagged key is preferred because it scopes Funnel to this
-   node's tag.)
-2. In the [Tailscale admin key panel](https://console.tailscale.com/admin/settings/keys)
-   (open **Settings -> Keys -> Auth keys -> Generate auth key**), enable
-   **Tags**, and select `tag:private-hermes` so the generated `TS_AUTHKEY` tags
-   the node on enrollment.
-
-The stack writes the Funnel serve configuration directly, so it does not trigger
-the Tailscale CLI's interactive approval that normally adds the `funnel`
-attribute. Allow the policy and public DNS to propagate after saving.
-
-Add these settings to root `.env`, using your node's exact assigned `.ts.net`
-hostname:
-
-```dotenv
-TAILSCALE_FUNNEL_ENABLED=true
-TAILSCALE_HOSTNAME=private-hermes
-TAILSCALE_FUNNEL_HOST=private-hermes.your-tailnet.ts.net
-TAILSCALE_FUNNEL_PORT=443
-TS_AUTHKEY=your-enrollment-key
-```
-
-Run `make down` and `make up` (`make up` builds any newly enabled images,
-including `tailscale`). Open `https://private-hermes.your-tailnet.ts.net` and
-log in with Hermes credentials.
-
-The WebApp login cookies for this domain are marked Secure. Ports 443, 8443, and
-10000 are supported; include a nondefault port in the URL. You can remove
-`TS_AUTHKEY` after successful enrollment because the node identity persists in
-its state volume.
-
-If the URL does not resolve, confirm the node's `funnel` capability and public
-DNS record as described in
-[Funnel setup and troubleshooting](docs/webapp.md#optional-public-funnel).
+See [optional public Funnel](docs/webapp.md#optional-public-funnel) for the
+required tailnet policy JSON, `.env` variables, key expiry notes, and DNS
+troubleshooting.
 
 ## Updates and Backups
 
@@ -495,17 +386,12 @@ before starting the new build.
 make up
 ```
 
-By default, `x402_treazury` uses the `research_desk.toml` packaged inside each
-new image, so upgrades pick up updated defaults automatically. If you opted in
-to a local `config/x402_treazury/research_desk.toml` via
-`make x402_treazury-config` and the packaged default changes relative to your
-base snapshot (or an earlier release's local copy differs from the packaged
-default), `make up` and `make x402_treazury-prepare` print a notice after
-startup. Run `make x402_treazury-config-diff` to inspect differences,
-`make x402_treazury-config-merge` to 3-way merge image updates into your local
-copy, or `make x402_treazury-config-reset` to back up any local edits and return
-to the latest image defaults. See
-[editing research configuration](docs/x402_treazury.md#edit-the-research-configuration).
+By default, `x402_treazury` tracks the `research_desk.toml` packaged inside each
+new image so upgrades pick up updated defaults automatically. If you opted in to
+a local copy with `make x402_treazury-config`, `make up` notifies you when image
+defaults change; see
+[editing research configuration](docs/x402_treazury.md#edit-the-research-configuration)
+for diff, merge, and reset commands.
 
 Use `make check-updates` to check stack versions and `make plugins` to manage
 persistent Hermes plugins. See
@@ -517,37 +403,12 @@ directories; see [backup scope](docs/configuration.md#backup-scope).
 
 ## Running multiple instances
 
-You can run two or more Private Hermes instances concurrently on the same host
-by using a separate repository checkout for each instance. Separate checkouts
-keep `.env`, `config/`, `data/`, and Git revisions isolated so instances can
-upgrade independently or run different commits without overwriting each other's
-images.
-
-Before running `make up` in a new checkout, run `make init` and set distinct
-values in `.env` for:
-
-- `COMPOSE_PROJECT_NAME` (default `private-hermes`): isolates containers,
-  networks, named volumes, and `<project>-*:local` image tags.
-- `NETWORK_PREFIX` (default `10.203`): two-octet RFC1918 IPv4 prefix
-  (`10.<0-255>` except `10.204`, `172.<16-31>`, or `192.168`) for the instance's
-  internal bridge subnets.
-- `WEBAPP_PORT` (default `9120`): host loopback port for the local WebApp.
-- `TEEP_HOST_PORT` (default `8337`): host loopback port for Teep when enabled.
-- `TAILSCALE_HOSTNAME` (default `private-hermes`) and `TAILSCALE_FUNNEL_HOST`:
-  distinct, matching node name and tailnet FQDN when Tailscale Funnel is
-  enabled.
-
-Choose `COMPOSE_PROJECT_NAME` before the first `make up` and do not rename it
-on an initialized instance: named volumes (`<COMPOSE_PROJECT_NAME>_hermes-data`
-and `<COMPOSE_PROJECT_NAME>_x402_treazury-data`) are scoped to the project name.
-See [configuration and backups](docs/configuration.md) for full details.
-
-For lighter-weight separation among trusted contacts (such as separate
-messaging bots without separate checkouts), one instance can serve multiple
-named profiles through Hermes's multiplexed gateway. Named profiles share the
-same `hermes` container, `hermes-data` volume, and executor; see
-[messaging connectors and named profiles](docs/configuration.md#messaging-connectors-and-named-profiles)
-for supported connector types, per-profile caveats, and isolation limits.
+You can run multiple Private Hermes instances on the same host using separate
+repository checkouts with distinct `.env` project, subnet, and port settings;
+see [running multiple instances](docs/configuration.md#running-multiple-instances).
+For lighter-weight separation among trusted contacts within a single instance,
+see
+[messaging connectors and named profiles](docs/configuration.md#messaging-connectors-and-named-profiles).
 
 ## Service hardening
 

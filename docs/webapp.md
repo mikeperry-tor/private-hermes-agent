@@ -76,9 +76,10 @@ settings. Persistent state remains intact.
 Scope Funnel access to a tag in your tailnet policy so only this node receives
 public Funnel permission:
 
-1. In the Tailscale admin console, open **Access controls -> JSON editor** and
-   merge `tagOwners` and top-level `nodeAttrs` into your policy (do not nest
-   `nodeAttrs` inside `acls` or `grants`):
+1. In the [Tailscale admin JSON editor](https://console.tailscale.com/admin/acls/file)
+   (open **Access controls -> JSON editor**), merge `tagOwners` and top-level
+   `nodeAttrs` into your policy (do not nest `nodeAttrs` inside `acls` or
+   `grants`):
 
 ```json
 {
@@ -95,8 +96,12 @@ public Funnel permission:
    `tagOwners` only authorizes who may assign the tag; the auth key below
    applies it at enrollment. (Note: `"autogroup:member"` matches only untagged
    user-owned nodes, not tagged nodes.)
-2. Open **Settings -> Keys -> Auth keys -> Generate auth key**, enable **Tags**,
-   select `tag:private-hermes`, and copy the key into `TS_AUTHKEY`.
+2. In the [Tailscale admin key panel](https://console.tailscale.com/admin/settings/keys)
+   (open **Settings -> Keys -> Auth keys -> Generate auth key**), enable
+   **Tags**, select `tag:private-hermes`, and copy the key into `TS_AUTHKEY`.
+   Tailscale auth keys expire after at most 90 days (there are no permanent
+   Funnel registration keys), so re-enrolling a node requires generating a fresh
+   key.
 
 Because the stack writes the Funnel serve config directly without triggering the
 Tailscale CLI's interactive prompt, allow the policy and public DNS to propagate

@@ -493,8 +493,9 @@ owns each address before granting it.
 
 In Hermes, add a named OpenAI-compatible provider (for example, base URL
 `http://host.docker.internal:11434/v1`), configure its credentials, and pick a
-model. For a LAN HTTP MCP server, add its URL under `mcp_servers` in Hermes's
-persisted configuration:
+model. For a host or LAN HTTP MCP server, add its URL under `mcp_servers` in
+Hermes's persisted configuration (using `host.docker.internal` for host
+endpoints rather than `localhost`):
 
 ```yaml
 mcp_servers:
@@ -502,6 +503,10 @@ mcp_servers:
     url: http://192.168.1.50:8765/mcp
 ```
 
+- **Host header validation:** Requests from Hermes to host endpoints send
+  `Host: host.docker.internal:<port>` rather than `localhost`. Configure host
+  inference and HTTP MCP servers that enforce DNS-rebinding or `Host` header
+  checks to allow `host.docker.internal` (with the listening port).
 - **HTTPS certificates:** Keep TLS verification enabled. Clients verify against
   the hostname or IP in the URL, so a `host.docker.internal` server needs a
   certificate for `host.docker.internal`, and a literal LAN IP server needs that
@@ -859,7 +864,38 @@ Private Hermes applies these deployment rules and limits across named profiles:
   `hermes-data` volume, and the same executor container, so named profiles are
   an operational boundary rather than a hard security boundary. For hard
   multi-user isolation, run separate instances (see
-  [Running multiple instances](../README.md#running-multiple-instances)).
+  [Running multiple instances](#running-multiple-instances)).
+
+## Running multiple instances
+
+You can run two or more Private Hermes instances concurrently on the same host
+by using a separate repository checkout for each instance. Separate checkouts
+keep `.env`, `config/`, `data/`, and Git revisions isolated so instances can
+upgrade independently or run different commits without overwriting each other's
+images.
+
+Before running `make up` in a new checkout, run `make init` and set distinct
+values in `.env` for:
+
+- `COMPOSE_PROJECT_NAME` (default `private-hermes`): isolates containers,
+  networks, named volumes, and `<project>-*:local` image tags.
+- `NETWORK_PREFIX` (default `10.203`): two-octet RFC1918 IPv4 prefix
+  (`10.<0-255>` except `10.204`, `172.<16-31>`, or `192.168`) for the instance's
+  internal bridge subnets.
+- `WEBAPP_PORT` (default `9120`): host loopback port for the local WebApp.
+- `TEEP_HOST_PORT` (default `8337`): host loopback port for Teep when enabled.
+- `TAILSCALE_HOSTNAME` (default `private-hermes`) and `TAILSCALE_FUNNEL_HOST`:
+  distinct, matching node name and tailnet FQDN when Tailscale Funnel is
+  enabled.
+
+Choose `COMPOSE_PROJECT_NAME` before the first `make up` and do not rename it
+on an initialized instance: named volumes (`<COMPOSE_PROJECT_NAME>_hermes-data`
+and `<COMPOSE_PROJECT_NAME>_x402_treazury-data`) are scoped to the project name.
+
+For lighter-weight separation among trusted contacts (such as separate
+messaging bots without separate checkouts), one instance can serve multiple
+named profiles through Hermes's multiplexed gateway (see
+[Named profiles on the multiplexed gateway](#named-profiles-on-the-multiplexed-gateway)).
 
 ## WebApp terminal environment
 
