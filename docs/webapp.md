@@ -478,10 +478,12 @@ Interactive opt-in and streaming media remain deferred.
   recovery. Run both `make webapp-test` and `make webapp-live-test` for full
   coverage.
 
-### Pending live Funnel qualification
+### Live Funnel qualification
 
-Local ingress and Funnel configuration are tested with a local TLS fixture, not
-against a live tailnet or public Funnel relay. When ready to enable live Funnel:
+Live Tailscale Funnel enrollment and onion ingress setup were last qualified on
+November 18, 2026. Automated `make webapp-test` runs use a local TLS fixture
+rather than a live tailnet or public Funnel relay. When re-qualifying live
+Funnel:
 
 1. Enroll with your tailnet auth key and ACL policy, verifying that the assigned
    `.ts.net` name matches `TAILSCALE_FUNNEL_HOST`.

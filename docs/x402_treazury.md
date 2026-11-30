@@ -438,23 +438,31 @@ make test
 
 ### Current qualification
 
-Commit `5a0220fb665eba514a4656d5b2e20bb6bcc7d810` is qualified on Linux ARM64
-under Docker Desktop 29.9.3 / Compose 5.7.1 (unit tests, effective Compose
-models, native treasury build, endpoint readiness, offline configuration,
-degraded warming during Tor outage, and unfunded smoke fixtures).
+Upstream pin `7456c610cd5fba87378660a0998bb7c4ef0665f0` (at repository commit
+`08d5b72930cb68372c73f5b2a75e99108bb99d8a`) is qualified on Linux ARM64 under
+Docker Desktop 29.9.3 with Compose 5.7.1. Local fixture checks cover unit tests,
+effective Compose models, native treasury builds, endpoint readiness, offline
+configuration, degraded warming during Tor outage, and unfunded smoke fixtures.
 
-Rootless Podman qualification was last run on commit
+`x402_treazury` has also been qualified with live financial testing since
+November 12, 2026, and continually re-qualified through pin
+`7456c610cd5fba87378660a0998bb7c4ef0665f0` (`08d5b72930cb68372c73f5b2a75e99108bb99d8a`).
+Live testing exercises wallet birthday discovery, ZEC deposit receipt, managed
+Base USDC swaps, funded catalog warming, authenticated readiness on all twelve
+MCP endpoints, live Hermes registration without restarting the gateway,
+`make x402_treazury-status`, automatic reconnection across `make down` and
+`make up`, and paid research calls.
+
+Rootless Podman fixture qualification was last run on upstream pin
 `ee92a067655d8d34d5cbc490ddbeb938635d0144` (Debian 13 ARM64 rootless Podman
-5.4.2 / Compose 5.7.1, with a native treasury build and an imported ARM64 Teep
-image) and has not been re-run on `5a0220fb665eba514a4656d5b2e20bb6bcc7d810`.
-Unfunded fixtures do not test live wallet sync, funded bootstrap, paid relay
-downloads, or settlement.
+5.4.2 with Compose 5.7.1, a native treasury build, and an imported ARM64 Teep
+image) and has not been re-run on `7456c610cd5fba87378660a0998bb7c4ef0665f0`.
+Unfunded fixtures alone do not test live wallet sync, funded bootstrap, paid
+relay downloads, or settlement.
 
-## Pending live qualification
+## Live financial qualification
 
-Staged onboarding passes all local fixture checks, but live wallet birthday
-discovery, ZEC deposit receipt, managed USDC swaps, and funded catalog warming
-remain untested. When conducting live financial qualification:
+When re-running live financial qualification on a new release or pin:
 
 1. Confirm Hermes works normally before initializing or funding a treasury.
 2. Run `make x402_treazury-init`, record the shielded ZEC address, back up the

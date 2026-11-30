@@ -164,7 +164,7 @@ ext4 with POSIX ACLs. Creating a device node requires host permission, which
 was unavailable on the test hosts. See
 [native Linux Docker checks](#native-linux-docker-checks) for
 the scope of the other native Docker checks. Project mounts on Docker Desktop
-through WSL are unqualified.
+through WSL were last qualified on November 29, 2026.
 
 Run `make check` for mount list and admission checks. To test read-write
 sharing on your engine, build the executor images and run the scratch
@@ -255,12 +255,25 @@ On Debian 13 ARM64:
 
 ### Coverage boundaries
 
-Outside this qualification: live Tailscale Funnel enrollment, live provider
-attestation, paid inference or research calls, funded wallet settlement,
-Electron browser privacy, and untested platforms and architectures. Building Tor
-or Teep images does not verify live provider compatibility or attestation. For
-treasury financial gaps, see
-[pending live qualification](x402_treazury.md#pending-live-qualification).
+Automated fixture runs do not exercise live public ingress, live provider
+attestation, paid inference calls, or funded treasury settlement. Building Tor or
+Teep images does not verify live provider compatibility or attestation.
+
+Separately from automated fixtures, live qualification covers:
+
+- **Live Tailscale Funnel enrollment and onion ingress setup:** Last qualified
+  on November 18, 2026 (see [live Funnel qualification](webapp.md#live-funnel-qualification)
+  and [onion ingress qualification](#onion-ingress-qualification)).
+- **Live Teep provider attestation and paid inference calls:** Qualified on
+  November 14, 2026.
+- **`x402_treazury` live financial flows:** Qualified since November 12, 2026,
+  through the current upstream pin (see
+  [live financial qualification](x402_treazury.md#live-financial-qualification)).
+- **Docker Desktop via WSL:** Last qualified on November 29, 2026.
+
+Outside qualification: Electron browser privacy and untested platforms and
+architectures (including untested Linux Docker hosts, AMD64 runtimes, other
+distributions, and third-party Compose providers).
 
 - **HAProxy checks** cover authentication, exact-host enforcement, capability
   drops, fixed-backend egress, separate local, Funnel, and onion listeners, and
