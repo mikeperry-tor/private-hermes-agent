@@ -326,7 +326,7 @@ on a non-isolated network.
   verification in `components/hermes/`. Runtime and offline maintenance share
   this image; see
   [derived Hermes build and patch maintenance](updates-and-plugins.md#derived-hermes-build-and-patch-maintenance).
-- **Teep:** built from commit `6548996bb53ffa74e05d2b2f52e71534d1650149` with
+- **Teep:** built from commit `5d5b98ef125fe14aba31aca0519c4b1b843541fc` with
   Go 1.26. It runs as UID 10002 with a read-only root filesystem (except
   temporary files) and without `--offline`, `--force`, or debug tags. Upstream's
   default attestation policy (including its allowed failures) is preserved. A

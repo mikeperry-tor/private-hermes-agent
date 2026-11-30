@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 FROM golang:1.26-bookworm AS build
-ARG TEEP_REV=6548996bb53ffa74e05d2b2f52e71534d1650149
+ARG TEEP_REV=5d5b98ef125fe14aba31aca0519c4b1b843541fc
 WORKDIR /src
 RUN git init . \
     && git remote add origin https://github.com/13rac1/teep.git \
