@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,8 +52,60 @@ class EngineError(RuntimeError):
     pass
 
 
+def missing_engine_error(selected=None):
+    selected = engine() if selected is None else selected
+    if selected == 'docker':
+        return EngineError(
+            'The docker command was not found on PATH. '
+            'Start Docker Desktop (with WSL integration enabled on Windows) or install Docker Engine, '
+            'or set CONTAINER_ENGINE=podman.'
+        )
+    return EngineError(
+        'The podman command was not found on PATH. '
+        'Install Podman 5.4 or later, or set CONTAINER_ENGINE=docker.'
+    )
+
+
+def require_engine_executable(selected=None):
+    """Ensure the selected engine executable is available on PATH."""
+    selected = engine() if selected is None else selected
+    executable = 'docker' if selected == 'docker' else 'podman'
+    if shutil.which(executable) is None:
+        raise missing_engine_error(selected)
+
+
+def subprocess_exit(error):
+    """Print any captured diagnostic from a failed subprocess and exit without a traceback."""
+    if error.returncode == 127:
+        try:
+            require_engine_executable()
+        except EngineError as missing:
+            raise SystemExit(str(missing)) from None
+    code = error.returncode or 1
+    stdout = ''
+    if error.stdout:
+        raw_stdout = error.stdout.decode('utf-8', 'replace') if isinstance(error.stdout, bytes) else error.stdout
+        stdout = raw_stdout.strip()
+    if error.stderr is None:
+        if stdout:
+            print(stdout, file=sys.stderr)
+        raise SystemExit(code) from None
+    stderr = error.stderr.decode('utf-8', 'replace') if isinstance(error.stderr, bytes) else error.stderr
+    detail = stderr.strip() or stdout
+    print(detail or f'Command failed with exit status {code}.', file=sys.stderr)
+    raise SystemExit(code) from None
+
+
 def _output(*args):
-    return subprocess.run(args, cwd=ROOT, text=True, capture_output=True, check=True).stdout
+    try:
+        return subprocess.run(args, cwd=ROOT, text=True, capture_output=True, check=True).stdout
+    except FileNotFoundError:
+        require_engine_executable()
+        raise
+    except subprocess.CalledProcessError as error:
+        if error.returncode == 127:
+            require_engine_executable()
+        raise
 
 
 def _configured_env_paths(path=None, root=None):
@@ -154,6 +207,8 @@ def check_engine():
                               'the stack runs on the local rootless Podman only.')
         try:
             info = json.loads(_output(*engine_command(), 'info', '--format', 'json'))
+        except FileNotFoundError as error:
+            raise missing_engine_error('podman') from error
         except (OSError, subprocess.CalledProcessError, ValueError) as error:
             raise EngineError('The podman command is required with CONTAINER_ENGINE=podman.') from error
         host = info.get('host') or {}
@@ -167,6 +222,8 @@ def check_engine():
             provider = subprocess.run([*engine_command(), '--log-level=debug', 'compose', 'version'],
                                       cwd=ROOT, text=True, capture_output=True, check=True,
                                       env={**os.environ, 'PODMAN_COMPOSE_WARNING_LOGS': 'true'})
+        except FileNotFoundError as error:
+            raise missing_engine_error('podman') from error
         except (OSError, subprocess.CalledProcessError) as error:
             raise EngineError('podman compose needs Docker Compose 2.36 or later as its provider.') from error
         if 'Docker Compose' not in provider.stdout or _version(provider.stdout.rsplit(' ', 1)[-1]) < (2, 36, 0):
@@ -179,6 +236,8 @@ def check_engine():
             raise reaches_podman
         components = json.loads(_output('docker', 'version', '--format', '{{json .Server.Components}}'))
         server = _output('docker', 'version', '--format', '{{.Server.Version}}')
+    except FileNotFoundError as error:
+        raise missing_engine_error('docker') from error
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         raise EngineError('Docker Engine is required with CONTAINER_ENGINE=docker.') from error
     names = [entry.get('Name') for entry in components or [] if isinstance(entry, dict)]
@@ -263,7 +322,7 @@ def remove_networks(command):
         return
     try:
         config = json.loads(_output(*command, '--profile', '*', 'config', '--format', 'json'))
-    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+    except (EngineError, OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f'Could not list the project networks to remove: {error}', file=sys.stderr, flush=True)
         return
     for network in (config.get('networks') or {}).values():
@@ -345,6 +404,8 @@ def settings(extra=(), options=(), *, allow_unused_teep=False, env=None):
     extra_env = [f'{name}={value}' for name, value in (env or {}).items()]
     prefix = ['env', *extra_env, *(f'{name}=' for name in TEEP_RENDER_PLACEHOLDERS)]
     result = subprocess.run(prefix + command, cwd=ROOT, text=True, capture_output=True)
+    if result.returncode == 127:
+        require_engine_executable()
     if result.returncode and allow_unused_teep:
         # Compose parses commands and ports for unselected services too. Retry
         # with placeholders only when reading a managed launch that omits Teep.
@@ -355,7 +416,8 @@ def settings(extra=(), options=(), *, allow_unused_teep=False, env=None):
             if not config.teep:
                 return config, disabled
     if result.returncode:
-        raise RuntimeError(result.stderr.strip() or 'Compose could not render the deployment settings.')
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip()
+                           or 'Compose could not render the deployment settings.')
     return Settings.read(json.loads(result.stdout)['x-deployment']), prefix
 
 

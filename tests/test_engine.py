@@ -5,6 +5,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -200,6 +201,7 @@ class EngineCommandTests(unittest.TestCase):
                                 (self.docker(client='podman version 5.4.2'), 'reaches Podman'),
                                 (self.docker(server='27.9.9'), 'Engine 28'),
                                 (self.docker(compose='2.35.9'), 'Compose 2.36'),
+                                ({'docker': FileNotFoundError('docker')}, 'docker command was not found on PATH'),
                                 ({'docker': OSError('no docker')}, 'Docker Engine is required')):
             with self.subTest(reason=reason), self.assertRaisesRegex(deployment.EngineError, reason):
                 self.checked('docker', answers)
@@ -213,6 +215,8 @@ class EngineCommandTests(unittest.TestCase):
                                 (self.podman(socket=False), 'podman.socket'),
                                 (self.podman(provider='Docker Compose version v2.26.1'), '2.36'),
                                 (self.podman(provider='podman-compose version 1.0.6'), '2.36'),
+                                ({'podman --remote=false info': FileNotFoundError('podman')},
+                                 'podman command was not found on PATH'),
                                 ({'podman --remote=false info': OSError('no podman')}, 'podman command')):
             with self.subTest(reason=reason), self.assertRaisesRegex(deployment.EngineError, reason):
                 self.checked('podman', answers)
@@ -1126,6 +1130,113 @@ class EngineDependentCheckTests(unittest.TestCase):
         self.assertEqual([str(net) for net in preflight.subnets(docker)], ['10.203.83.0/24'])
         self.assertEqual([str(net) for net in preflight.subnets(podman)], ['10.203.84.0/24'])
         self.assertEqual(preflight.subnets({'Name': 'empty', 'IPAM': {'Config': None}}), [])
+
+
+class MissingEngineExecutableTests(unittest.TestCase):
+    def setUp(self):
+        deployment.engine.cache_clear()
+        deployment.check_engine.cache_clear()
+        deployment._AMBIENT_OVERRIDES.clear()
+
+    tearDown = setUp
+
+    def test_require_engine_executable_reports_missing_docker_and_podman(self):
+        with patch.object(deployment.shutil, 'which', return_value=None):
+            with self.assertRaisesRegex(deployment.EngineError, 'docker command was not found on PATH.*Docker Desktop'):
+                deployment.require_engine_executable('docker')
+            with self.assertRaisesRegex(deployment.EngineError, 'podman command was not found on PATH.*Podman 5.4'):
+                deployment.require_engine_executable('podman')
+
+    def test_subprocess_exit_formats_captured_and_uncaptured_failures_without_traceback(self):
+        with patch.object(deployment, 'require_engine_executable', side_effect=deployment.missing_engine_error('docker')):
+            with self.assertRaisesRegex(SystemExit, 'docker command was not found on PATH'):
+                deployment.subprocess_exit(subprocess.CalledProcessError(127, ['env', 'docker'], stderr='env: docker'))
+
+        stderr = io.StringIO()
+        with patch('sys.stderr', stderr), self.assertRaises(SystemExit) as stopped:
+            deployment.subprocess_exit(subprocess.CalledProcessError(2, ['docker', 'compose', 'build']))
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertEqual(stderr.getvalue(), '')
+
+        stderr = io.StringIO()
+        with patch('sys.stderr', stderr), self.assertRaises(SystemExit) as stopped:
+            deployment.subprocess_exit(subprocess.CalledProcessError(1, ['docker'], output='stub guidance\n'))
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertEqual(stderr.getvalue().strip(), 'stub guidance')
+
+        stderr = io.StringIO()
+        with patch('sys.stderr', stderr), self.assertRaises(SystemExit) as stopped:
+            deployment.subprocess_exit(subprocess.CalledProcessError(1, ['docker'], stderr=b'daemon not running\n'))
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertEqual(stderr.getvalue().strip(), 'daemon not running')
+
+        stderr = io.StringIO()
+        with patch('sys.stderr', stderr), self.assertRaises(SystemExit) as stopped:
+            deployment.subprocess_exit(subprocess.CalledProcessError(3, ['docker'], output='out detail\n', stderr=''))
+        self.assertEqual(stopped.exception.code, 3)
+        self.assertEqual(stderr.getvalue().strip(), 'out detail')
+
+        stderr = io.StringIO()
+        with patch('sys.stderr', stderr), self.assertRaises(SystemExit) as stopped:
+            deployment.subprocess_exit(subprocess.CalledProcessError(4, ['docker'], output='', stderr=''))
+        self.assertEqual(stopped.exception.code, 4)
+        self.assertIn('exit status 4', stderr.getvalue())
+
+    def test_operator_scripts_report_missing_engine_without_traceback(self):
+        env_bin = shutil.which('env')
+        self.assertIsNotNone(env_bin)
+        with tempfile.TemporaryDirectory() as bin_dir:
+            os.symlink(env_bin, Path(bin_dir) / 'env')
+            base_env = {k: v for k, v in os.environ.items() if k not in deployment.PODMAN_OVERRIDES}
+            for selected, expected in (('docker', 'The docker command was not found on PATH.'),
+                                       ('podman', 'The podman command was not found on PATH.')):
+                env = {**base_env, 'PATH': bin_dir, 'CONTAINER_ENGINE': selected}
+                scripts = (
+                    ['scripts/stack.py', 'up'],
+                    ['scripts/stack.py', 'build'],
+                    ['scripts/stack.py', 'down'],
+                    ['scripts/stack.py', 'chat'],
+                    ['scripts/stack.py', 'config'],
+                    ['scripts/stack.py', 'compose', 'ps'],
+                    ['scripts/plugins.py'],
+                    ['scripts/check-updates.py'],
+                    ['scripts/x402_treazury.py', 'status'],
+                    ['scripts/preflight.py'],
+                )
+                for args in scripts:
+                    with self.subTest(engine=selected, script=args):
+                        result = subprocess.run([sys.executable, *args], cwd=ROOT, env=env,
+                                                text=True, capture_output=True)
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(expected, result.stderr)
+                        self.assertNotIn('Traceback', result.stderr)
+                        self.assertNotIn('Traceback', result.stdout)
+                        self.assertNotIn('env:', result.stderr)
+
+    def test_onion_address_and_init_config_report_missing_engine_cleanly(self):
+        import onion_address
+        with patch.object(deployment.shutil, 'which', return_value=None), \
+                patch.object(deployment, 'engine', return_value='docker'):
+            with self.assertRaisesRegex(deployment.EngineError, 'docker command was not found on PATH'):
+                onion_address.maintenance(['ps', '-a', '-q', 'tor'])
+
+        spec = importlib.util.spec_from_file_location('init_config_missing_engine', ROOT / 'scripts/init-config.py')
+        init_config = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(init_config)
+        env_bin = shutil.which('env')
+        self.assertIsNotNone(env_bin)
+        with tempfile.TemporaryDirectory() as bin_dir, tempfile.TemporaryDirectory() as folder:
+            os.symlink(env_bin, Path(bin_dir) / 'env')
+            root = Path(folder)
+            shutil.copy2(ROOT / '.env.example', root / '.env.example')
+            (root / 'components/network').mkdir(parents=True)
+            shutil.copy2(ROOT / 'components/network/mcp-allowlist.json',
+                         root / 'components/network/mcp-allowlist.json')
+            with patch.dict(os.environ, {'PATH': bin_dir, 'CONTAINER_ENGINE': 'docker'}), \
+                    patch.object(sys, 'argv', ['init-config.py']):
+                deployment.engine.cache_clear()
+                with self.assertRaisesRegex(deployment.EngineError, 'The docker command was not found on PATH.'):
+                    init_config.main(root=root)
 
 
 if __name__ == '__main__':

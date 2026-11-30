@@ -33,12 +33,12 @@ def initialize(root, wallet_only=False):
         initialize_credentials(root)
 
 
-if __name__ == '__main__':
+def main(root=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--wallet', action='store_true', help='Prepare new-wallet Tor/network inputs without unrelated host paths')
     parser.add_argument('--host-only', action='store_true', help='Prepare host files without rendering ingress configuration')
     args = parser.parse_args()
-    initialize(Path(__file__).resolve().parents[1], wallet_only=args.wallet)
+    initialize(Path(__file__).resolve().parents[1] if root is None else Path(root), wallet_only=args.wallet)
     if not args.wallet and not args.host_only:
         from deployment import render, settings
         config, _ = settings(allow_unused_teep=True)
@@ -46,3 +46,10 @@ if __name__ == '__main__':
     print('Initialized local configuration; existing settings and application volumes preserved.')
     if not args.wallet:
         print('Webapp password: config/webapp/password (0600); credentials were not printed.')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError) as error:
+        raise SystemExit(str(error)) from None

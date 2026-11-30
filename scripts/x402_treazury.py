@@ -14,7 +14,8 @@ import sys
 import threading
 import time
 from deployment import (ROOT, command_env_prefix, engine_command, inspect_launch,
-                        maintenance_compose, parse_launch, prepare_launch)
+                        maintenance_compose, parse_launch, prepare_launch,
+                        require_engine_executable, subprocess_exit)
 from addressing import DEFAULT_NETWORK_PREFIX
 from provisioning import (ensure_research_config_dir, initialize_research_config,
                           merge_research_config, report_research_config_notice,
@@ -92,7 +93,15 @@ class Controller:
         model, networked = inspect_launch(self.command, parse_launch(arguments))
         if networked:
             prepare_launch(self.command, model)
-        return subprocess.run([*self.command, *arguments], cwd=self.root, text=True, check=True, **kwargs)
+        try:
+            return subprocess.run([*self.command, *arguments], cwd=self.root, text=True, check=True, **kwargs)
+        except FileNotFoundError:
+            require_engine_executable()
+            raise
+        except subprocess.CalledProcessError as error:
+            if error.returncode == 127:
+                require_engine_executable()
+            raise
 
     def admin(self, action, capture=False):
         saved_state = ('inspect', 'status', 'connected', 'disconnected', 'activation-failed')
@@ -425,6 +434,8 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError, KeyboardInterrupt) as error:
+    except subprocess.CalledProcessError as error:
+        subprocess_exit(error)
+    except (OSError, ValueError, KeyError, RuntimeError, KeyboardInterrupt) as error:
         print(str(error) or 'Interrupted; wallet journals were retained.', file=sys.stderr)
         sys.exit(1)

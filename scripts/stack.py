@@ -9,7 +9,8 @@ import subprocess
 import sys
 from deployment import (ROOT, check_bind_sources, check_engine, compose, compose_base, compose_files,
                         engine, engine_command, inspect_launch, maintenance_command, maintenance_compose, prepare_launch,
-                        parse_launch, remove_networks, render, settings, split_passthrough)
+                        parse_launch, remove_networks, render, require_engine_executable, settings, split_passthrough,
+                        subprocess_exit)
 from addressing import DEFAULT_NETWORK_PREFIX, validate_network_prefix
 from auth import validate
 from x402_treazury import Controller, operation_lock
@@ -25,6 +26,7 @@ RECOVERY = 'Close open chats and run make down, then make up.'
 
 
 def run(command, **kwargs):
+    require_engine_executable()
     return subprocess.run(command, cwd=ROOT, check=True, **kwargs)
 
 
@@ -307,4 +309,6 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, ValueError, RuntimeError) as error:
-        raise SystemExit(str(error))
+        raise SystemExit(str(error)) from None
+    except subprocess.CalledProcessError as error:
+        subprocess_exit(error)

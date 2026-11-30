@@ -8,7 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from deployment import ROOT, engine_command, check_bind_sources
+from deployment import ROOT, engine_command, check_bind_sources, require_engine_executable
 
 RESEARCH_CONFIG_DIR = Path('config/x402_treazury')
 RESEARCH_CONFIG = RESEARCH_CONFIG_DIR / 'research_desk.toml'
@@ -93,9 +93,18 @@ def _write_atomic(path, content, mode=0o644):
 
 def research_image(command):
     """Resolve the local x402_treazury image tag from the active Compose model."""
-    model = json.loads(subprocess.check_output(
-        [*command, '--profile', 'x402_treazury', 'config', '--format', 'json'],
-        cwd=ROOT, text=True))
+    try:
+        output = subprocess.check_output(
+            [*command, '--profile', 'x402_treazury', 'config', '--format', 'json'],
+            cwd=ROOT, text=True, stderr=subprocess.PIPE)
+    except FileNotFoundError:
+        require_engine_executable()
+        raise
+    except subprocess.CalledProcessError as error:
+        if error.returncode == 127:
+            require_engine_executable()
+        raise
+    model = json.loads(output)
     return model['services']['x402_treazury']['image']
 
 

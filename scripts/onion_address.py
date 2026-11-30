@@ -3,13 +3,14 @@
 import subprocess
 import sys
 
-from deployment import ROOT, check_bind_sources, maintenance_compose
+from deployment import ROOT, check_bind_sources, maintenance_compose, require_engine_executable
 
 sys.path.insert(0, str(ROOT / 'components/network'))
 from onion import hostname
 
 
 def maintenance(arguments, *, check=True):
+    require_engine_executable()
     try:
         command = maintenance_compose()
         check_bind_sources(command, arguments)

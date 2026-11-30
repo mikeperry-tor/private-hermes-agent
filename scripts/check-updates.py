@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
-from deployment import ROOT, maintenance_compose
+from deployment import ROOT, maintenance_compose, require_engine_executable, subprocess_exit
 
 
 def inventory(root=ROOT):
@@ -40,6 +40,7 @@ def main():
     parser.add_argument('--json', action='store_true')
     args = parser.parse_args()
     command = maintenance_compose()
+    require_engine_executable()
     if not subprocess.check_output([*command, 'ps', '-q', '--status', 'running', 'hermes'], cwd=ROOT, text=True).strip():
         raise SystemExit('Start the stack with make up first; update checks use its Tor route.')
     worker = (ROOT / 'components/updates/check.py').read_text()
@@ -60,4 +61,9 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError) as error:
+        raise SystemExit(str(error)) from None
+    except subprocess.CalledProcessError as error:
+        subprocess_exit(error)
