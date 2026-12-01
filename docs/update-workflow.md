@@ -46,34 +46,296 @@ branches (`fix/*` and `feat/*`) advance. The local working clone is
 `upstream_work/hermes-agent/`; see
 [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance).
 
-When a new Hermes release still needs candidate patches:
+When active upstream submission branches (`W1-1` through `W3-3`) sit on a
+commit that is an ancestor of the new official release, upgrade in two stages:
+target the new release commit first to package and live-qualify the Private
+Hermes stack, then hop the qualified branches onto latest `origin/main` when
+preparing upstream PRs. This avoids rebasing across post-release `main` churn
+while qualifying a release and lets any live-stack fixes land directly on the
+owning branches on `<release>` before hopping to `origin/main`.
 
-1. Start a temporary replay branch from the exact source commit shipped in the
-   new official image. Compare the previous release replay against the active
-   submission branches (`fix/*` and `feat/*` in `upstream_work/hermes-agent/`)
-   to identify which fixes belong on the new base.
-2. Replay only the topic commits the new release still lacks, including the
-   shared managed-configuration prerequisite (`W1-1`, `fix/managed-config`)
-   once and resolving overlaps.
-   For any feature upstream has adopted, verify it with upstream's tests and our
-   packaged checks, then drop that candidate patch and duplicate tests while
-   keeping wrapper tests for configuration, isolation, ingress, and storage. If
-   upstream has adopted all candidate changes, remove
-   `0001-upstream-candidates.patch` and its build input.
-3. Export the diff from the new release base to the combined replay head as
-   `0001-upstream-candidates.patch`. Exclude upstream Python and TUI tests,
-   website files, contributor metadata, Electron-only files, `scripts/`, and
-   `cli-config.yaml.example`. Keep renderer tests used by
-   `make hermes-ui-test`. Record the base commit and replay head in
-   the upgrade plan, then rebase the downstream deployment and privacy patches
-   (`0002`+) and verify the full series against the packaged source.
-4. Record the carried topics, overlap resolutions, and test results in the
-   upgrade plan. Push the combined replay to `stack-patches/<release>/combined`
-   and keep the active submission branches intact for open PRs.
+If active submission branches are not ancestors of `<release-commit>` (for
+example, after hopping to `origin/main` ahead of a patch release or a separate
+release branch), keep the `origin/main` submission branches untouched and
+replay or cherry-pick the needed topics onto `<release-commit>` from
+`stack-patches/<prev-release>/combined` or `backup/<prev-release>/*` to build
+`stack-patches/<release>/combined`.
+
+### Stage 1: Rebase onto the new release and package the stack
+
+1. **Snapshot and scan overlaps:** Save local `backup/<prev-base>/*` refs for
+   every active submission branch, prune stale worktrees, and confirm linear
+   ancestry (`<prev-base> -> <release-commit> -> origin/main`). Inspect
+   `<prev-base>..<release-commit>` for upstream changes that overlap or
+   supersede any active topic, and check whether upstream changed Python test
+   dependencies (`pyproject.toml` and `uv.lock`), bumped
+   `devDependencies.typescript` in root `package.json`, or changed npm
+   lockfiles used by the offline test images.
+2. **Rebase active topics onto the release commit:** Rebase each active
+   submission branch that the new release still lacks onto the exact source
+   commit shipped in the new official image (keeping shared prerequisite bases
+   clean for dependent waves). Use clean temporary worktrees under
+   `upstream_work/worktrees/`. For any topic upstream has adopted, verify it
+   with upstream's tests and our packaged checks, then drop that candidate
+   branch and duplicate tests while keeping wrapper tests for configuration,
+   isolation, ingress, and storage. Verify each retained branch with
+   `scripts/check`, `git show --check`, and focused tests using
+   [Offline Docker verification for upstream branches](#offline-docker-verification-for-upstream-branches).
+3. **Build and review the combined release replay:** Merge the verified wave
+   branches onto `<release-commit>` as `stack-patches/<release>/combined`
+   (leaving individual `fix/*` and `feat/*` branches untouched), resolve shared
+   paths using [Shared-path conflict rules](#shared-path-conflict-rules), and
+   run `scripts/check` plus cross-topic Python, Desktop, and `ui-tui` tests.
+   Run an independent review over the rebased branches and combined replay
+   before packaging.
+4. **Pause for the stack upgrade, export the patch, and qualify:** Pause the
+   upstream preparation plan per
+   [planned pauses and multi-stage transitions](planning-workflow.md#planned-pauses-and-multi-stage-transitions),
+   then execute the Private Hermes stack upgrade. Export
+   `<release-commit>..stack-patches/<release>/combined` as
+   `components/hermes/patches/0001-upstream-candidates.patch`. Exclude upstream
+   Python and TUI tests (`tests/`, `ui-tui/src/__tests__/`), `website/`,
+   `contributors/`, `apps/desktop/electron/`, `scripts/`, and
+   `cli-config.yaml.example`, while keeping renderer tests used by
+   `make hermes-ui-test`. If upstream has adopted all candidate changes, remove
+   `0001-upstream-candidates.patch` and its build input instead. Rebase
+   downstream deployment and privacy patches (`0002`+), verify the full series
+   against the packaged source, and run cross-engine qualification.
+5. **Record provenance and keep live-stack fixes in sync:** Record the release
+   commit, combined replay head, and patch SHA-256 in
+   [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance),
+   and push `stack-patches/<release>/combined` to `fork` when authorized. If
+   live qualification surfaces a bug in a candidate topic, follow
+   [Maintaining candidate fixes between upgrades](#maintaining-candidate-fixes-between-upgrades):
+   commit the fix on the owning wave branch on `<release-commit>`, re-merge
+   `stack-patches/<release>/combined` (never squash it), re-export
+   `0001-upstream-candidates.patch`, and update the combined replay head and
+   patch SHA-256 in provenance.
+
+### Stage 2: Hop qualified branches onto `origin/main`
+
+Run Stage 2 after the release stack passes cross-engine qualification. If
+upstream PR submission is not immediate, Stage 2 can wait until right before
+opening PRs so rapid `origin/main` refactors are absorbed once.
+
+1. **Verify wave sync, snapshot, and fetch `origin/main`:** Confirm
+   `stack-patches/<release>/combined` has no commits outside the wave branches
+   and that any `00NN-*.patch` hotfixes targeting `W1-1` through `W3-3` are
+   already present on their owning wave branches. Save `backup/<release>/*`
+   refs for all active submission branches, fetch latest `origin/main`, and
+   scan `<release-commit>..origin/main` for package moves, file renames, or
+   newly adopted topics.
+2. **Transition checkpoints, rebase, and clean commit history:** Transition
+   per-branch checkpoints in the upstream preparation plan per
+   [planned pauses and multi-stage transitions](planning-workflow.md#planned-pauses-and-multi-stage-transitions),
+   and rebase all active wave branches from `<release-commit>` onto
+   `origin/main` in wave dependency order. As each wave branch is rebased (and
+   before rebasing dependent waves onto it), fold any accumulated small fixup
+   commits into their owning logical commits so every wave branch presents a
+   clean, coherent commit sequence for upstream review without a trailing pile
+   of incremental fixes (preserving intentional subsystem commit boundaries
+   across multi-commit branches and splittable tails). Perform history cleanup
+   before opening upstream PRs; never rewrite or force-push a branch that
+   already has an open PR on `fork` without explicit user authorization. Verify
+   each branch plus a temporary combined merge with `scripts/check`,
+   `git show --check`, and focused offline Docker tests (saving logs under a
+   separate `main/` evidence subdirectory so `<release>` logs stay intact).
+3. **Refresh drafts, docs, and run final review:** Update base and branch SHAs,
+   commit counts, and diffstats in `upstream_work/submissions/W*.md`, the
+   upstream preparation plan, and wrapper docs (`docs/development.md` and
+   `docs/updates-and-plugins.md`). Run a fresh independent review over the
+   rebased branches, drafts, and doc edits, keeping active submission branches
+   intact for open PRs.
+
+### Maintaining candidate fixes between upgrades
+
+Never hand-edit `components/hermes/patches/0001-upstream-candidates.patch`,
+never squash `stack-patches/<release>/combined`, and never leave a
+candidate-topic fix only on `stack-patches/<release>/combined`. Keep the
+running stack and the upstream wave branches in sync in the same task:
+
+1. **Between Stage 1 and Stage 2 (wave branches are still on `<release>`):**
+   Commit any fix to a candidate topic (`W1-1` through `W3-3`) directly on the
+   owning wave branch (`fix/*` or `feat/*`) on `<release>` with upstream tests
+   and `scripts/check`. Re-merge `stack-patches/<release>/combined` from the
+   wave branches, re-export `0001-upstream-candidates.patch`, and update the
+   combined replay head and patch SHA-256 in
+   [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance).
+2. **After Stage 2 (wave branches are on `origin/main`, stack is on `<release>`):**
+   Commit the fix on the owning `origin/main` wave branch in the same task so
+   upstream PRs stay current. For the running `<release>` stack, keep
+   `0001-upstream-candidates.patch` frozen and ship the hotfix as a narrow
+   numbered patch `components/hermes/patches/00NN-<topic>.patch` applied after
+   existing patches, recorded in the
+   [downstream responsibility inventory](updates-and-plugins.md#downstream-responsibility-inventory)
+   with removal condition `Drop on next release upgrade; already in W<x>-<y> on origin/main`.
+3. **New standalone upstream candidates (outside `W1-1` through `W3-3`):**
+   Ship as a narrow numbered patch `components/hermes/patches/00NN-<topic>.patch`,
+   document its purpose, validation, and removal condition in the
+   [downstream responsibility inventory](updates-and-plugins.md#downstream-responsibility-inventory),
+   and list it under `#### Open findings and next action` in
+   [hermes-upstream-prep.md](plans/hermes-upstream-prep.md) until promoted to a
+   wave branch or dropped.
+
+### Shared-path conflict rules
+
+Apply these rules across both release rebases and combined merges:
+
+- `website/docs/user-guide/managed-scope.md`: preserve strict-reader and
+  configuration documentation from all active waves (`W3-1`, `W3-2`, and
+  `W3-3`).
+- `tools/browser_use_cli.py` (or its relocated module path after upstream
+  package moves): preserve both `W3-1` executor routing and `W2-3`
+  `tool_refusal` checks.
+- `tools/mcp_tool_agent.py` (or its relocated path under `tools/mcp/`):
+  preserve native `_refresh_name_dependent_defs` and `W2-3`'s managed
+  `permitted` filter.
+- `apps/shared/src/gateway-contract.{generated.ts,openrpc.json}` and
+  `tests/hermes_cli/serve_handler_ledger.json`: always regenerate with
+  `scripts/gen_gateway_contracts.py` and `scripts/gen_serve_handler_ledger.py`
+  inside Docker rather than hand-editing merge conflicts.
+
+## Offline Docker verification for upstream branches
+
+Run upstream native checks in temporary container checkouts (`--network none`
+and `--init`) with read-only host mounts so host worktrees and host `~/.hermes`
+are never mutated. Python, `scripts/check`, and contract-generation containers
+run as UID `10000:10000` with `--tmpfs /workspace:ro,mode=000` so the
+container's stale `/workspace` directory cannot trigger false failures in
+`test_web_server_fs_session_workspace.py`. Desktop and `ui-tui` containers
+mount `/src:ro` and overwrite container-local copies inside `/opt/hermes`.
+
+### Python tests and `scripts/check`
+
+Image `private-hermes-executor-access-native-tests:local` provides the Python
+test venv at `/opt/executor-access-test-env/bin/python` and cached TypeScript
+`6.0.3` at `/opt/hermes/node_modules/typescript`.
+
+```bash
+set -o pipefail
+mkdir -p upstream_work/wave-rebase-evidence/<SUBDIR>
+docker run --rm --init --entrypoint "" --user 10000:10000 --network none \
+  --tmpfs /workspace:ro,mode=000 \
+  -v "$(pwd)/upstream_work/hermes-agent:/src-repo:ro" \
+  -e HOME=/tmp/home -e HERMES_HOME=/tmp/hermes-home \
+  -e HERMES_PYTHON=/opt/executor-access-test-env/bin/python \
+  -e PATH=/opt/executor-access-test-env/bin:/usr/local/bin:/usr/bin:/bin \
+  private-hermes-executor-access-native-tests:local \
+  sh -c '
+    mkdir -p /tmp/home/.cache/hermes-code-health/typescript-6.0.3/node_modules /tmp/hermes-home /tmp/work &&
+    ln -s /opt/hermes/node_modules/typescript /tmp/home/.cache/hermes-code-health/typescript-6.0.3/node_modules/typescript &&
+    git clone -q --no-checkout /src-repo /tmp/work &&
+    cd /tmp/work &&
+    git checkout -q "<TARGET_SHA>" &&
+    python3 scripts/check --base "<BASE_SHA>" &&
+    scripts/run_tests.sh <TEST_PATHS...>
+  ' 2>&1 | tee "upstream_work/wave-rebase-evidence/<SUBDIR>/<NAME>.log"
+```
+
+- **TypeScript pin:** `scripts/code_health/ts_measure.py` reads
+  `devDependencies.typescript` from root `package.json`. If upstream bumps that
+  version, update the `typescript-<version>` cache directory name above (or
+  rebuild the offline test image if a newer compiler is required).
+- **Known container-only baseline behavior:** Inside Docker (`/.dockerenv`),
+  `tests/cron/test_file_permissions.py` fails 4 mode assertions (`0755` and
+  `0644` instead of `0700` and `0600`) identically on unmodified upstream
+  bases, and Windows-only tests skip on Linux. Compare any unexpected failure
+  against the unmodified target base in the same container before treating it
+  as a regression.
+
+### Regenerating OpenRPC contracts and serve-handler ledger
+
+Whenever `tui_gateway/contracts/` or `hermes_cli/web_routers/` changes (`W3-2`,
+`W3-3`, or a combined merge), regenerate the tracked artifacts inside Docker
+and copy only the generated files back into the worktree. Grant write access on
+the temporary output directory so UID `10000` can write on both macOS Docker
+Desktop and native Linux Docker:
+
+```sh
+OUT_DIR="$(mktemp -d)"
+chmod 777 "$OUT_DIR"
+docker run --rm --init --entrypoint "" --user 10000:10000 --network none \
+  -v "<WORKTREE_ABS_PATH>:/work:ro" \
+  -v "$OUT_DIR:/out" \
+  -e HOME=/tmp/home -e HERMES_HOME=/tmp/hermes-home \
+  -e PATH=/opt/executor-access-test-env/bin:/usr/local/bin:/usr/bin:/bin \
+  private-hermes-executor-access-native-tests:local \
+  sh -c '
+    mkdir -p /tmp/home /tmp/hermes-home /tmp/src /out/gen &&
+    cp -a /work/. /tmp/src/ && rm -f /tmp/src/.git &&
+    cd /tmp/src &&
+    python3 scripts/gen_gateway_contracts.py &&
+    python3 scripts/gen_serve_handler_ledger.py &&
+    cp apps/shared/src/gateway-contract.generated.ts /out/gen/ &&
+    cp apps/shared/src/gateway-contract.openrpc.json /out/gen/ &&
+    cp tests/hermes_cli/serve_handler_ledger.json /out/gen/
+  '
+# Copy files from "$OUT_DIR/gen/" into "<WORKTREE_ABS_PATH>", then remove "$OUT_DIR".
+```
+
+### Desktop and TUI TypeScript and Vitest
+
+Image `private-hermes-webapp-build:qualification` (built by `make hermes-ui-test`
+from the `webapp-build` target of `components/hermes/Dockerfile`) holds frozen
+`node_modules` for `apps/desktop` (under
+`/opt/hermes/.build/webapp-workspace/apps/desktop`) and `ui-tui` (under
+`/opt/hermes/ui-tui`). Replace `apps/shared/src`, `apps/shared/package.json`,
+`apps/desktop/src`, and `ui-tui/src` cleanly inside a temporary
+`--network none` container before running `tsc --noEmit` and `vitest`:
+
+```sh
+docker run --rm --init --entrypoint "" --network none \
+  -v "<WORKTREE_ABS_PATH>:/src:ro" \
+  private-hermes-webapp-build:qualification \
+  sh -c '
+    rm -rf /opt/hermes/.build/webapp-workspace/apps/shared/src /opt/hermes/.build/webapp-workspace/apps/desktop/src &&
+    cp -a /src/apps/shared/src /opt/hermes/.build/webapp-workspace/apps/shared/src &&
+    cp /src/apps/shared/package.json /opt/hermes/.build/webapp-workspace/apps/shared/package.json &&
+    cp -a /src/apps/desktop/src /opt/hermes/.build/webapp-workspace/apps/desktop/src &&
+    mkdir -p /opt/hermes/.build/webapp-workspace/tests/fixtures &&
+    cp /src/tests/fixtures/session-resume-active-turn.json /opt/hermes/.build/webapp-workspace/tests/fixtures/ &&
+    cd /opt/hermes/.build/webapp-workspace/apps/desktop &&
+    node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p tsconfig.json --noEmit &&
+    node node_modules/vitest/vitest.mjs run --project ui <DESKTOP_TEST_PATHS...>
+  '
+```
+
+For branches that touch `apps/desktop/electron/` (such as `W1-4`'s
+`apps/desktop/electron/ssh-connection.test.ts`), also replace
+`/opt/hermes/.build/webapp-workspace/apps/desktop/electron` from
+`/src/apps/desktop/electron` and run Vitest with `--project electron` (or omit
+`--project ui` to run both UI and Electron tests).
+
+For `ui-tui`:
+
+```sh
+docker run --rm --init --entrypoint "" --network none \
+  -v "<WORKTREE_ABS_PATH>:/src:ro" \
+  private-hermes-webapp-build:qualification \
+  sh -c '
+    rm -rf /opt/hermes/apps/shared/src /opt/hermes/ui-tui/src &&
+    cp -a /src/apps/shared/src /opt/hermes/apps/shared/src &&
+    cp /src/apps/shared/package.json /opt/hermes/apps/shared/package.json &&
+    cp -a /src/ui-tui/src /opt/hermes/ui-tui/src &&
+    cd /opt/hermes/ui-tui &&
+    /opt/hermes/node_modules/.bin/tsc -p tsconfig.json --noEmit &&
+    /opt/hermes/.build/webapp-workspace/apps/desktop/node_modules/.bin/vitest run <TUI_TEST_PATHS...>
+  '
+```
+
+If upstream adds npm dependencies to `apps/desktop`, `apps/shared`, or `ui-tui`
+that are absent from `private-hermes-webapp-build:qualification`, rebuild that
+image from the updated lockfile (`make hermes-ui-test` or `--target webapp-build`
+of `components/hermes/Dockerfile`) before running UI tests.
 
 ## Qualification and regression checklist
 
 ### Frontend, routes, and dispatch
+
+Any issue affecting Private Hermes's security or privacy properties is in scope
+for these audits, even if it was introduced in an earlier upstream release and
+missed during a prior upgrade; do not exclude findings merely because they
+predate the current release diff.
 
 - Build the WebApp and Ink TUI bundles with upstream's frozen lockfile and
   hash-verified `pnpm` pin in a separate build stage. The runtime image may
@@ -86,6 +348,33 @@ When a new Hermes release still needs candidate patches:
   and refusal of unauthorized or invalid requests without state mutation. Test
   unconfigured-provider refusal directly rather than enabling a provider or
   widening grants to exercise a route.
+- Audit browser containment across `apps/desktop/`, `hermes_cli/dashboard_auth/`,
+  `hermes_cli/web_routers/`, `hermes_cli/webapp*.py`, and
+  `hermes_cli/web_server*.py` (including both the release diff and existing
+  code paths). Scan for HTML resource hints that bypass CSP
+  (`rel="preconnect"`, `rel="dns-prefetch"`, `rel="prefetch"`,
+  `rel="prerender"`, external `rel="modulepreload"`, and
+  `<meta http-equiv="refresh">`) and for external URLs in HTML templates, CSS
+  `@import` or `url()`, theme font loaders, `navigator.sendBeacon`, `WebSocket`,
+  `EventSource`, and `window.open`. Also audit `HTMLResponse`, `FileResponse`,
+  `Link`, and `Refresh` producers, as well as pre-auth routes (especially under
+  `native_auth` paths in `components/hermes/browser_policy.py`), and confirm
+  `tests/hermes_build.py` trusted-HTML and compiled-CSS checks plus
+  cross-browser tunnel checks in `make webapp-test` pass without external
+  connections.
+- Audit upstream tools across `tools/`, `toolsets.py`, and `plugins/` (both
+  newly added or renamed tools and existing registered tools) to confirm
+  whether each runs in the SSH executor, respects `WEBAPP_EXTERNAL_CONTENT`, or
+  belongs in `tools.disabled` in `components/hermes/managed_policy.py`. Confirm
+  `tests/hermes_build.py` verifies that every denied tool name in
+  `managed_policy.py` still matches a registered upstream tool and toolset
+  entry.
+- Audit subprocess invocations (`subprocess`, `create_subprocess`), host
+  workspace file writes, and outbound telemetry, analytics, or update-check
+  endpoints across `hermes_cli/`, `gateway/`, `cron/`, `agent/`, and
+  `tui_gateway/`. Confirm host-side commands touch only Hermes profile state
+  (routing workspace operations to the SSH executor) and that telemetry and
+  automatic update-apply paths remain disabled by default.
 - Preserve ARM64 Chromium discovery, no-follow named-tab marker writes, and
   upstream's restricted-client CDN consumer. Per-hop CDN redirect checks do not
   replace bounded raster retrieval, IP pinning, TLS and credential isolation, or
