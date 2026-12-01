@@ -203,7 +203,8 @@ class ShutdownTests(unittest.TestCase):
                 key.reset_mock()
                 prefix = ['env', 'TEEP_HOST_PORT=8337', 'TEEP_SERVE_ARGS=']
                 settings.return_value = (Settings.read(values(teep_enabled='false')), prefix)
-                with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}):
+                with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}), \
+                        patch.object(stack.shared_permissions, 'prepare'):
                     stack.main()
                 commands = [call.args[0] for call in run.call_args_list]
                 self.assertFalse(any('teep' in command for command in commands))
@@ -233,7 +234,8 @@ class ShutdownTests(unittest.TestCase):
                     patch.object(stack, 'check_bind_sources'), \
                     patch.object(stack, 'prepare_launch'), patch.object(stack, 'check_engine'), patch.object(sys.modules['deployment'], 'engine', return_value='docker'), patch.dict('os.environ'), \
                     patch.object(stack, 'run') as run:
-                with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}):
+                with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}), \
+                        patch.object(stack.shared_permissions, 'prepare'):
                     stack.main()
                 setup.assert_called_once()
                 builds = [call.args[0] for call in run.call_args_list if 'build' in call.args[0]]

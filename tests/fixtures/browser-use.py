@@ -126,7 +126,9 @@ print('PASS: missing DevTools state keeps the live native profile owner', flush=
 def remove_fixture_chromium(pid):
     # This process belongs to the disposable fixture. Force its exit so the
     # recovery check does not depend on how Chromium handles suspended TERM.
-    assert streams.run_in(env, ['kill', '-KILL', pid], timeout=10).returncode == 0
+    kill = streams.run_in(env, ['kill', '-KILL', pid], timeout=10)
+    if kill.returncode != 0 and b'No such process' not in kill.stderr:
+        raise AssertionError(f'kill -KILL {pid} failed: {kill.stderr!r}')
     for _ in range(100):
         proc = streams.run_in(env, ['ps', '-o', 'stat=', '-p', pid], timeout=10)
         if proc.returncode != 0 or proc.stdout.lstrip().startswith(b'Z'):
