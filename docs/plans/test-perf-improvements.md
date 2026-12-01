@@ -1,0 +1,274 @@
+# Test performance improvements
+
+- **Status:** Draft (baseline measurements complete; pending pre-implementation
+  design review and task prioritization)
+- **Working branch:** `hermes-v0.23.5` (plan authored at `eecbea8`; implement
+  on a dedicated branch or after the `v0.23.5` upgrade work settles)
+- **Plan path:** `docs/plans/test-perf-improvements.md`
+- **Owning guides:** [development and qualification](../development.md),
+  [architecture and isolation](../architecture.md), [webapp](../webapp.md)
+
+## Intent and scope
+
+Full cross-engine qualification took roughly 39 minutes on Native Linux Docker
+and roughly 69 minutes on Rootless Podman (both on Debian 13 ARM64 in
+`debvml`). This plan identifies the largest measured time sinks and organizes
+low-risk, verifiable optimizations to cut full-suite wall-clock time without
+weakening any security, isolation, upgrade, or browser-containment assertion.
+
+### Observed baseline timings (`debvml`, Debian 13 ARM64, commit `eecbea8`)
+
+| Suite | Native Linux Docker | Rootless Podman | Primary time sinks observed |
+| --- | --- | --- | --- |
+| `make check` | 8s | 9s | Runs 9+ times across a full run because each `make *-test` target depends on `check`. |
+| `hermes` image build (cold) | 2m 21s | 2m 10s | Base pull, `pnpm`, Vite webapp, and TUI build. |
+| `tests/hermes_build.py` | 29s | 31s | Fast container check. |
+| `make test` | 6m 53s | 8m 57s | Cold `teep`/`x402_treazury` builds, live Tor bootstrap, outage/restart. |
+| `make webapp-test` | 8m 45s | 10m 36s | Per-project image re-commit, live Tor wait, 9+ `hermes` restarts, 3 browsers x 4 modes serially, NetLog, 12-endpoint MCP reload. |
+| `make computer-use-test` | 5m 20s | 7m 42s | `executor-true` pull/build, full Tor egress + outage/restart + desktop checks. |
+| `make browser-use-test` | 3m 00s | 4m 51s | Full `smoke.start_stack()` (including live Tor, `teep`, `fixture`, `x402_treazury`) even though tests use local endpoints. |
+| `make onion-test` | 1m 55s | 5m 26s | On Podman, ~3.5m was spent re-committing `private-hermes-onion-test-agent:local`; runtime itself uses `DisableNetwork 1`. |
+| `make storage-test` | 26s | 1m 46s | On Podman, ~80s was spent re-committing `agent` and `x402_treazury` under `private-hermes-storage-test`. |
+| `make images-test` | 23s | 1m 43s | On Podman, ~80s was spent re-committing `agent` under `private-hermes-images-test`. |
+| `make plugins-test` | 2m 34s | 6m 15s | Re-commits `agent` (~1m 40s on Podman) and waits for live Tor bootstrap (~4m) even though the fixture installs a local `file://` wheel. |
+| `tests/project_mount_lifecycle.py` (`--variant lean --prior-ref a35b41c`) | 6m 09s | 12m 55s | Builds and boots both `a35b41c` and `HEAD` sequentially; Podman classic builder doubles build cost. |
+| 5 fast standalone smoke scripts | ~50s total | ~55s total | `bind_mount_smoke`, `desktop_startup_smoke`, `desktop_tools_smoke`, `capability_bootstrap`, `project_mount_smoke`. |
+| `make podman-paths-test` (including `make up`) | N/A | 3m 56s | Requires `make up` (with placeholder inference key) and live Tor check on Podman (39/39 passed). |
+
+### Preserved boundaries and explicit non-goals
+
+- **No cross-engine image reuse:** Docker and Rootless Podman maintain separate
+  local image stores and have had compatibility issues when reusing images
+  across engines. Every build reuse in this plan is strictly **within the same
+  container engine**.
+- **Operator images and state remain isolated from test images:** Default
+  operator builds continue to use `${COMPOSE_PROJECT_NAME:-private-hermes}`
+  (`private-hermes-*:local`). Test builds use a separate test prefix
+  (`private-hermes-test-*:local`) and distinct per-suite `COMPOSE_PROJECT_NAME`
+  values so test networks, volumes, and containers never collide with operator
+  deployments.
+- **No reduction in security or engine coverage:** Live Tor bootstrap, egress,
+  outage, and recovery remain required in `make test`, `make computer-use-test`,
+  `make webapp-live-test`, `make onion-live-test`, and `make podman-paths-test`.
+  Browser-containment coverage across Chromium, Firefox, and WebKit in all four
+  content modes remains unchanged.
+- **Standalone targets stay self-contained:** Running an individual `make
+  webapp-test` or `make onion-test` continues to run `check` and build its
+  images by default so developers cannot accidentally test stale images.
+  Skipping repeated `check` or `build` steps is opt-in (for example, via a
+  batch runner or explicit variable after a validated build of the current
+  checkout).
+
+## Agent handoff protocol
+
+Before starting or resuming implementation, run these read-only checks to
+reconcile the checkout with this plan:
+
+```sh
+git status --short
+git log -n 5 --oneline
+```
+
+Skip any row in `### Execution checkpoints` already marked `Done` whose
+recorded commit and validation match the checkout. Update checkpoint rows in
+place as phases complete.
+
+### Execution checkpoints
+
+| Phase or item | Target | Commit or ref | Validation | Review | Status |
+| --- | --- | --- | --- | --- | --- |
+| Baseline measurements | Docker and Rootless Podman timings on `debvml` | `eecbea8` | Docker (~39m) and Rootless Podman (~69m) complete | N/A | Done |
+| Pre-implementation design review | Challenge Phases 1-5 and verify same-engine reuse safety | Pending | N/A | Pending | Pending |
+| Phase 1: Same-engine test image sharing and build-once batching | `compose.yaml`, `compose.funnel.yaml`, `Makefile`, `tests/smoke.py`, standalone smoke defaults | Pending | `make check`, Docker and Podman multi-suite runs, stale-build checks | Pending | Pending |
+| Phase 2: Offline Tor (`DisableNetwork 1`) for non-live suites | `tests/webapp_smoke.py` (non-live), `tests/plugins_smoke.py`, `tests/browser_use_smoke.py` | Pending | Docker and Podman runs of changed suites plus live-egress confirmation | Pending | Pending |
+| Phase 3: `webapp-test` restart and browser-loop optimizations | `tests/webapp_smoke.py`, `tests/private_content_browser.py` | Pending | `make webapp-test` on Docker and Podman | Pending | Pending |
+| Phase 4: Parameterized `NETWORK_PREFIX` and bounded parallel runner | `tests/smoke.py`, `tests/webapp_smoke.py`, `tests/onion_smoke.py`, `Makefile` or helper | Pending | 2-3 slot parallel run on Docker and Podman with zero port/subnet collisions | Pending | Pending |
+| Phase 5: `project_mount_lifecycle.py` current-ref reuse | `tests/project_mount_lifecycle.py` | Pending | `--variant lean --prior-ref` on Docker and Podman | Pending | Pending |
+| Final combined review and cleanup | Net diff over base, guide updates, plan removal | Pending | Full cross-engine timing comparison | Pending | Pending |
+
+#### Open findings and next action
+
+- Baseline measurements are complete across both Native Linux Docker (~39m) and
+  Rootless Podman (~69m). Two Podman batch 2 findings reinforce Phases 1, 2,
+  and 5:
+  - `tests/project_mount_smoke.py` also defaults to
+    `localhost/private-hermes-executor-false:local`, requiring manual
+    re-tagging after `make *-test` unless Phase 1 aligns standalone smoke
+    scripts on `IMAGE_PREFIX`.
+  - `tests/project_mount_lifecycle.py` took 12m 55s on Rootless Podman (more
+    than double Docker's 6m 09s), and `make plugins-test` took 6m 15s on
+    Rootless Podman (~1m 40s image re-commit plus ~4m live Tor bootstrap for a
+    local `file://` wheel).
+- Next action: run an independent pre-implementation design review of Phases
+  1-5 before starting Phase 1.
+
+## Proposed implementation phases
+
+### Phase 1: Same-engine test image tag sharing and build-once batching
+
+**Problem:** `compose.yaml` tags every service image with
+`${COMPOSE_PROJECT_NAME:-private-hermes}-<service>:local`. The `Makefile`
+defines seven distinct test `COMPOSE_PROJECT_NAME` values across nine
+`make *-test` targets, and every target unconditionally runs `check` and
+`$(COMPOSE) -f compose.yaml build ...`. On Rootless Podman (classic builder via
+`docker-compose`), each distinct project name re-commits and re-exports the
+4.4 GB `agent` image (adding ~3.5 minutes to `onion-test` and ~80 seconds each
+to `storage-test`, `images-test`, and `plugins-test`). Standalone scripts
+(`tests/hermes_build.py`, `tests/desktop_startup_smoke.py`,
+`tests/desktop_tools_smoke.py`, and `tests/project_mount_smoke.py`) also
+default to `private-hermes-*:local`, forcing extra tags or builds.
+
+**Simplest design:**
+
+1. Add an optional `IMAGE_PREFIX` variable in `compose.yaml`,
+   `compose.funnel.yaml`, `tests/compose.yaml`, and `tests/webapp-compose.yaml`
+   that defaults to `${COMPOSE_PROJECT_NAME:-private-hermes}`. When unset,
+   operator behavior and Compose models remain unchanged.
+2. Set `IMAGE_PREFIX=private-hermes-test` on all `Makefile` test targets while
+   keeping each target's distinct `COMPOSE_PROJECT_NAME` for containers,
+   volumes, and networks. Update `tests/smoke.py:remove_storage_fixture` to
+   respect `IMAGE_PREFIX` when selecting the cleanup image, and allow
+   standalone smoke scripts to resolve `IMAGE_PREFIX` (defaulting to
+   `private-hermes`).
+3. Add a focused `test-build` target (or same-engine build-once step) and
+   explicit opt-in `SKIP_CHECK=1` / `SKIP_BUILD=1` flags for batch qualification
+   runs after a single verified build of the current checkout on that engine.
+   Standalone `make <suite>-test` invocations keep `check` and `build` enabled
+   by default.
+
+**Validation of same-engine reuse safety:**
+
+- Verify that `compose.yaml` and all four Compose models resolve to
+  `private-hermes-*:local` when `IMAGE_PREFIX` is unset.
+- Verify that `COMPUTER_USE_ENABLED=false` and `COMPUTER_USE_ENABLED=true`
+  continue to tag distinct executor images
+  (`private-hermes-test-executor-false:local` vs.
+  `private-hermes-test-executor-true:local`).
+- Confirm no test mutates an image tag in place and that changing a Dockerfile
+  or patch triggers a normal rebuild when `SKIP_BUILD` is not set.
+- Confirm Docker and Podman never share an image store or exported archive.
+
+**Expected savings:** ~10-15 minutes on Rootless Podman and ~2-4 minutes on
+Native Linux Docker per full run.
+
+### Phase 2: Offline Tor (`DisableNetwork 1`) for non-live-egress suites
+
+**Problem:** `tests/onion_smoke.py` already configures `DisableNetwork 1` in
+`torrc` when `--live` is not passed, keeping its test execution fast and
+immune to Tor network latency. In contrast, three other offline suites wait for
+live Tor bootstrap (`--wait --wait-timeout 600` on `tor`) without making any
+live Tor network requests:
+
+- `tests/plugins_smoke.py` installs a local
+  `file:///opt/data/qualification-plugin-source` wheel.
+- `tests/browser_use_smoke.py` tests Chromium and the browser harness against
+  local fixture URLs (`127.0.0.1` and `fixture.invalid`), while live Tor outage
+  and recovery for the browser harness are covered in `make computer-use-test`.
+  It also calls `smoke.start_stack()`, which starts `teep`, `fixture`, and
+  `x402_treazury` even though the browser-use checks do not use them (verify
+  each assertion in `tests/fixtures/browser-use.py` before trimming services).
+- `tests/webapp_smoke.py` (default mode without `--live-egress`) uses local
+  TLS/proxy canaries and local inference; live Tor image retrieval is tested
+  separately by `make webapp-live-test`.
+
+**Simplest design:**
+
+- Share the existing `onion_smoke.py` offline `torrc` override pattern
+  (`DisableNetwork 1`) in a small helper in `tests/smoke.py` and enable it for
+  `plugins_smoke.py`, `browser_use_smoke.py`, and non-`--live-egress`
+  `webapp_smoke.py`.
+- Confirm `tor`'s container healthcheck succeeds promptly with
+  `DisableNetwork 1` (already proven by `onion-test`) and that agent/executor
+  namespace firewall setup (`agent-net`, `executor-net`) still runs identically.
+
+**Expected savings:** ~3-6 minutes per engine, plus elimination of Tor
+consensus/bootstrap flake in offline suites.
+
+### Phase 3: `webapp-test` restart and browser-loop optimizations
+
+**Problem:** `make webapp-test` is the single slowest suite (8m 45s on Docker,
+10m 36s on Podman). It restarts or force-recreates `hermes` at least nine times
+(polling `wait_ready()` once per second), force-recreates `hermes` and
+`webapp-proxy` for `tor_proxied` even though `tor_proxied` is already the
+running mode at line 249 of `tests/webapp_smoke.py`, and runs Chromium,
+Firefox, and WebKit sequentially in `tests/private_content_browser.py` across
+all four content modes.
+
+**Simplest design:**
+
+1. Tighten `wait_ready()` in `tests/webapp_smoke.py` from `1s` polling to
+   `0.25s` and skip the redundant `tor_proxied` force-recreate at the start of
+   the content-mode loop (keeping force-recreate for the mode transitions to
+   `ask`, `off`, and `browser_native`).
+2. Evaluate running Chromium, Firefox, and WebKit concurrently inside
+   `tests/private_content_browser.py` for non-consent-mutating modes
+   (`tor_proxied`, `off`, `browser_native`), giving each browser worker its own
+   canary/observer port and log buffer so assertions remain isolated. Keep `ask`
+   mode serialized (or isolated per browser) because `ask` mode mutates
+   server-side remembered consent in Hermes.
+
+**Expected savings:** ~2-4 minutes per engine on `make webapp-test`.
+
+### Phase 4: Parameterized `NETWORK_PREFIX` and bounded parallel suite runner
+
+**Problem:** `tests/smoke.py:28` hardcodes `NETWORK_PREFIX=10.203` and
+`GATEWAYS = ('10.203.80.1', ...)`, while `tests/webapp_smoke.py` and
+`tests/onion_smoke.py` hardcode `10.203.85.2` / `10.203.87.x` and host ports
+`19120` / `10000`. Because of those fixed constants, every suite must run
+serially even on multi-core hosts with abundant RAM.
+
+**Simplest design:**
+
+- Read `NETWORK_PREFIX` from the environment (defaulting to `10.203`) in
+  `tests/smoke.py`, `tests/webapp_smoke.py`, `tests/onion_smoke.py`, and their
+  fixture scripts, deriving gateway and service IPs from that prefix.
+- Parameterize test host ports (`WEBAPP_TEST_PORT`, `FUNNEL_TEST_PORT`) with
+  the existing `19120` / `10000` defaults.
+- Provide a small, bounded parallel runner (2-3 concurrent slots on disjoint
+  prefixes such as `10.203`, `10.204`, `10.205`) after Phase 1's build-once
+  step so independent suites can overlap without starving CPU, RAM, or Tor
+  circuits.
+
+**Expected savings:** ~40-55% reduction in remaining wall-clock time on
+multi-core hosts (for example, overlapping `webapp-test`, `test` /
+`computer-use-test`, and `onion-test` / `plugins-test` / `storage-test`).
+
+### Phase 5: `project_mount_lifecycle.py` current-ref image reuse
+
+**Problem:** `tests/project_mount_lifecycle.py --variant lean --prior-ref
+a35b41c` builds both `a35b41c` and `HEAD` (6m 09s on Docker, 12m 55s on
+Rootless Podman). When run as part of a full qualification pass, `HEAD` images
+have already been built on the same engine.
+
+**Simplest design:**
+
+- Allow `project_mount_lifecycle.py` to accept an opt-in flag (for example,
+  `--reuse-current-images`) that reuses already-built same-engine `HEAD` images
+  only after verifying their recorded build label or commit matches `HEAD`,
+  while still building `--prior-ref` in its temporary worktree.
+
+**Expected savings:** ~1.5-2.5 minutes on Docker and ~4-5 minutes on Rootless
+Podman during full qualification.
+
+## Review gates and engine coverage
+
+- **Pre-implementation design review:** Required before Phase 1 to challenge
+  `IMAGE_PREFIX` safety, offline-Tor scope in Phase 2, browser concurrency
+  isolation in Phase 3, and whether Phase 4's parallelism introduces flake on
+  Rootless Podman.
+- **Intermediate review:** Required after Phase 2 if `compose.yaml` or
+  `tests/smoke.py` network/Tor test contracts change materially.
+- **Final combined review:** Required over the net diff before updating
+  [docs/development.md](../development.md) and removing this plan.
+- **Engine coverage:** Every phase must be validated on Native Linux Docker
+  ARM64 and Rootless Podman ARM64 (`debvml`), plus macOS Docker Desktop ARM64
+  for Phases 1-3 and 5.
+
+## Gaps and authority limits
+
+- Parallelizing live-Tor suites (`make test` alongside `make
+  computer-use-test`) should be measured for Tor circuit contention before
+  deciding whether live-Tor suites stay serialized in one slot while offline
+  suites run in the other slots.
+- This plan authorizes no pushes, merges, live Funnel enrollment, or changes to
+  operator state.
