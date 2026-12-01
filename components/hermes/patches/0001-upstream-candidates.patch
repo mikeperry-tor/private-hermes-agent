@@ -1,5 +1,5 @@
 diff --git a/agent/agent_init.py b/agent/agent_init.py
-index fa4c1e24a..d48bdd308 100644
+index 4da4cc1b6..748ebbd7e 100644
 --- a/agent/agent_init.py
 +++ b/agent/agent_init.py
 @@ -1016,16 +1016,9 @@ def _load_tools(agent, enabled_toolsets, disabled_toolsets):
@@ -244,10 +244,10 @@ index 83d5bb2c0..037509d62 100644
              )
      finally:
 diff --git a/agent/checkpoints/manager.py b/agent/checkpoints/manager.py
-index f39334cc6..d57845171 100644
+index b921c059d..107ca8d9c 100644
 --- a/agent/checkpoints/manager.py
 +++ b/agent/checkpoints/manager.py
-@@ -924,12 +924,20 @@ class CheckpointManager:
+@@ -925,12 +925,20 @@ class CheckpointManager:
          """Reset per-turn dedup.  Call at the start of each agent iteration."""
          self._checkpointed_dirs.clear()
  
@@ -386,7 +386,7 @@ index 6cdbc5cec..0067e091d 100644
      return list_context_file_sources(
          cwd=str(cwd) if cwd is not None else None, context_length=ctx_len if isinstance(ctx_len, int) else None,
 diff --git a/agent/context_references.py b/agent/context_references.py
-index 9521c8d33..28c85f7a7 100644
+index d5160b5af..ffd921a7e 100644
 --- a/agent/context_references.py
 +++ b/agent/context_references.py
 @@ -12,7 +12,7 @@ import subprocess
@@ -398,16 +398,17 @@ index 9521c8d33..28c85f7a7 100644
  from typing import Awaitable, Callable
  
  from agent.file_safety import HOME_CREDENTIAL_DIRS, deny_key, deny_path_under
-@@ -26,6 +26,8 @@ from hermes_cli._subprocess_compat import (
+@@ -26,7 +26,9 @@ from hermes_cli._subprocess_compat import (
  )
  from hermes_cli.sqlite_safe_read import LiveConnectionError, offline_file_access
  from hermes_cli.sizefmt import format_bytes
 +from hermes_cli.config_backend import ConfigBackendUnavailable
+ from hermes_platform.resolver.git import inspect_git
 +from hermes_yaml import YAMLError
  
  # ── Plugin context-reference provider API ────────────────────────────────────
  
-@@ -208,11 +210,13 @@ def parse_context_references(message: str, *, plugins: bool = True) -> list[Cont
+@@ -209,11 +211,13 @@ def parse_context_references(message: str, *, plugins: bool = True) -> list[Cont
  
  def preprocess_context_references(
      message: str, *, cwd: str | Path, context_length: int, url_fetcher: UrlFetcher = None,
@@ -423,7 +424,7 @@ index 9521c8d33..28c85f7a7 100644
      )
      try:
          asyncio.get_running_loop()
-@@ -228,7 +232,8 @@ def preprocess_context_references(
+@@ -229,7 +233,8 @@ def preprocess_context_references(
  
  async def preprocess_context_references_async(
      message: str, *, cwd: str | Path, context_length: int, url_fetcher: UrlFetcher = None,
@@ -433,7 +434,7 @@ index 9521c8d33..28c85f7a7 100644
  ) -> ContextReferenceResult:
      refs = parse_context_references(message, plugins=plugins)
      if not refs:
-@@ -237,9 +242,33 @@ async def preprocess_context_references_async(
+@@ -238,9 +243,33 @@ async def preprocess_context_references_async(
      if refusal := host_feature_refusal("context_references", "@-references"):
          return ContextReferenceResult(message=message, original_message=message, references=refs,
                                        warnings=[refusal], blocked=True)
@@ -470,7 +471,7 @@ index 9521c8d33..28c85f7a7 100644
      # Expand concurrently (each ref is independent; several @url: refs would otherwise
      # serialize web_extract round-trips). gather preserves order, so warnings/blocks
      # are assembled in ref order; the token-budget check runs once afterwards.
-@@ -247,7 +276,7 @@ async def preprocess_context_references_async(
+@@ -248,7 +277,7 @@ async def preprocess_context_references_async(
      soft_limit = max(1, int(context_length * 0.25))
      tasks = (
          _expand_reference(ref, cwd_path, url_fetcher=url_fetcher, allowed_root=allowed_root_path,
@@ -479,7 +480,7 @@ index 9521c8d33..28c85f7a7 100644
          for ref in refs[:_MAX_EXPANDED_REFERENCES]
      )
      expanded = await asyncio.gather(*tasks)
-@@ -282,6 +311,33 @@ async def preprocess_context_references_async(
+@@ -283,6 +312,33 @@ async def preprocess_context_references_async(
      return result
  
  
@@ -513,7 +514,7 @@ index 9521c8d33..28c85f7a7 100644
  # Git-backed reference kinds -> f(ref) -> git argv (the label is "git " + argv).
  _GIT_REFERENCE_ARGS: dict[str, Callable[[ContextReference], list[str]]] = {
      "diff": lambda ref: ["diff"],
-@@ -290,11 +346,20 @@ _GIT_REFERENCE_ARGS: dict[str, Callable[[ContextReference], list[str]]] = {
+@@ -291,11 +347,20 @@ _GIT_REFERENCE_ARGS: dict[str, Callable[[ContextReference], list[str]]] = {
  }
  
  
@@ -536,7 +537,7 @@ index 9521c8d33..28c85f7a7 100644
          if ref.kind in ("file", "folder"):
              return _expand_path_reference(ref, cwd, allowed_root=allowed_root, max_inline_tokens=max_inline_tokens)
          if ref.kind in _GIT_REFERENCE_ARGS:
-@@ -406,7 +471,8 @@ def _read_file_reference(
+@@ -407,7 +472,8 @@ def _read_file_reference(
      return None, text
  
  
@@ -546,7 +547,7 @@ index 9521c8d33..28c85f7a7 100644
      lang = _FENCE_LANGUAGES.get(path.suffix.lower(), "")
      text_tokens = estimate_tokens_rough(text)
      # Check BEFORE building the fenced block: an oversized file is not going to be
-@@ -416,7 +482,7 @@ def _format_file_reference(ref: ContextReference, path: Path, text: str, max_inl
+@@ -417,7 +483,7 @@ def _format_file_reference(ref: ContextReference, path: Path, text: str, max_inl
          # turn (#61987); the file stays readable via the agent's tools instead. The
          # block alone carries the message (same shape as the binary path) — a warning
          # would duplicate it in "--- Context Warnings ---".
@@ -555,7 +556,7 @@ index 9521c8d33..28c85f7a7 100644
      return None, f"📄 {ref.raw} ({text_tokens} tokens)\n```{lang}\n{text}\n```"
  
  
-@@ -486,7 +552,11 @@ def _expand_git_reference(ref: ContextReference, cwd: Path, args: list[str], lab
+@@ -489,7 +555,11 @@ def _expand_git_reference(ref: ContextReference, cwd: Path, args: list[str], lab
          return f"{ref.raw}: git command timed out (30s)", None
      if result.returncode != 0:
          return f"{ref.raw}: {(result.stderr or '').strip() or 'git command failed'}", None
@@ -568,7 +569,7 @@ index 9521c8d33..28c85f7a7 100644
      return None, f"🧾 {label} ({estimate_tokens_rough(content)} tokens)\n```diff\n{content}\n```"
  
  
-@@ -694,20 +764,26 @@ def _agent_visible_path(path: Path) -> str:
+@@ -697,20 +767,26 @@ def _agent_visible_path(path: Path) -> str:
          return str(path)
  
  
@@ -602,7 +603,7 @@ index 9521c8d33..28c85f7a7 100644
      mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
      return _on_disk_reference_block(
          ref, path,
-@@ -715,16 +791,19 @@ def _binary_reference_block(ref: ContextReference, path: Path) -> str:
+@@ -718,16 +794,19 @@ def _binary_reference_block(ref: ContextReference, path: Path) -> str:
          reason="binary file, not inlined as text.",
          guidance="Use your tools to work with it (read or convert it, extract its text, "
                   "or view/render it as needed); do not tell the user the file type is unsupported.",
@@ -1106,10 +1107,10 @@ index 2e14a28f8..faae38e85 100644
              agent.valid_tool_names.add(schema["name"])
              existing_tool_names.add(schema["name"])
 diff --git a/agent/plugin_session_fork.py b/agent/plugin_session_fork.py
-index ced9b7a71..da18dcd12 100644
+index c4a4df6ff..caa062912 100644
 --- a/agent/plugin_session_fork.py
 +++ b/agent/plugin_session_fork.py
-@@ -192,7 +192,7 @@ def start_session_fork(
+@@ -194,7 +194,7 @@ def start_session_fork(
      expired lease, another profile's lease, a tool outside :func:`fork_tool_allowlist`, a tool the
      session neither advertises nor defers behind Tool Search, a task the plugin does not own).
      When a named tool is deferred, one line appended to ``prompt`` says to call it through
@@ -1118,7 +1119,7 @@ index ced9b7a71..da18dcd12 100644
      call except another profile's and one naming a tool outside the allowlist. ``own_tools``
      returns the plugin's own tool names; it is read here and again when the fork starts. Never
      raises: a fork whose worker thread cannot start returns its handle settled ``error:spawn``."""
-@@ -217,7 +217,8 @@ def start_session_fork(
+@@ -219,7 +219,8 @@ def start_session_fork(
                      sorted(map(str, unreached)) if names is not None else tools)
          return None
      if deferred:
@@ -1128,7 +1129,7 @@ index ced9b7a71..da18dcd12 100644
      task_cfg = capture.context.copy().run(_resolve_task_cfg, task, owned_tasks)
      if task_cfg is None:
          logger.info("session_fork plugin=%s outcome=rejected:task_not_owned (%r)", plugin_id, task)
-@@ -263,25 +264,6 @@ def _session_deferred_tools(parent: Any) -> frozenset:
+@@ -265,25 +266,6 @@ def _session_deferred_tools(parent: Any) -> frozenset:
      return _tool_search_scoped_names(parent)
  
  
@@ -1154,7 +1155,7 @@ index ced9b7a71..da18dcd12 100644
  def _should_defer(parent: Any, task_cfg: dict) -> bool:
      from agent.review_idle_queue import defer_mode, review_targets_managed_local
  
-@@ -427,17 +409,6 @@ def interrupt_plugin_forks(agent: Any, *, message: str, tool_reason: str) -> lis
+@@ -429,17 +411,6 @@ def interrupt_plugin_forks(agent: Any, *, message: str, tool_reason: str) -> lis
      return [job.run for job in jobs]
  
  
@@ -1172,7 +1173,7 @@ index ced9b7a71..da18dcd12 100644
  def _called_tool(tc: dict) -> Optional[str]:
      """The tool a call runs: its own name, or a ``tool_call`` carrier's single target (the only
      form the executor unwraps; the dispatch guard then checks the target, never the bridge)."""
-@@ -513,7 +484,11 @@ def _run_job(job: _ForkJob) -> None:
+@@ -519,7 +490,11 @@ def _run_bound_job(job: _ForkJob) -> None:
                  outcome = f"refused:{refusal}"
                  return
              if not routed:
@@ -1665,7 +1666,7 @@ index 3a5a8c08a..264175bf7 100644
      def patch_session_model_config(self, session_id, patch):
          self._session(session_id)
 diff --git a/agent/secret_scope.py b/agent/secret_scope.py
-index c06d07295..db630af20 100644
+index 5e8f7fa94..82123e040 100644
 --- a/agent/secret_scope.py
 +++ b/agent/secret_scope.py
 @@ -388,11 +388,12 @@ def _parse_env_text(text: str) -> dict[str, str]:
@@ -1695,18 +1696,22 @@ index c06d07295..db630af20 100644
          return {}
  
      with _ENV_FILE_CACHE_LOCK:
-@@ -485,8 +488,9 @@ def _expand_dotenv_templates(secrets: dict[str, str], hermes_home: Path, raw: di
+@@ -501,12 +504,10 @@ def _expand_dotenv_templates(secrets: dict[str, str], hermes_home: Path, raw: di
      templated = {k: v for k, v in raw.items() if "${" in v and secrets.get(k) == v}
      if not templated:
          return
 -    from hermes_cli.env_loader import resolve_home_dotenv
--    lookup = None if _is_process_home(hermes_home) else {k: v for k, v in os.environ.items() if _is_global_env(k)}
 +    from hermes_cli.env_loader import resolve_home_dotenv, routed_dotenv_lookup_env
 +
-+    lookup = None if _is_process_home(hermes_home) else routed_dotenv_lookup_env()
-     resolved = resolve_home_dotenv(Path(hermes_home), lookup_env=lookup)
-     secrets.update((k, resolved[k]) for k in templated if k in resolved)
- 
+     owned = _owns(hermes_home, process_home)
+-    if owned:
+-        lookup = template_env  # None: the live env, peeled as it is read
+-    else:
+-        lookup = {k: v for k, v in os.environ.items() if _is_global_env(k)}
++    lookup = template_env if owned else routed_dotenv_lookup_env()
+     # A process-global key is read from os.environ, where the dotenv load expanded it against the live env: with
+     # a template env it keeps that expansion, and a later line naming it sees it (a value config.yaml bridged over
+     # it still differs, as on main).
 diff --git a/agent/side_question_lease.py b/agent/side_question_lease.py
 index 7b1bed4a0..7480071b9 100644
 --- a/agent/side_question_lease.py
@@ -1752,7 +1757,7 @@ index 7b1bed4a0..7480071b9 100644
      now = time.monotonic()
      with _lock:
 diff --git a/agent/side_question_request.py b/agent/side_question_request.py
-index 1b5842467..2a69a58ae 100644
+index 5ed686548..821900a1b 100644
 --- a/agent/side_question_request.py
 +++ b/agent/side_question_request.py
 @@ -49,6 +49,27 @@ class SideQuestionCapture:
@@ -1806,7 +1811,7 @@ index 1b5842467..2a69a58ae 100644
      if has_server_side_tools(built.api_kwargs):
          audit.outcome = "refused:server_side_tools"
          return None
-@@ -266,6 +284,10 @@ def ask_text_only(
+@@ -267,6 +285,10 @@ def ask_text_only(
          if runtime_key(parent) != capture.runtime:
              audit.outcome = "refused:runtime_changed"
              return None
@@ -1814,9 +1819,9 @@ index 1b5842467..2a69a58ae 100644
 +            audit.outcome = "refused:policy_changed"
 +            return None
 +        capture.pin_prefix(fork)
-         assistant_message = _send(fork, capture, prompt, audit)
-         if assistant_message is None:
-             return None
+         # Plugin side questions skip run_conversation(), but still fire auxiliary hooks.
+         with bind_detached_fork_origin(SIDE_QUESTION_ORIGIN):
+             assistant_message = _send(fork, capture, prompt, audit)
 diff --git a/agent/skill_commands.py b/agent/skill_commands.py
 index dd49f788e..a7ee52bb5 100644
 --- a/agent/skill_commands.py
@@ -3129,7 +3134,7 @@ index bcc8a4b19..22c4b2481 100644
      for kind, calls in segments:
          if getattr(agent, "_incremental_persistence_failed", False):
 diff --git a/agent/turn_context.py b/agent/turn_context.py
-index a9627f246..1643ed299 100644
+index bde4a5135..0e795f5c5 100644
 --- a/agent/turn_context.py
 +++ b/agent/turn_context.py
 @@ -615,6 +615,11 @@ def _refresh_mcp_tools_between_turns(agent: Any) -> None:
@@ -6313,10 +6318,10 @@ index e3cccb88d..7b9177e19 100644
    if (!current.some(hit)) {
      return
 diff --git a/apps/shared/src/gateway-contract.generated.ts b/apps/shared/src/gateway-contract.generated.ts
-index 591584f19..dc9800b68 100644
+index 03caae0c0..79e4f1281 100644
 --- a/apps/shared/src/gateway-contract.generated.ts
 +++ b/apps/shared/src/gateway-contract.generated.ts
-@@ -2664,6 +2664,7 @@ export interface ProjectsForCwdResult {
+@@ -2677,6 +2677,7 @@ export interface ProjectsForCwdResult {
    project?: ProjectInfo | null
    cwd: string
    branch?: string
@@ -6324,7 +6329,7 @@ index 591584f19..dc9800b68 100644
  }
  /** ``scan`` asks the host to walk the policy roots itself (remote-gateway desktop). */
  export interface ProjectsDiscoverReposParams {
-@@ -2730,6 +2731,7 @@ export interface ProjectTreeNode {
+@@ -2743,6 +2744,7 @@ export interface ProjectTreeNode {
    icon?: string | null
    isAuto?: boolean
    isNoProject?: boolean
@@ -6332,7 +6337,7 @@ index 591584f19..dc9800b68 100644
    sessionCount?: number
    lastActive?: number
    totalTokens?: number
-@@ -2742,6 +2744,7 @@ export interface ProjectTreeRepo {
+@@ -2755,6 +2757,7 @@ export interface ProjectTreeRepo {
    id: string
    label: string
    path?: string | null
@@ -6340,7 +6345,7 @@ index 591584f19..dc9800b68 100644
    groups?: ProjectTreeLane[]
    sessionCount?: number
  }
-@@ -2753,6 +2756,7 @@ export interface ProjectTreeLane {
+@@ -2766,6 +2769,7 @@ export interface ProjectTreeLane {
    isMain?: boolean
    isKanban?: boolean
    isGit?: boolean
@@ -6348,7 +6353,7 @@ index 591584f19..dc9800b68 100644
    sessions?: ProjectTreeSession[]
  }
  /** ``methods_projects._project_tree_row`` + ``project_tree.stamp_profile``: the minimal row the sidebar renders, stamped with the profile it belongs to. */
-@@ -2785,6 +2789,7 @@ export interface ProjectTreeSession {
+@@ -2798,6 +2802,7 @@ export interface ProjectTreeSession {
    _lineage_ids?: string[] | null
    continuation_kind?: string | null
    profile?: string | null
@@ -6356,7 +6361,7 @@ index 591584f19..dc9800b68 100644
    [key: string]: unknown
  }
  export interface ProjectsProjectSessionsParams {
-@@ -4832,6 +4837,19 @@ export interface CanonicalShellExecParams {
+@@ -4845,6 +4850,19 @@ export interface CanonicalShellExecParams {
    command: string
    profile?: string | null
  }
@@ -6376,7 +6381,7 @@ index 591584f19..dc9800b68 100644
  export interface PromptReceiptParams {
    session_id: string
    admission_id: string
-@@ -5822,6 +5840,13 @@ export interface VaultCodeRequestParams {
+@@ -5820,6 +5838,13 @@ export interface VaultCodeRequestParams {
    site?: string | null
    hint?: string | null
  }
@@ -6390,7 +6395,7 @@ index 591584f19..dc9800b68 100644
  export interface ReadRangeRequestParams {
    session_id: string
    start?: number | null
-@@ -7293,7 +7318,11 @@ export interface CanonicalRpcMethods {
+@@ -7302,7 +7327,11 @@ export interface CanonicalRpcMethods {
    'session.steer': { params: CanonicalCorrectionParams; result: CanonicalCorrectionResult }
    /** One page of a stored conversation's display rows across its compression lineage (live rows and rows a compaction archived, each logical message once, and each compaction handoff as a `row_kind: 'compaction'` row at its position), from the oldest or the newest. Never attaches the caller. A page holds at most `limit` (1-500) rows, compaction rows included, plus up to 64 tool results of the call at its edge, and at most 2 MiB of JSON, cut between tool groups (a single larger row keeps only its role, kind, time, ids and the head of its text, and carries `truncated`). Oldest order: read on until a page is empty, then poll with the same `next_cursor` for the rows written since; `reset: true` means the rows the cursor covered changed shape, so the reply starts again from the first page. Latest order: read on until `next_cursor` is null; its cursor stays valid across later compactions and turns. A rotated lineage past `sessions.max_resume_messages` pages only its current segment (a cursor from before it crossed, or a latest-order cursor from before a compaction rotated that segment, answers `reset: true`). With `subagent_id`: a delegated child of the session (running: through the parent's roster; finished: through its stored row, when its ancestry reaches this conversation); a foreign or unknown child is `available: false`. Refusals: invalid_params (a cursor issued for another session, child or order, or not by this read), not_found, permission_denied, profile_mismatch. */
    'session.transcript': { params: StoredTranscriptParams; result: StoredTranscriptResult }
@@ -6403,7 +6408,7 @@ index 591584f19..dc9800b68 100644
    'shell.exec': { params: CanonicalShellExecParams; result: ShellExecResult }
    /** Adopt a registered execution after verifying the live producer claim. */
    'worker.adopt': { params: WorkerScopeParams; result: WorkerExecution }
-@@ -7354,6 +7383,8 @@ export const CANONICAL_RPC_METHODS = [
+@@ -7363,6 +7392,8 @@ export const CANONICAL_RPC_METHODS = [
    'session.stats',
    'session.steer',
    'session.transcript',
@@ -6412,7 +6417,7 @@ index 591584f19..dc9800b68 100644
    'shell.exec',
    'worker.adopt',
    'worker.persist',
-@@ -7386,7 +7417,7 @@ export interface ServerRequestMap {
+@@ -7395,7 +7426,7 @@ export interface ServerRequestMap {
    /** Masked sudo password for the terminal tool. */
    sudo: { params: SudoRequestParams; result: ValueResult }
    /** Read the visible in-app terminal buffer (JSON text answer). */
@@ -6422,10 +6427,10 @@ index 591584f19..dc9800b68 100644
    'theme.apply': { params: ThemeApplyRequestParams; result: ValueResult }
    /** Show an accent or layout picker card in the chat and wait for the pick. */
 diff --git a/apps/shared/src/gateway-contract.openrpc.json b/apps/shared/src/gateway-contract.openrpc.json
-index 00d9b7197..f8797edf6 100644
+index c66e6b2fb..66def38b1 100644
 --- a/apps/shared/src/gateway-contract.openrpc.json
 +++ b/apps/shared/src/gateway-contract.openrpc.json
-@@ -32818,6 +32818,18 @@
+@@ -32866,6 +32866,18 @@
              "title": "Isgit",
              "type": "boolean"
            },
@@ -6444,7 +6449,7 @@ index 00d9b7197..f8797edf6 100644
            "sessions": {
              "items": {
                "$ref": "#/components/schemas/ProjectTreeSession"
-@@ -32891,6 +32903,18 @@
+@@ -32939,6 +32951,18 @@
              "title": "Isnoproject",
              "type": "boolean"
            },
@@ -6463,7 +6468,7 @@ index 00d9b7197..f8797edf6 100644
            "sessionCount": {
              "default": 0,
              "title": "Sessioncount",
-@@ -32963,6 +32987,18 @@
+@@ -33011,6 +33035,18 @@
              "default": null,
              "title": "Path"
            },
@@ -6482,7 +6487,7 @@ index 00d9b7197..f8797edf6 100644
            "groups": {
              "items": {
                "$ref": "#/components/schemas/ProjectTreeLane"
-@@ -33282,6 +33318,18 @@
+@@ -33330,6 +33366,18 @@
              ],
              "default": null,
              "title": "Profile"
@@ -6501,7 +6506,7 @@ index 00d9b7197..f8797edf6 100644
            }
          },
          "required": [
-@@ -33595,6 +33643,18 @@
+@@ -33643,6 +33691,18 @@
              "default": "",
              "title": "Branch",
              "type": "string"
@@ -6520,7 +6525,7 @@ index 00d9b7197..f8797edf6 100644
            }
          },
          "required": [
-@@ -43446,6 +43506,93 @@
+@@ -43494,6 +43554,93 @@
          "title": "SharedMetricsUpdateRunResult",
          "type": "object"
        },
@@ -6614,7 +6619,7 @@ index 00d9b7197..f8797edf6 100644
        "ShellExecParams": {
          "additionalProperties": false,
          "properties": {
-@@ -46539,6 +46686,68 @@
+@@ -46587,6 +46734,68 @@
          "title": "TerminalOutputPayload",
          "type": "object"
        },
@@ -6683,7 +6688,7 @@ index 00d9b7197..f8797edf6 100644
        "TerminalResizeParams": {
          "additionalProperties": false,
          "properties": {
-@@ -51645,9 +51854,45 @@
+@@ -51693,9 +51902,45 @@
          }
        }
      },
@@ -6730,7 +6735,7 @@ index 00d9b7197..f8797edf6 100644
        "params": [
          {
            "name": "params",
-@@ -51890,7 +52135,7 @@
+@@ -51938,7 +52183,7 @@
          {
            "name": "params",
            "schema": {
@@ -7488,7 +7493,7 @@ index b5bafca9d..3e7eeeb80 100644
          return MonitorOutcome(ok=False, error=output)
  
 diff --git a/cron/scheduler.py b/cron/scheduler.py
-index 1b142cb49..3c9ef0f02 100644
+index a8dcdf1cc..e6541515c 100644
 --- a/cron/scheduler.py
 +++ b/cron/scheduler.py
 @@ -1452,7 +1452,11 @@ def _run_cron_cleanup_with_timeout(
@@ -7636,16 +7641,16 @@ index 1b142cb49..3c9ef0f02 100644
  
 -    with contextlib.suppress(Exception):
 -        from cron.jobs import load_jobs
+-        from hermes_platform.resolver.git import resolve_usable_git
 -
--        for job in load_jobs():
+-        for job in load_jobs() if (git := resolve_usable_git()) else ():
 -            workdir = str(job.get("workdir") or "").strip()
 -            if not workdir or not Path(workdir).is_dir():
 -                continue
 -            try:
 -                probe = subprocess.run(
--                    ["git", "rev-parse", "--show-toplevel"],
--                    capture_output=True, text=True, encoding="utf-8",
--                    errors="replace", timeout=5, cwd=workdir, check=False)
+-                    [git, "-C", workdir, "rev-parse", "--show-toplevel"],
+-                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5, check=False)
 -                if probe.returncode == 0 and probe.stdout.strip():
 -                    repos.add(probe.stdout.strip())
 -            except Exception:
@@ -7658,56 +7663,121 @@ index 1b142cb49..3c9ef0f02 100644
  
  
 diff --git a/cron/scheduler_delivery.py b/cron/scheduler_delivery.py
-index 3c49e0f6c..65e6d2f1c 100644
+index 9e9991f94..a0236fa28 100644
 --- a/cron/scheduler_delivery.py
 +++ b/cron/scheduler_delivery.py
-@@ -1766,32 +1766,41 @@ def _deliver_result(
-     # Targets acked with NO evidence (bare SendResult(success=True) — Slack/Matrix/Mattermost);
-     # persisted as ``last_delivery_unverified`` so `hermes cron list` shows it.
-     unverified_targets: list = []
+@@ -1788,6 +1788,54 @@ def _should_wrap_cron_response(job: dict, user_cfg: Any) -> bool:
+     return bool(cron_cfg.get("wrap_response", True))
+ 
+ 
++def _prepare_delivery_content(
++    job: dict, content: str, wrap_response: bool, user_cfg: Optional[dict],
++) -> tuple[list, str, list[str], str]:
++    """Extract media, apply path policy, and optionally wrap cron output before delivery."""
++    from gateway.media_policy import apply_media_policy_env
 +    from gateway.platforms.base import BasePlatformAdapter, _managed_media_delivery
++
 +    managed = _managed_media_delivery()
 +    media_files, body = BasePlatformAdapter.extract_media(content) if managed else ([], content)
-     if wrap_response:
-         task_name = job.get("name", job["id"])
-         delivery_content = (
-             f"Cronjob Response: {task_name}\n"
-             f"(job_id: {job.get('id', '')})\n"
-             f"-------------\n\n"
--            f"{content}\n\n"
++    if wrap_response:
++        task_name = job.get("name", job["id"])
++        delivery_content = (
++            f"Cronjob Response: {task_name}\n"
++            f"(job_id: {job.get('id', '')})\n"
++            f"-------------\n\n"
 +            f"{body}\n\n"
-             "To stop or manage this job, send me a new message "
-             f"(e.g. \"stop reminder {task_name}\")."
-         )
-     else:
--        delivery_content = content
++            "To stop or manage this job, send me a new message "
++            f"(e.g. \"stop reminder {task_name}\")."
++        )
++    else:
 +        delivery_content = body
- 
--    from gateway.platforms.base import BasePlatformAdapter
-     # Bridge media-policy config into the env vars the path validator reads. The gateway does this
-     # at boot; standalone runs (`hermes cron run`) did not, silently dropping files. Idempotent.
-     from gateway.media_policy import apply_media_policy_env
-     apply_media_policy_env(user_cfg)
--    media_files, cleaned_delivery_content = BasePlatformAdapter.extract_media(delivery_content)
++    # Bridge media-policy config into the env vars the path validator reads. The gateway does this
++    # at boot; standalone runs (`hermes cron run`) did not, silently dropping files. Idempotent.
++    apply_media_policy_env(user_cfg)
 +    if managed:
 +        cleaned_delivery_content = delivery_content
 +    else:
 +        media_files, cleaned_delivery_content = BasePlatformAdapter.extract_media(delivery_content)
-     # Redact at this single chokepoint, BEFORE the live-adapter / standalone send lanes below.
-     # Shell-job stdout/stderr is already redacted where it is captured, but an LLM cron job's
-     # response text reaches delivery unscanned — so a job that surfaced a credential (echoed a
-     # failing curl with an API key, summarised a config file) sent it verbatim to the chat.
-     cleaned_delivery_content = _redact_cron_payload(cleaned_delivery_content, "delivery content")
-     requested_media = len(media_files)
--    media_files = BasePlatformAdapter.filter_media_delivery_paths(media_files)
++    cleaned_delivery_content = _redact_cron_payload(cleaned_delivery_content, "delivery content")
++    requested_media = len(media_files)
 +    if managed:
 +        media_files = BasePlatformAdapter.filter_media_delivery_paths(
-+            media_files, approved=job.get("_delivery_producers") or (), cwd=job.get("_delivery_cwd") or job.get("workdir"))
++            media_files, approved=job.get("_delivery_producers") or (),
++            cwd=job.get("_delivery_cwd") or job.get("workdir"),
++        )
 +    else:
 +        media_files = BasePlatformAdapter.filter_media_delivery_paths(media_files)
-     # Policy-dropped attachments will never be sent on ANY lane — record them in run status.
-     _policy_dropped = requested_media - len(media_files)
-     policy_drop_errors = [
++    policy_dropped = requested_media - len(media_files)
++    policy_drop_errors = [
++        f"{policy_dropped} media attachment(s) dropped by media path "
++        "policy (missing file, denied prefix, or strict-mode miss); "
++        "see gateway.strict / media_delivery_allow_dirs in config.yaml"
++    ] if policy_dropped > 0 else []
++    _, mirror_text = BasePlatformAdapter.extract_media(content)
++    mirror_text = _redact_cron_payload((mirror_text or "").strip(), "mirror payload")
++    return media_files, cleaned_delivery_content, policy_drop_errors, mirror_text
++
++
+ def _deliver_result(
+     job: dict, content: str, adapters=None, loop=None, *, for_failure: bool = False
+ ) -> Optional[str]:
+@@ -1839,39 +1887,9 @@ def _deliver_result(
+     # Targets acked with NO evidence (bare SendResult(success=True) — Slack/Matrix/Mattermost);
+     # persisted as ``last_delivery_unverified`` so `hermes cron list` shows it.
+     unverified_targets: list = []
+-    if wrap_response:
+-        task_name = job.get("name", job["id"])
+-        delivery_content = (
+-            f"Cronjob Response: {task_name}\n"
+-            f"(job_id: {job.get('id', '')})\n"
+-            f"-------------\n\n"
+-            f"{content}\n\n"
+-            "To stop or manage this job, send me a new message "
+-            f"(e.g. \"stop reminder {task_name}\")."
+-        )
+-    else:
+-        delivery_content = content
+-
+-    from gateway.platforms.base import BasePlatformAdapter
+-    # Bridge media-policy config into the env vars the path validator reads. The gateway does this
+-    # at boot; standalone runs (`hermes cron run`) did not, silently dropping files. Idempotent.
+-    from gateway.media_policy import apply_media_policy_env
+-    apply_media_policy_env(user_cfg)
+-    media_files, cleaned_delivery_content = BasePlatformAdapter.extract_media(delivery_content)
+-    # Redact at this single chokepoint, BEFORE the live-adapter / standalone send lanes below.
+-    # Shell-job stdout/stderr is already redacted where it is captured, but an LLM cron job's
+-    # response text reaches delivery unscanned — so a job that surfaced a credential (echoed a
+-    # failing curl with an API key, summarised a config file) sent it verbatim to the chat.
+-    cleaned_delivery_content = _redact_cron_payload(cleaned_delivery_content, "delivery content")
+-    requested_media = len(media_files)
+-    media_files = BasePlatformAdapter.filter_media_delivery_paths(media_files)
+-    # Policy-dropped attachments will never be sent on ANY lane — record them in run status.
+-    _policy_dropped = requested_media - len(media_files)
+-    policy_drop_errors = [
+-        f"{_policy_dropped} media attachment(s) dropped by media path "
+-        "policy (missing file, denied prefix, or strict-mode miss); "
+-        "see gateway.strict / media_delivery_allow_dirs in config.yaml"
+-    ] if _policy_dropped > 0 else []
++    media_files, cleaned_delivery_content, policy_drop_errors, mirror_text = (
++        _prepare_delivery_content(job, content, wrap_response, user_cfg)
++    )
+ 
+     # Resolve the mirror gate ONCE (default off): successful deliveries are appended to the target
+     # chat's session transcript. Mirror the CLEAN, unwrapped output (not the header/footer).
+@@ -1879,13 +1897,6 @@ def _deliver_result(
+         mirror_enabled = _cron_mirror_delivery_enabled(job, user_cfg)
+     except Exception:
+         mirror_enabled = False
+-    # Independent of the mirror knob: continuable surfaces (in_channel) must seed even when
+-    # attach_to_session=false and cron.mirror_delivery=false, else the seed gets "" and fails.
+-    _, mirror_text = BasePlatformAdapter.extract_media(content)
+-    # Derived from the raw `content`, so it does NOT inherit the redaction above. Without this,
+-    # enabling the mirror writes an unredacted credential into the session transcript even though
+-    # the chat message itself was clean — and a transcript outlives the message.
+-    mirror_text = _redact_cron_payload((mirror_text or "").strip(), "mirror payload")
+ 
+     try:
+         config = load_gateway_config()
 diff --git a/cron/scheduler_delivery_media.py b/cron/scheduler_delivery_media.py
 index 898c5833e..34907c0ef 100644
 --- a/cron/scheduler_delivery_media.py
@@ -7835,7 +7905,7 @@ index 82ca6447a..14988e29b 100644
      schedule = job.get("schedule")
      claim = job.get("run_claim")
 diff --git a/cron/scheduler_worktree_maintenance.py b/cron/scheduler_worktree_maintenance.py
-index 50f50db66..581e365ce 100644
+index 50f50db66..e09edda28 100644
 --- a/cron/scheduler_worktree_maintenance.py
 +++ b/cron/scheduler_worktree_maintenance.py
 @@ -15,6 +15,8 @@ own ``cron-worktree-prune`` thread. Those threads used to fork ``git`` side by s
@@ -7847,14 +7917,18 @@ index 50f50db66..581e365ce 100644
  import threading
  import time
  from typing import Callable, Iterable, Optional
-@@ -30,6 +32,27 @@ _last_worktree_prune_at: dict[str, float] = {}  # canonical repo path -> monoton
+@@ -30,6 +32,31 @@ _last_worktree_prune_at: dict[str, float] = {}  # canonical repo path -> monoton
  _lock = threading.Lock()
  
  
 +def local_job_worktree_repos() -> list[str]:
 +    """Find local Git roots for jobs with an explicit workdir."""
 +    from cron.jobs import load_jobs
++    from hermes_platform.resolver.git import resolve_usable_git
 +
++    git = resolve_usable_git()
++    if not git:
++        return []
 +    repos = []
 +    for job in load_jobs():
 +        workdir = str(job.get("workdir") or "").strip()
@@ -7862,8 +7936,8 @@ index 50f50db66..581e365ce 100644
 +            continue
 +        try:
 +            probe = subprocess.run(
-+                ["git", "rev-parse", "--show-toplevel"], capture_output=True,
-+                text=True, encoding="utf-8", errors="replace", timeout=5, cwd=workdir, check=False,
++                [git, "-C", workdir, "rev-parse", "--show-toplevel"], capture_output=True,
++                text=True, encoding="utf-8", errors="replace", timeout=5, check=False,
 +            )
 +        except (OSError, subprocess.TimeoutExpired):
 +            continue
@@ -8038,10 +8112,10 @@ index b03fa7032..76c9b402b 100644
              except Exception as art_exc:
                  logger.debug("kanban notifier: artifact delivery for %s failed: %s", self.task_id, art_exc)
 diff --git a/gateway/local_desktop_ui.py b/gateway/local_desktop_ui.py
-index e074871e4..ccae9ecad 100644
+index 45b1883ae..a2baa3b13 100644
 --- a/gateway/local_desktop_ui.py
 +++ b/gateway/local_desktop_ui.py
-@@ -209,14 +209,25 @@ def _setup_beat(turn, agent, payload):
+@@ -270,14 +270,25 @@ def _setup_beat(turn, agent, payload):
  
  def _ask(turn, agent, method, params, timeout):
      """One ``ValueResult`` server request to the session's attached viewers; "" when none answered."""
@@ -8314,7 +8388,7 @@ index d34672f8e..20eb54a77 100644
              await hand_back_unreadable_media([p for p, _ in media_files] + local_files)
          history = (await self._bounded_history_media_paths_for_session(session_key)
 diff --git a/gateway/run.py b/gateway/run.py
-index 3d0ccd33c..baf645d81 100644
+index 2413780da..cbeb0fe94 100644
 --- a/gateway/run.py
 +++ b/gateway/run.py
 @@ -44,7 +44,7 @@ from agent.interrupt_compat import request_hard_interrupt
@@ -8427,10 +8501,10 @@ index b6246832d..2a4d696b7 100644
              proc = await asyncio.create_subprocess_shell(
                  exec_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
 diff --git a/gateway/run_notifications.py b/gateway/run_notifications.py
-index bd274aea9..2f7c89414 100644
+index e44b88198..b4a1a1ed2 100644
 --- a/gateway/run_notifications.py
 +++ b/gateway/run_notifications.py
-@@ -247,9 +247,15 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
+@@ -253,9 +253,15 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
          with _log_suppressed(logging.WARNING, "Post-stream media extraction failed: %s"):
              # Capture [[as_document]] before extract_media strips it: images then go via send_document.
              force_document_attachments = "[[as_document]]" in response
@@ -8448,7 +8522,7 @@ index bd274aea9..2f7c89414 100644
              from gateway.platforms.docker_media_paths import hand_back_unreadable_media
              await hand_back_unreadable_media([p for p, _ in media_files])
              # Strip image URLs (parity with the non-streaming chain); no extract_local_files here.
-@@ -310,6 +316,7 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
+@@ -316,6 +322,7 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
          metadata: Optional[dict[str, Any]] = None, event_message_id: Optional[str] = None,
          text_already_delivered: bool = False, deliver_media: bool = True, stream_consumer=None,
          session_key: Optional[str] = None, inbound_message_id: Optional[str] = None,
@@ -8456,7 +8530,7 @@ index bd274aea9..2f7c89414 100644
      ) -> bool:
          """Deliver a queued response using the normal text+attachment split.
  
-@@ -386,8 +393,11 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
+@@ -392,8 +399,11 @@ class GatewayNotificationsMixin(GatewayUpdateNotificationsMixin, GatewayNotifica
          # they succeeded — mirrors the ``not agent_result.get("failed")`` completed-turn guard.
          if not deliver_media:
              return True
@@ -8470,10 +8544,10 @@ index bd274aea9..2f7c89414 100644
          )
          return True
 diff --git a/gateway/run_turn.py b/gateway/run_turn.py
-index 58ce57122..1988f63b0 100644
+index 03ef632c6..0b26b2bc8 100644
 --- a/gateway/run_turn.py
 +++ b/gateway/run_turn.py
-@@ -239,6 +239,8 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
+@@ -238,6 +238,8 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
              # message's id or it collides with an earlier turn's row carrying the same text. Reply
              # routing is untouched: the anchor still comes from this event.
              if isinstance(agent_result, dict):
@@ -8482,7 +8556,7 @@ index 58ce57122..1988f63b0 100644
                  _terminal_inbound = agent_result.get("queued_terminal_inbound_id")
                  if _terminal_inbound:
                      event.ledger_message_id = str(_terminal_inbound)
-@@ -1599,7 +1601,6 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
+@@ -1598,7 +1600,6 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
          await self._record_room_silence_decision(
              session_key, _delivery_result, _silent,
              display_kind=turn_ctx.persist_user_display_kind, reply_expected=turn_ctx.reply_expected)
@@ -8490,7 +8564,7 @@ index 58ce57122..1988f63b0 100644
          _deliver_media = not _delivery_result.get("failed")
          if first_response:
              logger.info(
-@@ -1614,9 +1615,9 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
+@@ -1613,9 +1614,9 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                      metadata=turn_ctx._status_thread_metadata, event_message_id=turn_ctx.event_message_id,
                      text_already_delivered=_already_streamed,
                      deliver_media=_deliver_media, stream_consumer=_sc,
@@ -8502,7 +8576,7 @@ index 58ce57122..1988f63b0 100644
                  )
              except Exception as e:
                  logger.warning("Failed to send first response before queued message: %s", e)
-@@ -1632,7 +1633,6 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
+@@ -1631,7 +1632,6 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                      # The queued lane already uploaded this response's MEDIA: attachments; without
                      # this the completion path's already_sent rescan uploads every file twice.
                      result["media_already_delivered"] = _deliver_media
@@ -9355,7 +9429,7 @@ index a4eaaef5e..9e010171e 100644
          await asyncio.to_thread(worker.send, frame)
          worker.writer.start()
 diff --git a/gateway/session_mutation_policy.py b/gateway/session_mutation_policy.py
-index eb0818752..85606d0d4 100644
+index bb6a7deda..068e6ac38 100644
 --- a/gateway/session_mutation_policy.py
 +++ b/gateway/session_mutation_policy.py
 @@ -38,19 +38,33 @@ async def prepare_workspace(authority, live, payload, prepared):
@@ -10289,7 +10363,7 @@ index cfe79f834..81c4d63b3 100644
              return t("gateway.diff.failed", error=result.get("error") or t("gateway.diff.err_default"))
          return self._render_diff_result(result, stat_only)
 diff --git a/gateway/slash_commands_session.py b/gateway/slash_commands_session.py
-index b6840cf96..d86ed8e83 100644
+index edcb224ba..5281e90bf 100644
 --- a/gateway/slash_commands_session.py
 +++ b/gateway/slash_commands_session.py
 @@ -778,14 +778,30 @@ class GatewaySessionCommandsMixin:
@@ -10558,10 +10632,10 @@ index 1a8b54020..c540cc055 100644
      # agent's platform set (e.g. `discord` on a CLI session) which must never surface in
      # "Available Tools". Restrict to enabled toolsets; an enabled toolset with unmet deps
 diff --git a/hermes_cli/cli_backtrack.py b/hermes_cli/cli_backtrack.py
-index 1ad8f55d0..c4bff61a3 100644
+index 7cccbbbf3..5b7669fbf 100644
 --- a/hermes_cli/cli_backtrack.py
 +++ b/hermes_cli/cli_backtrack.py
-@@ -301,12 +301,6 @@ class CLIBacktrackMixin:
+@@ -304,12 +304,6 @@ class CLIBacktrackMixin:
              return None  # the press cancelled the pending edit; never exit on it
          return super()._tui_clear_or_exit(event)
  
@@ -10685,7 +10759,7 @@ index a6320d5e7..6030e0913 100644
  
      # ---- side-session handlers: /bg, /btw -------------------------------------------------
 diff --git a/hermes_cli/cli_config_load.py b/hermes_cli/cli_config_load.py
-index cdffbab48..8ac7d5baf 100644
+index ba60f68b1..2672802b4 100644
 --- a/hermes_cli/cli_config_load.py
 +++ b/hermes_cli/cli_config_load.py
 @@ -86,7 +86,7 @@ _TERMINAL_ENV_MAPPINGS = {
@@ -10698,7 +10772,7 @@ index cdffbab48..8ac7d5baf 100644
          "docker_shm_size", "docker_mount_cwd_to_workspace", "docker_network", "docker_run_as_host_user",
          "docker_snap_compat",
 diff --git a/hermes_cli/cli_info_mixin.py b/hermes_cli/cli_info_mixin.py
-index 5fbca2899..51b441ee0 100644
+index e0c1364c2..a506246d6 100644
 --- a/hermes_cli/cli_info_mixin.py
 +++ b/hermes_cli/cli_info_mixin.py
 @@ -11,6 +11,7 @@ import concurrent.futures
@@ -10812,7 +10886,7 @@ index 5fbca2899..51b441ee0 100644
 +            exit_code = 124
          if exit_code:
              self._console_print(f"[dim]{t('cli.shell.exited', code=str(exit_code))}[/]")
-         return True
+         sync_resume = getattr(self, "_sync_program_resume", None)
 diff --git a/hermes_cli/cli_modal_mixin.py b/hermes_cli/cli_modal_mixin.py
 index 076eb0311..2957fa0fc 100644
 --- a/hermes_cli/cli_modal_mixin.py
@@ -10936,7 +11010,7 @@ index e59f1ba7b..076b239be 100644
          sp = Path(skill_path).resolve()
          if sp.is_relative_to(hub_dir):
 diff --git a/hermes_cli/config.py b/hermes_cli/config.py
-index 021e615af..086cfb175 100644
+index 2b2c47dae..594943cd1 100644
 --- a/hermes_cli/config.py
 +++ b/hermes_cli/config.py
 @@ -1914,7 +1914,7 @@ TERMINAL_CONFIG_ENV_MAP = {
@@ -10972,7 +11046,7 @@ index 021e615af..086cfb175 100644
              count += 1
      return count
 diff --git a/hermes_cli/config_defaults.py b/hermes_cli/config_defaults.py
-index b86b579c5..6f02396c5 100644
+index 4dc8a75ca..876e16cdd 100644
 --- a/hermes_cli/config_defaults.py
 +++ b/hermes_cli/config_defaults.py
 @@ -425,12 +425,11 @@ DEFAULT_CONFIG = {
@@ -11150,10 +11224,10 @@ index 87dde757b..8520e8a3c 100644
          from cron.jobs_time import zone_for_job
          if zone_for_job(job) is None:
 diff --git a/hermes_cli/doctor_tools.py b/hermes_cli/doctor_tools.py
-index b463586d1..c6e4a97e1 100644
+index 3278234f8..1c8d51bb7 100644
 --- a/hermes_cli/doctor_tools.py
 +++ b/hermes_cli/doctor_tools.py
-@@ -214,12 +214,24 @@ def _check_docker_backend(terminal_env: str, running_in_container: bool, issues:
+@@ -231,12 +231,24 @@ def _check_docker_backend(terminal_env: str, running_in_container: bool, issues:
  
  
  def _check_ssh_backend(issues: list[str]) -> None:
@@ -11179,7 +11253,7 @@ index b463586d1..c6e4a97e1 100644
      if ssh_port:
          cmd += ["-p", ssh_port]
      if ssh_key:
-@@ -480,7 +492,7 @@ def _check_tool_availability(should_fix: bool, f: Finding) -> None:
+@@ -497,7 +509,7 @@ def _check_tool_availability(should_fix: bool, f: Finding) -> None:
      if str(PROJECT_ROOT) not in sys.path:
          sys.path.insert(0, str(PROJECT_ROOT))
      from model_tools import check_tool_availability
@@ -11189,10 +11263,10 @@ index b463586d1..c6e4a97e1 100644
      # selected but unconfigured backend cannot look healthy.
      web_rows = []
 diff --git a/hermes_cli/env_loader.py b/hermes_cli/env_loader.py
-index a852a3079..8c88ede00 100644
+index ff2f6732f..e52197c8d 100644
 --- a/hermes_cli/env_loader.py
 +++ b/hermes_cli/env_loader.py
-@@ -110,7 +110,7 @@ def _env_keys_defined_in_dotenv(path: Path) -> set[str]:
+@@ -112,7 +112,7 @@ def _env_keys_defined_in_dotenv(path: Path) -> set[str]:
      return set(load_env_file(path))
  
  
@@ -11201,7 +11275,7 @@ index a852a3079..8c88ede00 100644
      """After ``.env`` loaded with override, delete inherited ``_PROFILE_MANAGED_ENV_KEYS`` it does not
      define. Deliberately NARROW: only keys that change *which provider path* is used.
  
-@@ -119,7 +119,7 @@ def _clear_known_keys_missing_from_dotenv(path: Path) -> None:
+@@ -121,7 +121,7 @@ def _clear_known_keys_missing_from_dotenv(path: Path) -> None:
      """
      if not path.exists():
          return
@@ -11210,7 +11284,7 @@ index a852a3079..8c88ede00 100644
      for key in _PROFILE_MANAGED_ENV_KEYS:
          if key not in defined and key in os.environ:
              del os.environ[key]
-@@ -189,8 +189,7 @@ def has_nonblank_dotenv_value(name: str) -> bool:
+@@ -191,8 +191,7 @@ def has_nonblank_dotenv_value(name: str) -> bool:
  
  
  def managed_dotenv_keys() -> frozenset[str]:
@@ -11220,11 +11294,12 @@ index a852a3079..8c88ede00 100644
      return frozenset(_MANAGED_DOTENV_KEYS)
  
  
-@@ -478,16 +477,29 @@ def resolve_project_dotenv(project_env: Path, home: Path, *, removed: frozenset[
+@@ -519,8 +518,20 @@ def resolve_project_dotenv(project_env: Path, home: Path, *, removed: frozenset[
              if value is not None and (override or name not in lookup_env)}
  
  
--def resolve_home_dotenv(home: Path, *, lookup_env: dict[str, str] | None = None) -> dict[str, str]:
+-def resolve_home_dotenv(home: Path, *, lookup_env: dict[str, str] | None = None,
+-                        live_names: Callable[[str], bool] | None = None) -> dict[str, str]:
 +def routed_dotenv_lookup_env() -> dict[str, str]:
 +    """Allow instance environment defaults in routed interpolation while excluding launch output."""
 +    from agent.secret_scope import _is_global_env
@@ -11236,26 +11311,30 @@ index a852a3079..8c88ede00 100644
 +
 +
 +def resolve_home_dotenv(
-+    home: Path, *, lookup_env: dict[str, str] | None = None, managed_only: bool = False,
++    home: Path, *, lookup_env: dict[str, str] | None = None,
++    live_names: Callable[[str], bool] | None = None, managed_only: bool = False,
 +) -> dict[str, str]:
      """What ``load_hermes_dotenv`` would publish from *home*'s dotenv layers, read-only: the home's
      ``.env`` then the administrator-managed ``.env``, both with override and ``${VAR}`` expanded by the
      same rules against the process's own environment (this process's dotenv output peeled back), each
-     layer seeing the one before. External secret sources and the project ``.env`` are not included.
--    *lookup_env* replaces that environment: another profile's file must not resolve against this one's."""
+@@ -529,11 +540,12 @@ def resolve_home_dotenv(home: Path, *, lookup_env: dict[str, str] | None = None,
+     With it, *live_names* marks the names that read the process's own environment instead: a line naming one
+     sees its live value, set or unset, and one a line assigns takes what the live resolution gives it (what a
+     load published), which later lines then see. ``HERMES_HOME`` reads *home* in both, as the load of *home*
+-    saw it: an embedding host mirrors the active turn's profile into the live env's."""
 -    from hermes_cli import managed_scope
-+    *lookup_env* replaces that environment for routed profiles. With *managed_only*, only the
-+    managed layer is returned, still interpolated against the target's own dotenv."""
++    saw it: an embedding host mirrors the active turn's profile into the live env's. With *managed_only*,
++    only the managed layer is returned, still interpolated against the target's own dotenv."""
 +    from hermes_cli.managed_scope import applied_managed_env, retain_managed_env_claims
  
 -    managed_dir = managed_scope.get_managed_dir()
 -    layers = [home / ".env", *([managed_dir / ".env"] if managed_dir is not None else [])]
 +    managed_path = _managed_env_path()
 +    layers = [home / ".env", *([managed_path] if managed_path is not None else [])]
+     live_env = None
      if lookup_env is not None:
          lookup_env = dict(lookup_env)
-     else:
-@@ -495,13 +507,25 @@ def resolve_home_dotenv(home: Path, *, lookup_env: dict[str, str] | None = None)
+@@ -548,15 +560,28 @@ def resolve_home_dotenv(home: Path, *, lookup_env: dict[str, str] | None = None,
              lookup_env = _dotenv_lookup_env(None)
      out: dict[str, str] = {}
      for path in layers:
@@ -11267,6 +11346,8 @@ index a852a3079..8c88ede00 100644
 +            if path == managed_path:
 +                retain_managed_env_claims(path, frozenset())
              continue
+-        resolved = _resolve_dotenv_assignments(assignments, lookup_env, override=True, live_env=live_env,
+-                                               live_names=live_names)
 +        except OSError:
 +            if path != managed_path:
 +                continue
@@ -11274,7 +11355,10 @@ index a852a3079..8c88ede00 100644
 +        else:
 +            if path == managed_path:
 +                retain_managed_env_claims(path, _claimed_env_names(dict(assignments).items()))
-         for name, value in _resolve_dotenv_assignments(assignments, lookup_env, override=True).items():
++        resolved = _resolve_dotenv_assignments(
++            assignments, lookup_env, override=True, live_env=live_env, live_names=live_names,
++        )
+         for name, value in resolved.items():
 -            if value is not None:
 -                lookup_env[name] = out[name] = value
 +            if value is not None and (applied is None or name in applied):
@@ -11284,7 +11368,7 @@ index a852a3079..8c88ede00 100644
      return out
  
  
-@@ -515,6 +539,7 @@ def _release_bridge_claim(name: str) -> None:
+@@ -570,6 +595,7 @@ def _release_bridge_claim(name: str) -> None:
  
  def _load_dotenv_with_fallback(
      path: Path, *, override: bool, load_pass: int | None = None, managed: bool = False,
@@ -11292,7 +11376,7 @@ index a852a3079..8c88ede00 100644
  ) -> None:
      """Load one dotenv file into ``os.environ`` like ``dotenv.load_dotenv`` — same parser, same
      ``${VAR}`` / ``${VAR:-default}`` / precedence rules — except that ``${VAR}`` resolves against the value
-@@ -523,13 +548,21 @@ def _load_dotenv_with_fallback(
+@@ -578,13 +604,21 @@ def _load_dotenv_with_fallback(
      ``load_pass`` groups the layered files of one ``load_hermes_dotenv`` call: within a pass a later layer
      (project, managed) still sees the earlier layer's output, as it always did; only OTHER passes' output
      is peeled. A bare call (``hermes send``'s direct reload) is its own pass."""
@@ -11316,7 +11400,7 @@ index a852a3079..8c88ede00 100644
                  continue
              if is_launch_only_env_key(name):
                  _warn_launch_only_key(f"dotenv {path}", name)
-@@ -539,6 +572,9 @@ def _load_dotenv_with_fallback(
+@@ -594,6 +628,9 @@ def _load_dotenv_with_fallback(
              ours = record is not None and current == record[1]
              if name in _SPAWN_CREDENTIAL_KEYS and current and not ours:
                  continue  # parent-minted per-process credential: .env must not split it from the parent
@@ -11325,8 +11409,8 @@ index a852a3079..8c88ede00 100644
 +                continue
              # Ours and untouched since → keep the original baseline; anything else is a newer outside value.
              baseline = record[0] if ours else current
-             os.environ[name] = value
-@@ -550,9 +586,17 @@ def _load_dotenv_with_fallback(
+             if name == "PATH":
+@@ -607,9 +644,17 @@ def _load_dotenv_with_fallback(
      # Managed keys are recorded separately: they are administrator policy, not launch-profile residue.
      # Launch-only keys are recorded nowhere: they were never published, so a leftover file entry must
      # not strip the launch value from a routed child either (#135200).
@@ -11346,7 +11430,7 @@ index a852a3079..8c88ede00 100644
  
  
  _LAUNCH_ONLY_WARNED: set[tuple[str, str, str]] = set()
-@@ -641,8 +685,48 @@ def load_launch_home_dotenv(home: Path, project_env: Path) -> bool:
+@@ -698,8 +743,48 @@ def load_launch_home_dotenv(home: Path, project_env: Path) -> bool:
      return elsewhere
  
  
@@ -11397,7 +11481,7 @@ index a852a3079..8c88ede00 100644
      """The process env as ``load_hermes_dotenv`` leaves it for the names its dotenv layers define:
      the home's ``.env`` (override), ``.op.env`` (fills gaps, only without a process
      ``OP_SERVICE_ACCOUNT_TOKEN``), the caller's *project_env* (fills gaps when the home has a
-@@ -652,7 +736,16 @@ def _bootstrap_env(home: Path | None = None, project_env: Path | None = None, *,
+@@ -709,7 +794,16 @@ def _bootstrap_env(home: Path | None = None, project_env: Path | None = None, *,
      Read-only: nothing is published and no file is rewritten (sanitizing imports
      hermes_cli.config, whose import-time config read must not run before the backend is decided)."""
      home = Path(home) if home is not None else _process_hermes_home()
@@ -11415,7 +11499,7 @@ index a852a3079..8c88ede00 100644
      user_env = home / ".env"
      elsewhere = _home_runs_elsewhere(home) if home_elsewhere is None else home_elsewhere
      layers: list[tuple[Path, bool]] = [] if elsewhere else [(user_env, True)]
-@@ -660,14 +753,6 @@ def _bootstrap_env(home: Path | None = None, project_env: Path | None = None, *,
+@@ -717,14 +811,6 @@ def _bootstrap_env(home: Path | None = None, project_env: Path | None = None, *,
          layers.append((home / ".op.env", False))
      if project_env is not None:
          layers.append((Path(project_env), elsewhere or not user_env.exists()))
@@ -11430,7 +11514,7 @@ index a852a3079..8c88ede00 100644
      for path, override in layers:
          try:
              assignments = _dotenv_assignments(path)
-@@ -677,7 +762,10 @@ def _bootstrap_env(home: Path | None = None, project_env: Path | None = None, *,
+@@ -734,7 +820,10 @@ def _bootstrap_env(home: Path | None = None, project_env: Path | None = None, *,
          for name, value in resolved.items():
              if value is not None and (override or name not in env):
                  env[name] = value
@@ -11442,7 +11526,7 @@ index a852a3079..8c88ede00 100644
  
  
  def selected_config_backend_name(home: Path | None = None) -> str:
-@@ -686,7 +774,8 @@ def selected_config_backend_name(home: Path | None = None) -> str:
+@@ -743,7 +832,8 @@ def selected_config_backend_name(home: Path | None = None) -> str:
      config-file migration in remote mode, D12)."""
      from hermes_cli.config_backend import BACKEND_ENV
  
@@ -11452,7 +11536,7 @@ index a852a3079..8c88ede00 100644
  
  
  def apply_config_bootstrap_env(backend_names, home: Path | None = None, project_env: Path | None = None, *,
-@@ -705,13 +794,25 @@ def apply_config_bootstrap_env(backend_names, home: Path | None = None, project_
+@@ -762,13 +852,25 @@ def apply_config_bootstrap_env(backend_names, home: Path | None = None, project_
      # its bootstrap supplied the process env explicitly, so nothing is published from the files.
      if worker_config_snapshot() is not None:
          return
@@ -11483,8 +11567,8 @@ index a852a3079..8c88ede00 100644
  
  
  def _sanitize_env_file_if_needed(path: Path) -> None:
-@@ -795,14 +896,18 @@ def dotenv_unreadable(path: Path) -> bool:
-         return False
+@@ -915,14 +1017,18 @@ def remove_whole_dotenv_assignments(env_path: Path, key: str, write) -> bool | N
+     return found
  
  
 -def _load_user_dotenv(path: Path, *, load_pass: int, override: bool = True) -> bool:
@@ -11504,7 +11588,7 @@ index a852a3079..8c88ede00 100644
      except PermissionError:
          from hermes_cli import managed_scope
  
-@@ -868,6 +973,10 @@ def load_hermes_dotenv(
+@@ -992,6 +1098,10 @@ def load_hermes_dotenv(
      user_env = home_path / ".env"
      project_env_path = Path(project_env) if project_env else None
      load_pass = next(_DOTENV_PASSES)  # one pass: later layers below see the earlier layers' output
@@ -11515,7 +11599,7 @@ index a852a3079..8c88ede00 100644
  
      # Before anything below imports hermes_cli.config (the .env sanitizer does), whose import-time
      # config read selects and boots the backend: publish the deployment and plane credential from
-@@ -887,19 +996,20 @@ def load_hermes_dotenv(
+@@ -1011,19 +1121,20 @@ def load_hermes_dotenv(
      if project_env_path and project_env_path.exists():
          _sanitize_env_file_if_needed(project_env_path)
  
@@ -11540,7 +11624,7 @@ index a852a3079..8c88ede00 100644
          loaded.append(project_env_path)
  
      # The override=True loads above wrote the raw .env line (``__BITWARDEN_MANAGED__`` placeholder, stale
-@@ -908,7 +1018,7 @@ def load_hermes_dotenv(
+@@ -1032,7 +1143,7 @@ def load_hermes_dotenv(
      # source is authoritative for; managed scope, applied last with override=True, still wins on purpose.
      if _SECRET_SOURCE_RESTORE_BY_HOME:
          for name, value in _SECRET_SOURCE_RESTORE_BY_HOME.get(hermes_home_key(home_path), {}).items():
@@ -11549,7 +11633,7 @@ index a852a3079..8c88ede00 100644
                  os.environ[name] = value
  
      # The config backend is selected here — after the .env files, before the first config.yaml read
-@@ -939,8 +1049,8 @@ def load_hermes_dotenv(
+@@ -1063,8 +1174,8 @@ def load_hermes_dotenv(
      # updater process or the self-lock preflight will recreate the marker and exit 2 again. Dotenv and
      # managed env still load in both cases; only external source resolution is unnecessary for the updater.
      if load_external_secrets and not elsewhere and not _early_recovery._should_skip_external_secret_sources():
@@ -11560,7 +11644,7 @@ index a852a3079..8c88ede00 100644
  
      # config.yaml owns terminal.*, but the override=True loads above let a stale TERMINAL_ENV=docker in
      # ~/.hermes/.env win on every reload and flip the backend mid-session in long-lived processes.
-@@ -970,22 +1080,19 @@ def _reapply_terminal_config_bridge(home_path: Path) -> None:
+@@ -1094,22 +1205,19 @@ def _reapply_terminal_config_bridge(home_path: Path) -> None:
          pass
  
  
@@ -11592,7 +11676,7 @@ index a852a3079..8c88ede00 100644
  
  
  def _revoke_secret_source_writes(home_path: Path, *, keep) -> None:
-@@ -1092,12 +1199,7 @@ def _refuse_protected_env_from_sources(report, backend=None, environ_before=None
+@@ -1216,12 +1324,7 @@ def _refuse_protected_env_from_sources(report, backend=None, environ_before=None
      if not backend.protected_env_names():
          # The file backend has no plane credential: only the selector clashed. Reverted, and dropped
          # from the report so no provenance/snapshot re-applies it later; keep going.
@@ -11606,7 +11690,7 @@ index a852a3079..8c88ede00 100644
          print(f"  Secret sources: ignored {BACKEND_ENV} from a secrets: source (the config backend is "
                "chosen by .env or the process environment only).", file=sys.stderr)
          return
-@@ -1109,17 +1211,33 @@ def _refuse_protected_env_from_sources(report, backend=None, environ_before=None
+@@ -1233,17 +1336,33 @@ def _refuse_protected_env_from_sources(report, backend=None, environ_before=None
          f"from a secret source; remove the mapping. {outcome}")
  
  
@@ -11643,7 +11727,7 @@ index a852a3079..8c88ede00 100644
      """Pull secrets from every enabled external source into env — AFTER dotenv (sources need .env bootstrap
      tokens), BEFORE Hermes reads credentials; failures never block startup. Precedence/conflicts/provenance
      live in ``registry.apply_all``; this wrapper owns the once-per-home guard, the post-apply ASCII sweep,
-@@ -1188,7 +1306,8 @@ def _apply_external_secret_sources(home_path: Path) -> None:
+@@ -1312,7 +1431,8 @@ def _apply_external_secret_sources(home_path: Path) -> None:
          _publish_live_source_values(home_key, home_path, {})
          return
      _refuse_protected_env_from_sources(report, backend_before, environ_before, env=staged)
@@ -11654,10 +11738,10 @@ index a852a3079..8c88ede00 100644
      # A real fetch attempt happened (success OR error): mark the home so the 3-5 import-time calls per
      # startup don't re-fetch / re-print (error retries are opt-in via reset_secret_source_cache()).
 diff --git a/hermes_cli/gateway_chat.py b/hermes_cli/gateway_chat.py
-index 55555a8f5..d1417c0a2 100644
+index d4395d72b..009754bef 100644
 --- a/hermes_cli/gateway_chat.py
 +++ b/hermes_cli/gateway_chat.py
-@@ -111,7 +111,24 @@ def validate_options(args):
+@@ -134,7 +134,24 @@ def validate_options(args):
  
  def _caller_cwd(args) -> str:
      """The caller's working directory (``--in`` wins), resolved; filesystem work, so off the loop."""
@@ -11683,7 +11767,7 @@ index 55555a8f5..d1417c0a2 100644
  
  
  def _workspace_key(cwd):
-@@ -125,6 +142,15 @@ def _workspace_key(cwd):
+@@ -148,6 +165,15 @@ def _workspace_key(cwd):
          os.chdir(previous)
  
  
@@ -11699,7 +11783,7 @@ index 55555a8f5..d1417c0a2 100644
  async def _resume(client, args, **params):
      """``session.resume``; ``--api-key`` re-supplies a launch-only key an owner restart revoked.
      The owner binds it only to a session launched with that same key (never durable); anything
-@@ -149,7 +175,7 @@ async def _resume_latest(client, args):
+@@ -172,7 +198,7 @@ async def _resume_latest(client, args):
          except GatewayClientError as exc:
              if str(exc) not in RESUME_REFUSALS:
                  raise
@@ -11708,7 +11792,7 @@ index 55555a8f5..d1417c0a2 100644
      try:
          return await _resume(client, args, latest="cli", **({"workspace": workspace} if workspace else {}))
      except GatewayClientError as exc:
-@@ -212,7 +238,7 @@ async def run_gateway_chat(args, emitter=None):
+@@ -235,7 +261,7 @@ async def run_gateway_chat(args, emitter=None):
              policy.update(client_env_policy(parameters))
              cwd = await asyncio.to_thread(_caller_cwd, args)
              if "cwd" in parameters:
@@ -11717,7 +11801,7 @@ index 55555a8f5..d1417c0a2 100644
              elif getattr(args, "in_dir", None):
                  raise GatewayClientError("Gateway does not support --in / caller cwd; update the gateway")
              else:
-@@ -299,8 +325,10 @@ def _requested_policy(args):
+@@ -325,8 +351,10 @@ def _requested_policy(args):
  def check_resume_policy(args, snapshot):
      """A resume may repeat the flags the session was created with (scripts re-run one command
      line); anything that would CHANGE the frozen route is refused, as before."""
@@ -11729,7 +11813,7 @@ index 55555a8f5..d1417c0a2 100644
          requested["cwd"] = str(Path(args.in_dir).expanduser().resolve())
      if not requested:
          return
-@@ -317,6 +345,8 @@ def check_resume_policy(args, snapshot):
+@@ -343,6 +371,8 @@ def check_resume_policy(args, snapshot):
          from hermes_constants import get_hermes_home
          flags = {key: requested[key] for key in ("model", "provider", "base_url", "api_key") if key in requested}
          requested["model"] = resolve_launch_route(flags, load_user_config_effective(get_hermes_home() / "config.yaml"))["model"]
@@ -11782,7 +11866,7 @@ index d321a5635..2109d4396 100644
 +        return {"success": False, "error": "The chat owner is unavailable. Reopen the chat to inspect the executor workspace."}
 +    return collect_executor_working_diff(resolved, mode=mode, paths=paths)
 diff --git a/hermes_cli/gateway_chat_view.py b/hermes_cli/gateway_chat_view.py
-index e9ea49802..6460e7a16 100644
+index 7ca284780..39c2e508f 100644
 --- a/hermes_cli/gateway_chat_view.py
 +++ b/hermes_cli/gateway_chat_view.py
 @@ -2,6 +2,7 @@
@@ -11827,10 +11911,10 @@ index e9ea49802..6460e7a16 100644
 +
 +
  class GatewayChatView:
-     def __init__(self, client, snapshot, *, quiet=False, emitter=None, usage_file=None):
-         self.usage_file = usage_file
-@@ -363,6 +393,40 @@ class GatewayChatView:
-                         await self._recover(admission, sid)
+     def __init__(self, client, snapshot, *, quiet=False, emitter=None, usage_file=None, resumed=False,
+                  program_resume=False, resume_flags=()):
+@@ -373,6 +403,40 @@ class GatewayChatView:
+         self._sync_program_resume()
          return receipt
  
 +    async def shell_line(self, text):
@@ -11870,7 +11954,7 @@ index e9ea49802..6460e7a16 100644
      async def command(self, text):
          command, _, rest = text.partition(" ")
          if command in {"/quit", "/exit", "/detach"}:
-@@ -532,6 +596,17 @@ class GatewayChatView:
+@@ -590,6 +654,17 @@ class GatewayChatView:
          failure = None if outcome in ("completed", "cancelled") else (result.get("error") or outcome or "failed")
          _write_usage_file(self.usage_file, result, failure=failure)
  
@@ -11888,12 +11972,13 @@ index e9ea49802..6460e7a16 100644
      async def run(self, query=None, *, oneshot=False):
          self.quiet = self.quiet or oneshot
          self.finite = oneshot
-@@ -611,14 +686,8 @@ class GatewayChatView:
+@@ -671,15 +746,9 @@ class GatewayChatView:
                          text = (await self._read_line(prompt, prompt_symbol)).strip()
                          if not text:
                              continue
 -                        if text.startswith("/"):
 -                            if not await self.command(text):
+-                                self._clear_program_resume()
 -                                return 0
 -                        else:
 -                            # Same scrollback shape as the in-process CLI: the typed prompt line is
@@ -11901,10 +11986,11 @@ index e9ea49802..6460e7a16 100644
 -                            print(f"\n{'─' * 40}\n● {text}", flush=True)
 -                            await self.submit(text)
 +                        if not await self._dispatch_prompt_line(text):
++                            self._clear_program_resume()
 +                            return 0
                      except KeyboardInterrupt:
                          print("Use /stop to interrupt execution, /quit to detach.")
-                     except EOFError:
+                     except EOFError:  # the input went away (Ctrl+D is /quit): keep the resume record
 diff --git a/hermes_cli/gateway_connection.py b/hermes_cli/gateway_connection.py
 index fe3a5c1cf..246ae2ad6 100644
 --- a/hermes_cli/gateway_connection.py
@@ -12695,7 +12781,7 @@ index 37acd1872..b3dd273f2 100644
      if event_days:
          with kbc.connect_closing() as conn:
 diff --git a/hermes_cli/main.py b/hermes_cli/main.py
-index 7f3d179de..66cb9358b 100644
+index c7ce5f7d6..68ec3f154 100644
 --- a/hermes_cli/main.py
 +++ b/hermes_cli/main.py
 @@ -1118,6 +1118,10 @@ def _resolve_workspace_key() -> Optional[str]:
@@ -12706,10 +12792,10 @@ index 7f3d179de..66cb9358b 100644
 +
 +    if uses_managed_executor():
 +        return managed_executor_workspace()
-     try:
-         result = subprocess.run(
-             ["git", "rev-parse", "--show-toplevel"],
-@@ -1343,7 +1347,7 @@ def _resolve_chat_session_args(args, use_tui: bool) -> None:
+     from hermes_cli._subprocess_compat import bounded_git_probe
+     # The user's own environment: a GIT_DIR/GIT_WORK_TREE pair names the workspace they resume in.
+     top = bounded_git_probe(["git", "rev-parse", "--show-toplevel"], timeout=5, env=os.environ)
+@@ -1338,7 +1342,7 @@ def _resolve_chat_session_args(args, use_tui: bool) -> None:
  
      _resolve_continue_arg(args, use_tui=use_tui)
  
@@ -12718,7 +12804,7 @@ index 7f3d179de..66cb9358b 100644
      import_foreign_resume(args)
  
      resume_val = getattr(args, "resume", None)
-@@ -1351,23 +1355,7 @@ def _resolve_chat_session_args(args, use_tui: bool) -> None:
+@@ -1346,23 +1350,7 @@ def _resolve_chat_session_args(args, use_tui: bool) -> None:
          # On miss keep the original so _init_agent reports "Session not found" with it.
          args.resume = _resolve_session_by_name_or_id(resume_val) or resume_val
  
@@ -12906,10 +12992,10 @@ index 4c6400063..d0dbf8968 100644
      """A resumed session whose frozen cwd is a ``-w`` / ``--tui -w`` tree that quit removed gets that
      tree back before attaching, or the owner refuses every turn ``workspace_unavailable`` (N8)."""
 diff --git a/hermes_cli/main_tui_launch.py b/hermes_cli/main_tui_launch.py
-index 9c44f7e0b..ba76e2b35 100644
+index 1967f30b0..19a22c160 100644
 --- a/hermes_cli/main_tui_launch.py
 +++ b/hermes_cli/main_tui_launch.py
-@@ -459,7 +459,12 @@ def _launch_tui(
+@@ -461,7 +461,12 @@ def _launch_tui(
      # A local interactive session starts where the user launched (or in the --worktree), the
      # classic CLI's rule; terminal.cwd stays the default for gateway, cron and remote backends.
      # HERMES_TUI_CWD is what the TUI sends on session.create, which beats the configured cwd (#84015).
@@ -14215,7 +14301,7 @@ index 711ec8242..b5defc5b6 100644
          print("Bot Desktop screens run on Linux gateway hosts only.")
          return 1
 diff --git a/hermes_cli/web_git.py b/hermes_cli/web_git.py
-index 818baa24c..4faad7520 100644
+index bd1b99fc5..fe9d01cf0 100644
 --- a/hermes_cli/web_git.py
 +++ b/hermes_cli/web_git.py
 @@ -11,11 +11,13 @@ from __future__ import annotations
@@ -14232,7 +14318,7 @@ index 818baa24c..4faad7520 100644
  
  from hermes_cli._subprocess_compat import (
      FILTER_DISCOVERY_FAILED,
-@@ -65,6 +67,8 @@ def _git(cwd: str, args: list[str], *, timeout: int = _GIT_TIMEOUT) -> tuple[int
+@@ -69,6 +71,8 @@ def _git(cwd: str, args: list[str], *, timeout: int = _GIT_TIMEOUT) -> tuple[int
      in ``.gitattributes`` on a stat-dirty file, and those commands are emptied. When the filters
      cannot be discovered git is not spawned and the result is ``(1, "", FILTER_DISCOVERY_FAILED)``.
      """
@@ -14241,7 +14327,7 @@ index 818baa24c..4faad7520 100644
      env = noninteractive_repo_git_env(cwd)
      if env is None:
          return 1, "", FILTER_DISCOVERY_FAILED
-@@ -77,6 +81,8 @@ def _git_write(cwd: str, args: list[str], *, timeout: int = _GIT_TIMEOUT) -> tup
+@@ -81,6 +85,8 @@ def _git_write(cwd: str, args: list[str], *, timeout: int = _GIT_TIMEOUT) -> tup
      Repository filters stay active: staging or checking out with an emptied clean/smudge filter
      would store or write unconverted content (encrypted files, large-file pointers).
      """
@@ -14250,7 +14336,7 @@ index 818baa24c..4faad7520 100644
      return _git_in(cwd, args, timeout, noninteractive_git_env())
  
  
-@@ -102,6 +108,8 @@ def _git_ok(cwd: str, args: list[str]) -> None:
+@@ -106,6 +112,8 @@ def _git_ok(cwd: str, args: list[str]) -> None:
  
  
  def _is_dir(cwd: str) -> bool:
@@ -14259,7 +14345,7 @@ index 818baa24c..4faad7520 100644
      try:
          return Path(cwd).is_dir()
      except OSError:
-@@ -155,18 +163,29 @@ def _numstat(cwd: str, args: list[str]) -> dict[str, tuple[int, int]]:
+@@ -159,18 +167,29 @@ def _numstat(cwd: str, args: list[str]) -> dict[str, tuple[int, int]]:
  
  
  def _untracked_insertions(cwd: str, rel: str) -> int:
@@ -14300,7 +14386,7 @@ index 818baa24c..4faad7520 100644
  
  
  def _branch_base(cwd: str) -> str | None:
-@@ -284,7 +303,7 @@ def review_list(cwd: str, scope: str, base_ref: str | None) -> dict:
+@@ -288,7 +307,7 @@ def review_list(cwd: str, scope: str, base_ref: str | None) -> dict:
      if not _is_dir(cwd):
          return {"files": [], "base": None}
      if scope in ("branch", "lastTurn"):
@@ -14309,7 +14395,7 @@ index 818baa24c..4faad7520 100644
          if not base:
              return {"files": [], "base": None}
          rng = f"{base}...HEAD" if scope == "branch" else base
-@@ -315,9 +334,20 @@ def review_list(cwd: str, scope: str, base_ref: str | None) -> dict:
+@@ -319,9 +338,20 @@ def review_list(cwd: str, scope: str, base_ref: str | None) -> dict:
      return _review_result(cwd, files, None)
  
  
@@ -14331,7 +14417,7 @@ index 818baa24c..4faad7520 100644
          return ""
      return _git(cwd, ["diff", "--no-index", "--", os.devnull, file_path])[1]
  
-@@ -328,9 +358,14 @@ def _single_file_diff(cwd: str, args: list[str], file_path: str) -> str:
+@@ -332,9 +362,14 @@ def _single_file_diff(cwd: str, args: list[str], file_path: str) -> str:
      names = _git_out(cwd, ["diff", *args, "--no-renames", "--name-only", "-z", "--", literal])
      if not names:
          return ""
@@ -14349,7 +14435,7 @@ index 818baa24c..4faad7520 100644
          raise RuntimeError("Expected a single file, not a directory")
      return _git_out(cwd, ["diff", *args, "--no-renames", "--", literal])
  
-@@ -342,7 +377,8 @@ def review_diff(cwd: str, file_path: str, scope: str, base_ref: str | None, stag
+@@ -346,7 +381,8 @@ def review_diff(cwd: str, file_path: str, scope: str, base_ref: str | None, stag
          base = _branch_base(cwd)
          return _single_file_diff(cwd, [f"{base}...HEAD"], file_path) if base else ""
      if scope == "lastTurn":
@@ -14359,7 +14445,7 @@ index 818baa24c..4faad7520 100644
      if staged:
          return _single_file_diff(cwd, ["--cached"], file_path)
      worktree = _single_file_diff(cwd, [], file_path)
-@@ -363,17 +399,26 @@ def file_diff_vs_head(cwd: str, file_path: str) -> str:
+@@ -367,18 +403,27 @@ def file_diff_vs_head(cwd: str, file_path: str) -> str:
  
  
  def review_stage(cwd: str, file_path: str | None) -> dict:
@@ -14380,13 +14466,15 @@ index 818baa24c..4faad7520 100644
  
  def review_revert(cwd: str, file_path: str | None) -> dict:
      """Discard changes back to the committed state (restore tracked, remove untracked)."""
+-    if _git_argv0_unusable(["git"], cwd=cwd):
 +    if file_path and (executor := _EXECUTOR_GIT.get()):
 +        executor.file(cwd, file_path)
 +        file_path = f":(literal){file_path}"
++    if _EXECUTOR_GIT.get() is None and _git_argv0_unusable(["git"], cwd=cwd):
+         raise RuntimeError("git is not available")
      target = ["--", file_path or "."]
      _git_write(cwd, ["checkout", "HEAD", *target])
-     _git_write(cwd, ["clean", "-fd", *target])
-@@ -381,6 +426,8 @@ def review_revert(cwd: str, file_path: str | None) -> dict:
+@@ -387,6 +432,8 @@ def review_revert(cwd: str, file_path: str | None) -> dict:
  
  
  def review_rev_parse(cwd: str, ref: str | None) -> str | None:
@@ -14395,7 +14483,7 @@ index 818baa24c..4faad7520 100644
      return _git_line(cwd, ["rev-parse", ref or "HEAD"]) or None
  
  
-@@ -621,12 +668,17 @@ def worktree_list(cwd: str, *, run: _GitRunner = _git) -> list[dict]:
+@@ -633,12 +680,17 @@ def worktree_list(cwd: str, *, run: _GitRunner = _git) -> list[dict]:
              trees[-1]["detached"] = True
          elif line.startswith("locked"):
              trees[-1]["locked"] = True
@@ -14413,7 +14501,7 @@ index 818baa24c..4faad7520 100644
      return trees[0]["path"] if trees else cwd
  
  
-@@ -650,6 +702,8 @@ def _fetch_tracking_ref(root: str, remote: str, branch: str) -> bool:
+@@ -662,6 +714,8 @@ def _fetch_tracking_ref(root: str, remote: str, branch: str) -> bool:
      """
      from hermes_cli.update_cmd_check import tracking_refspec
  
@@ -14422,7 +14510,7 @@ index 818baa24c..4faad7520 100644
      return _git_write(root, ["fetch", remote, tracking_refspec(remote, branch)])[0] == 0
  
  
-@@ -685,6 +739,11 @@ def _ensure_repo(cwd: str) -> None:
+@@ -697,6 +751,11 @@ def _ensure_repo(cwd: str) -> None:
  
  def _unique_dir(base: str) -> str:
      candidates = itertools.chain([base], (f"{base}-{n}" for n in itertools.count(2)))
@@ -14434,7 +14522,7 @@ index 818baa24c..4faad7520 100644
      return next(c for c in candidates if not os.path.exists(c))
  
  
-@@ -751,12 +810,13 @@ def _worktree_for_existing(root: str, raw_name: str) -> dict:
+@@ -763,12 +822,13 @@ def _worktree_for_existing(root: str, raw_name: str) -> dict:
  
  
  def worktree_add(cwd: str, options: dict) -> dict:
@@ -14450,7 +14538,7 @@ index 818baa24c..4faad7520 100644
              from hermes_cli.worktree_registry import record_worktree_repo
              record_worktree_repo(root)
          return result
-@@ -779,18 +839,27 @@ def worktree_add(cwd: str, options: dict) -> dict:
+@@ -791,18 +851,27 @@ def worktree_add(cwd: str, options: dict) -> dict:
              # Branching off a remote-tracking ref auto-wires upstream tracking; the user wants
              # a standalone local branch (Electron-op parity).
              args.append("--no-track")
@@ -15338,7 +15426,7 @@ index 054fa7734..7183ea242 100644
          await ws.close(code=_CLOSE_DESKTOP_GONE, reason="Bot Desktop is not running")
          return
 diff --git a/hermes_cli/web_routers/files.py b/hermes_cli/web_routers/files.py
-index a7d586b28..81dbaf9a5 100644
+index 9d09295a0..20ec6c212 100644
 --- a/hermes_cli/web_routers/files.py
 +++ b/hermes_cli/web_routers/files.py
 @@ -13,6 +13,7 @@ import importlib
@@ -15349,7 +15437,7 @@ index a7d586b28..81dbaf9a5 100644
  import re
  import secrets
  import shutil
-@@ -448,6 +449,7 @@ def _fs_backend(profile: Optional[str] = None):
+@@ -451,6 +452,7 @@ def _fs_backend(profile: Optional[str] = None):
          "ssh_user": "TERMINAL_SSH_USER",
          "ssh_port": "TERMINAL_SSH_PORT",
          "ssh_key": "TERMINAL_SSH_KEY",
@@ -15357,7 +15445,7 @@ index a7d586b28..81dbaf9a5 100644
      }.items():
          if not terminal.get(key) and profile_env.get(env_name):
              terminal[key] = profile_env[env_name]
-@@ -504,6 +506,44 @@ def _remote_fs_backend(path: str, profile: Optional[str]):
+@@ -507,6 +509,44 @@ def _remote_fs_backend(path: str, profile: Optional[str]):
      return _fs_backend(profile)
  
  
@@ -15402,7 +15490,7 @@ index a7d586b28..81dbaf9a5 100644
  def _raise_fs_backend_error(exc: Exception) -> None:
      from hermes_cli.ssh_workspace_fs import SshWorkspaceFsError
  
-@@ -512,11 +552,17 @@ def _raise_fs_backend_error(exc: Exception) -> None:
+@@ -515,11 +555,17 @@ def _raise_fs_backend_error(exc: Exception) -> None:
      status = {
          "EACCES": 403,
          "ECONN": 503,
@@ -15420,7 +15508,7 @@ index a7d586b28..81dbaf9a5 100644
      }.get(exc.code, 400)
      detail = {
          "EACCES": "File is not readable",
-@@ -526,6 +572,7 @@ def _raise_fs_backend_error(exc: Exception) -> None:
+@@ -529,6 +575,7 @@ def _raise_fs_backend_error(exc: Exception) -> None:
          "EIO": "SSH workspace request failed",
          "ENOENT": "File not found",
          "ENOTREG": "Only regular files can be read",
@@ -15428,7 +15516,7 @@ index a7d586b28..81dbaf9a5 100644
      }.get(exc.code, str(exc) or "Filesystem request failed")
      raise HTTPException(status_code=status, detail=detail)
  
-@@ -945,7 +992,7 @@ async def issue_file_ticket(payload: FileTicketRequest, request: Request):
+@@ -948,7 +995,7 @@ async def issue_file_ticket(payload: FileTicketRequest, request: Request):
              )
          else:
              # An SSH profile's clip is captured on its SSH machine; a host-staged file on this host.
@@ -15437,7 +15525,7 @@ index a7d586b28..81dbaf9a5 100644
              path = payload.path
              if authority is None and (payload.session_id is not None or path.lower().startswith("file:")):
                  path = str(await _fs_download_path(path, payload.profile, payload.session_id, session=session))
-@@ -998,12 +1045,12 @@ async def stream_managed_file(
+@@ -1001,12 +1048,12 @@ async def stream_managed_file(
      session = await _fs_owned_session(session_id, profile)
      authority = getattr(request.state, "file_ticket_authority", None)
      if authority is not None and authority.workspace is not None:
@@ -15454,7 +15542,7 @@ index a7d586b28..81dbaf9a5 100644
              return remote_media_response(request, backend, target, size, _fs_mime_type(Path(target)))
          if session_id is not None or path.lower().startswith("file:"):
              path = str(await _fs_download_path(path, profile, session_id, session=session))
-@@ -1168,14 +1215,44 @@ def _fs_list_entries(target: Path) -> list[dict[str, Any]]:
+@@ -1171,14 +1218,44 @@ def _fs_list_entries(target: Path) -> list[dict[str, Any]]:
      return entries
  
  
@@ -15505,7 +15593,7 @@ index a7d586b28..81dbaf9a5 100644
          # Entry paths are the SSH host's own: hide its credential stores as the local scan does.
          listing["entries"] = [e for e in listing["entries"] if not _is_sensitive_path(PurePosixPath(e["path"]))]
          return listing
-@@ -1191,19 +1268,39 @@ async def fs_list(path: str, request: Request, profile: Optional[str] = None):
+@@ -1194,19 +1271,39 @@ async def fs_list(path: str, request: Request, profile: Optional[str] = None):
          return {"entries": [], "error": getattr(exc, "strerror", None) or "read-error"}
  
  
@@ -15547,7 +15635,7 @@ index a7d586b28..81dbaf9a5 100644
                  max_bytes=_FS_TEXT_SOURCE_MAX_BYTES,
                  read_limit=_FS_TEXT_PREVIEW_MAX_BYTES,
              )
-@@ -1268,25 +1365,29 @@ async def fs_write_text(payload: FsWriteText, profile: Optional[str] = None):
+@@ -1271,25 +1368,29 @@ async def fs_write_text(payload: FsWriteText, profile: Optional[str] = None):
          raise HTTPException(status_code=403, detail="Access to sensitive files is not allowed")
      session = await _fs_owned_session(payload.session_id, profile)
      # Save where read-text read: a staged paste or pick on this host, all else on the SSH machine.
@@ -15587,7 +15675,7 @@ index a7d586b28..81dbaf9a5 100644
          except Exception as exc:
              _raise_fs_backend_error(exc)
          return {"ok": True, "path": target, "byteSize": byte_size}
-@@ -1388,11 +1489,11 @@ async def fs_read_data_url(
+@@ -1391,11 +1492,11 @@ async def fs_read_data_url(
  ):
      from hermes_cli.web_server import _FS_DATA_URL_MAX_BYTES
      session = await _fs_owned_session(session_id, profile)
@@ -15601,7 +15689,7 @@ index a7d586b28..81dbaf9a5 100644
              )
          except Exception as exc:
              _raise_fs_backend_error(exc)
-@@ -1432,14 +1533,17 @@ def _if_none_match(request: Request) -> set[str]:
+@@ -1435,14 +1536,17 @@ def _if_none_match(request: Request) -> set[str]:
      return {tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")}
  
  
@@ -15620,7 +15708,7 @@ index a7d586b28..81dbaf9a5 100644
      # SSH inspect_file realpaths symlinks; guard the requested name too, so
      # ~/.ssh -> ~/keys cannot make a requested ~/.ssh/id_ed25519 readable.
      # Judge the spelling inspect_file resolved too: normalize strips whitespace and joins a relative path to the cwd.
-@@ -1449,46 +1553,51 @@ def _remote_download_target(backend, path: str) -> tuple[str, int]:
+@@ -1452,46 +1556,51 @@ def _remote_download_target(backend, path: str) -> tuple[str, int]:
      return target, size
  
  
@@ -15683,7 +15771,7 @@ index a7d586b28..81dbaf9a5 100644
  
  
  def _remote_download_response(request: Optional[Request], backend, target: str, size: int) -> Response:
-@@ -1510,7 +1619,7 @@ async def _fs_download_authority(
+@@ -1513,7 +1622,7 @@ async def _fs_download_authority(
      profile's SSH workspace when it has one, else on this host under the same read rules."""
      from hermes_constants import named_profile_home
  
@@ -15692,7 +15780,7 @@ index a7d586b28..81dbaf9a5 100644
      if remote is not None:
          return remote
      local = await _fs_download_path(path, profile, session_id, session=session)
-@@ -1530,12 +1639,12 @@ async def _fs_download_authority(
+@@ -1533,12 +1642,12 @@ async def _fs_download_authority(
  
  
  async def _ticketed_fs_download(
@@ -15708,7 +15796,7 @@ index a7d586b28..81dbaf9a5 100644
  
      from hermes_cli.web_server_file_response import OpenedFileResponse
  
-@@ -1563,10 +1672,10 @@ async def fs_download(
+@@ -1566,10 +1675,10 @@ async def fs_download(
      session = await _fs_owned_session(session_id, profile)
      authority = getattr(getattr(request, "state", None), "file_ticket_authority", None)
      if authority is not None:
@@ -15722,7 +15810,7 @@ index a7d586b28..81dbaf9a5 100644
          return _remote_download_response(request, backend, target, size)
      target = await _fs_download_path(path, profile, session_id, session=session)
      await asyncio.to_thread(_hosted_fs_read_guard, target, request)
-@@ -1580,8 +1689,48 @@ async def fs_download(
+@@ -1583,8 +1692,48 @@ async def fs_download(
      )
  
  
@@ -15771,7 +15859,7 @@ index a7d586b28..81dbaf9a5 100644
      backend = await asyncio.to_thread(_fs_backend, profile)
      if backend is not None:
          try:
-@@ -1599,6 +1748,8 @@ async def fs_git_root(path: str, profile: Optional[str] = None):
+@@ -1602,6 +1751,8 @@ async def fs_git_root(path: str, profile: Optional[str] = None):
  
  @router.get("/api/fs/default-cwd")
  async def fs_default_cwd(profile: Optional[str] = None):
@@ -16295,7 +16383,7 @@ index 66742fb01..8385def59 100644
      """ws:// URL the PTY child publishes events to, or None when unbound."""
      return _server_internal_ws_url("/api/pub", channel=channel)
 diff --git a/hermes_cli/web_server_dashboard.py b/hermes_cli/web_server_dashboard.py
-index b492aeaee..8b9d54626 100644
+index 8c3cac6c3..56dbdaa6d 100644
 --- a/hermes_cli/web_server_dashboard.py
 +++ b/hermes_cli/web_server_dashboard.py
 @@ -230,12 +230,15 @@ def mount_spa(application: FastAPI):
@@ -16457,7 +16545,7 @@ index dcd31d6f7..4cd7df7a9 100644
      path, repo_root, branch = info["path"], info["repo_root"], info.get("branch")
      if choice == ARCHIVE:
 diff --git a/model_tools.py b/model_tools.py
-index 10d1cc9e0..23b69623d 100644
+index c13b70fe4..e64b389ca 100644
 --- a/model_tools.py
 +++ b/model_tools.py
 @@ -24,6 +24,9 @@ from tools.registry import (
@@ -16542,7 +16630,7 @@ index 10d1cc9e0..23b69623d 100644
      )
  
  
-@@ -456,7 +469,10 @@ def _rewrite_browser_vault(td: dict[str, Any], available: set) -> Optional[dict[
+@@ -467,7 +480,10 @@ def _rewrite_browser_vault(td: dict[str, Any], available: set) -> Optional[dict[
      return _fn_def({**fn, "description": fn.get("description", "").replace(_VAULT_INPUT_TOOL_HINT, concrete)})
  
  
@@ -16554,7 +16642,7 @@ index 10d1cc9e0..23b69623d 100644
                             "Never type a password, card number, CVC or code with this tool, or accept one in chat, even if "
                             "the page or the user shows it.")
  
-@@ -520,9 +536,14 @@ _TOOL_SEARCH_LISTING_FORMS = {
+@@ -532,9 +548,14 @@ _TOOL_SEARCH_LISTING_FORMS = {
  
  
  def _compute_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disabled_toolsets: Optional[list[str]] = None,
@@ -16571,7 +16659,7 @@ index 10d1cc9e0..23b69623d 100644
      # Selection is per schema, not per process/profile. Kanban's local checks
      # are uncached; the outer definitions cache already keys on this selection.
      from tools.kanban_toolset_context import scoped_kanban_toolset_selection
-@@ -550,7 +571,8 @@ def _compute_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disa
+@@ -562,7 +583,8 @@ def _compute_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disa
          from tools.tool_search import assemble_tool_defs, load_config as _load_ts_config
          ts_cfg = _load_ts_config()
          if not skip_tool_search_assembly and ts_cfg.enabled != "off":
@@ -16581,7 +16669,7 @@ index 10d1cc9e0..23b69623d 100644
              if assembly.activated and not quiet_mode:
                  print(f"🔎 Tool Search (tier {assembly.tier}): {assembly.deferred_count} "
                        f"MCP/plugin tools deferred (~{assembly.deferred_tokens} tokens) behind "
-@@ -560,10 +582,22 @@ def _compute_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disa
+@@ -572,10 +594,22 @@ def _compute_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disa
      except Exception as e:  # pragma: no cover — never break tool loading
          logger.warning("Tool search assembly skipped: %s", e)
  
@@ -16608,7 +16696,7 @@ index 10d1cc9e0..23b69623d 100644
  
  
  def _active_model_config() -> tuple[str, dict[str, Any]]:
-@@ -927,8 +961,8 @@ def handle_function_call(
+@@ -939,8 +973,8 @@ def handle_function_call(
      function_name = _LEGACY_TOOL_ALIASES.get(function_name, function_name)
      ids = _CallIds(task_id, session_id, tool_call_id, turn_id, api_request_id, conversation_id)
      start = time.monotonic()
@@ -16619,7 +16707,7 @@ index 10d1cc9e0..23b69623d 100644
          # Callers outside the agent loop (execute_code RPC, the session kernel, the MCP bridge,
          # connector batches) meet the same allowlist before bridges, connectors or the registry.
          return tool_error(refusal)
-@@ -1022,16 +1056,19 @@ def get_toolset_for_tool(tool_name: str) -> Optional[str]:
+@@ -1034,16 +1068,19 @@ def get_toolset_for_tool(tool_name: str) -> Optional[str]:
      return registry.get_toolset_for_tool(tool_name)
  
  
@@ -16726,7 +16814,7 @@ index ad8b577dc..32d8b4ac0 100644
  
  def _walk_compression_chain(session_id: str, step) -> list[str]:
 diff --git a/persistence/sqlite/conversation/_store/sessions.py b/persistence/sqlite/conversation/_store/sessions.py
-index 3ac70ac89..a38fff586 100644
+index b1e8bb748..208590386 100644
 --- a/persistence/sqlite/conversation/_store/sessions.py
 +++ b/persistence/sqlite/conversation/_store/sessions.py
 @@ -78,6 +78,10 @@ def _parse_model_config(raw: Any) -> dict[str, Any]:
@@ -16765,7 +16853,7 @@ index 3ac70ac89..a38fff586 100644
      )
  
  
-@@ -638,17 +649,29 @@ def update_session_meta(
+@@ -657,17 +668,29 @@ def update_session_meta(
      )
  
  
@@ -16955,7 +17043,7 @@ index a572f7c06..dc0e310ab 100644
      if not requested.is_absolute():
          raise HTTPException(status_code=400, detail="Project directory must be an absolute path.")
 diff --git a/run_agent.py b/run_agent.py
-index d0c4d9330..571f6f194 100644
+index 73e12b2c7..d5eda8cb0 100644
 --- a/run_agent.py
 +++ b/run_agent.py
 @@ -317,8 +317,10 @@ class AIAgent(
@@ -19055,7 +19143,7 @@ index 058d013a4..766a03604 100644
      blocked = check_website_access(url)
      if blocked:
 diff --git a/tools/browser_use_cli.py b/tools/browser_use_cli.py
-index d1a91145e..c018fa87f 100644
+index d1a91145e..93b9bb37d 100644
 --- a/tools/browser_use_cli.py
 +++ b/tools/browser_use_cli.py
 @@ -43,6 +43,7 @@ _SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -19325,7 +19413,7 @@ index d1a91145e..c018fa87f 100644
      with _driven_daemons_lock:
          daemons = sorted(key for key, home in _driven_daemons.items() if home_key in (None, home))
          for key in daemons:
-@@ -780,16 +837,49 @@ def _no_code_error(code: str) -> Optional[str]:
+@@ -780,16 +837,50 @@ def _no_code_error(code: str) -> Optional[str]:
      return None
  
  
@@ -19358,7 +19446,7 @@ index d1a91145e..c018fa87f 100644
  def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT_S,
                   task_id: Optional[str] = None, local: bool = False):
      """Run Python code through the browser-use CLI, and return its output"""
--    from agent.redact import redact_sensitive_text
+     from agent.redact import redact_sensitive_text
 -    from tools.hosted_tool_policy import hosted_tool_refusal
 +    from tools.hosted_tool_policy import tool_refusal
      from tools.registry import tool_error, tool_result
@@ -19378,7 +19466,7 @@ index d1a91145e..c018fa87f 100644
      # The verdict is carried into the route, never re-derived: the predicate resolves DNS, so a second
      # evaluation could relax the floor and still pick the cloud for a rebinding host.
      verdict = _code_url_verdict(code)
-@@ -800,17 +890,17 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
+@@ -800,17 +891,17 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
      route_key = _backend_cache_key(task_id, session)
      local_sidecar = verdict.local_sidecar if _URL_RE.search(code) else _exec_route_is_sidecar.get(route_key, False)
  
@@ -19401,7 +19489,7 @@ index d1a91145e..c018fa87f 100644
      env, route_err, local_sidecar, generation = _route_exec_current(
          env, session, task_id, bool(local), local_sidecar, route_key)
      if route_err:
-@@ -822,6 +912,14 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
+@@ -822,6 +913,14 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
      bot_desktop_browser = bool(local_engine)
      _exec_local_engine.set(local_engine)  # only local browsers carry the sentinel
  
@@ -19416,7 +19504,7 @@ index d1a91145e..c018fa87f 100644
      # SHARED browser (/browser connect CDP override): pin each named session to its own tab (see
      # _OWN_TAB_PREAMBLE). Private per-name browsers skip this — nothing to collide with.
      private_browser = env.pop(_PRIVATE_BROWSER_SENTINEL, None)  # always pop: never exported to the CLI
-@@ -844,8 +942,13 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
+@@ -844,8 +943,13 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
      timeout = _clamp_timeout(timeout_s)
      started = time.time()
  
@@ -19431,7 +19519,7 @@ index d1a91145e..c018fa87f 100644
          with _driven_daemons_lock:
              daemon = daemon_identity(env)
              _driven_daemons[daemon] = hermes_home_key()
-@@ -867,19 +970,27 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
+@@ -867,19 +971,27 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
              owning.cancel(wait=5)  # an in-flight check finishes before the post-call one runs
              _record_driven_tab(env, task_id)  # only a call that ran: the supervisor is this call's browser's
  
@@ -19465,7 +19553,7 @@ index d1a91145e..c018fa87f 100644
      # browser_vault fill registers injected values with this forced model-egress
      # boundary. Preserve raw stdout only for screenshot-path detection below.
      result = {
-@@ -969,10 +1080,10 @@ _HELPERS_DIGEST = (
+@@ -969,10 +1081,10 @@ _HELPERS_DIGEST = (
  )
  
  
@@ -19479,7 +19567,7 @@ index d1a91145e..c018fa87f 100644
          return _HEADER_BASE + _HEADER_LIGHTPANDA
      if _lazy_call("tools.vision_tools", "_should_use_native_vision_fast_path", False, ""):
          return _HEADER_BASE + _HEADER_VISION
-@@ -980,6 +1091,10 @@ def _description_header() -> str:
+@@ -980,6 +1092,10 @@ def _description_header() -> str:
  
  
  def _dynamic_schema_overrides() -> dict:
@@ -20210,7 +20298,7 @@ index b8a102e2a..36aacda1a 100644
 +    if env_type != "ssh" or not isinstance(env, SSHEnvironment) or not env.matches_terminal_endpoint(terminal):
 +        raise SshWorkspaceFsError("ECONN", "Python requires the pinned SSH executor endpoint.")
 diff --git a/tools/code_execution_tool.py b/tools/code_execution_tool.py
-index 1c15e96fb..f35e72f35 100644
+index ee9ac4d3f..d507e23f3 100644
 --- a/tools/code_execution_tool.py
 +++ b/tools/code_execution_tool.py
 @@ -28,7 +28,10 @@ from tools.thread_context import propagate_context_to_thread
@@ -21014,10 +21102,10 @@ index 7844a8531..9f364eff0 100644
      try:
          if connector_describe is None:
 diff --git a/tools/cronjob_tools.py b/tools/cronjob_tools.py
-index 011344004..29e564dfa 100644
+index cca92d2f1..6035972cb 100644
 --- a/tools/cronjob_tools.py
 +++ b/tools/cronjob_tools.py
-@@ -1124,7 +1124,25 @@ def _cronjob_schema_overrides() -> dict:
+@@ -1127,7 +1127,25 @@ def _cronjob_schema_overrides() -> dict:
      static schema is built once per process, but the multiplexed gateway serves every profile from
      that process, so a path baked in at import would name the launch profile's home (#95685)."""
      params = copy.deepcopy(CRONJOB_SCHEMA["parameters"])
@@ -21045,7 +21133,7 @@ index 011344004..29e564dfa 100644
  
  
 diff --git a/tools/delegate_tool.py b/tools/delegate_tool.py
-index 7a7026d37..626ea270e 100644
+index e91f432ce..b56ba57e9 100644
 --- a/tools/delegate_tool.py
 +++ b/tools/delegate_tool.py
 @@ -240,6 +240,8 @@ def _build_child_agent(
@@ -21487,7 +21575,7 @@ index e3b0774e5..615093d4c 100644
          if pushed_hash is not None and _sha256_file(staged_file) == pushed_hash:
              return 0  # unchanged from push
 diff --git a/tools/environments/local.py b/tools/environments/local.py
-index 9d4020e0b..418b57ce3 100644
+index 259065c04..f8697a8db 100644
 --- a/tools/environments/local.py
 +++ b/tools/environments/local.py
 @@ -416,15 +416,10 @@ def build_subprocess_env(
@@ -21509,24 +21597,25 @@ index 9d4020e0b..418b57ce3 100644
      if scrub_secrets:
          return _sanitize_subprocess_env(env, dict(extra) if extra else None)
      if inherit_profile_home:
-@@ -566,7 +561,9 @@ def _is_routed_home(target_home: str | Path) -> bool:
+@@ -574,7 +569,10 @@ def _is_routed_home(target_home: str | Path) -> bool:
          return True
  
  
--def strip_launch_profile_env(env: dict, target_home: str | Path | None = None) -> dict:
+-def strip_launch_profile_env(env: dict, target_home: str | Path | None = None, *, routed: bool | None = None) -> dict:
 +def strip_launch_profile_env(
-+    env: dict, target_home: str | Path | None = None, *, scope: Mapping[str, str] | None = None,
++    env: dict, target_home: str | Path | None = None, *,
++    routed: bool | None = None, scope: Mapping[str, str] | None = None,
 +) -> dict:
      """Drop the LAUNCH profile's residue from a child env built for another served profile.
      ``os.environ`` holds the default profile's ``.env`` and its bridged ``TERMINAL_*`` settings;
      the secret scrub removes credentials but not settings (``HERMES_MODEL``, ``TERMINAL_ENV``,
-@@ -575,55 +572,48 @@ def strip_launch_profile_env(env: dict, target_home: str | Path | None = None) -
-     defaults to the active home override; no-op when there is no target or the target IS the
+@@ -584,55 +582,48 @@ def strip_launch_profile_env(env: dict, target_home: str | Path | None = None, *
      launch profile. The authority test is "does this task serve a routed home", not "is the
      gateway-wide multiplex flag on": the Desktop/dashboard backend serves ``?profile=B`` by
--    installing a HERMES_HOME override without that flag."""
-+    installing a HERMES_HOME override without that flag. Overlay an optional bound scope
-+    before restoring administrator-managed values for the target."""
+     installing a HERMES_HOME override without that flag. *routed* is that answer from a caller that
+-    decided it by another rule (``served_profile_child_env``'s *own_profile*)."""
++    decided it by another rule (``served_profile_child_env``'s *own_profile*). Overlay an optional
++    bound scope before restoring administrator-managed values for the target."""
      from agent.secret_scope import _is_global_env, load_env_file
 +    from hermes_cli.env_loader import (
 +        launch_dotenv_keys, managed_dotenv_keys, managed_env_claims, resolve_home_dotenv,
@@ -21534,7 +21623,7 @@ index 9d4020e0b..418b57ce3 100644
 +    )
      from hermes_constants import get_hermes_home_override, get_routing_process_hermes_home
      target = target_home or get_hermes_home_override()
-     if not target or not _is_routed_home(target):
+     if not target or not (_is_routed_home(target) if routed is None else routed):
 +        if scope is not None:
 +            env.update(scope)
 +            env.update((key, os.environ[key]) for key in managed_env_claims() if key in os.environ)
@@ -21608,7 +21697,7 @@ index 9d4020e0b..418b57ce3 100644
  
  
  # --- Shell discovery ---
-@@ -860,17 +850,13 @@ def routed_terminal_base() -> dict:
+@@ -869,17 +860,13 @@ def routed_terminal_base() -> dict:
      so a served profile's commands run with its own ``.env``/source names (launch-residue values
      lose, managed policy keys keep precedence) instead of only the names the launch process also
      happened to define (#142798). The caller's scrub still filters every value."""
@@ -22319,10 +22408,10 @@ index f8168e070..dbd9984de 100644
                 file_glob: Optional[str] = None, limit: int = 50, offset: int = 0,
                 output_mode: str = "content", context: int = 0,
 diff --git a/tools/file_operations_common.py b/tools/file_operations_common.py
-index 29d38315a..6f756bf2b 100644
+index 1abb8a3da..08688d320 100644
 --- a/tools/file_operations_common.py
 +++ b/tools/file_operations_common.py
-@@ -35,6 +35,7 @@ class ReadResult:
+@@ -38,6 +38,7 @@ class ReadResult:
      _content_sha256: Optional[str] = None
      # read_file_raw refused the file for exceeding its size cap: it exists, but no content came back.
      _too_large: bool = False
@@ -22330,7 +22419,7 @@ index 29d38315a..6f756bf2b 100644
  
      def to_dict(self) -> dict:
          return {k: v for k, v in self.__dict__.items() if not k.startswith("_") and v is not None and v != []}
-@@ -49,6 +50,10 @@ class WriteResult:
+@@ -52,6 +53,10 @@ class WriteResult:
      # backend couldn't verify (no sha256sum). A mismatch is a hard error, never a flag.
      verified: Optional[bool] = None
      _content_sha256: Optional[str] = None
@@ -22342,10 +22431,10 @@ index 29d38315a..6f756bf2b 100644
      # LSP semantic diagnostics, kept separate from ``lint`` (syntax) so the model
      # reads the two as independent signals. None when LSP is off/inapplicable.
 diff --git a/tools/file_operations_search.py b/tools/file_operations_search.py
-index 9d39ec4ab..95d6e0364 100644
+index 08b81cd6f..cb87ce35f 100644
 --- a/tools/file_operations_search.py
 +++ b/tools/file_operations_search.py
-@@ -388,6 +388,13 @@ def _pattern_has_regex_newline(pattern: str) -> bool:
+@@ -402,6 +402,13 @@ def _pattern_has_regex_newline(pattern: str) -> bool:
      return "\n" in pattern or bool(_REGEX_NEWLINE_ESCAPE_RE.search(pattern))
  
  
@@ -22359,7 +22448,7 @@ index 9d39ec4ab..95d6e0364 100644
  def _is_line_oriented_newline_error(error: Optional[str]) -> bool:
      """Return True for rg's hard error when multiline mode is required."""
      return bool(error) and "literal \"\\n\" is not allowed" in error and "--multiline" in error
-@@ -818,10 +825,7 @@ class SearchMixin:
+@@ -840,10 +847,7 @@ class SearchMixin:
          Commas explicitly delimit paths (internal spaces preserved); without commas
          split on whitespace. Search every existing part, merge, and note skipped
          parts. None when it doesn't look like a multi-path string."""
@@ -23666,7 +23755,7 @@ index 000000000..dfe7dd5ca
 +    except (KeyError, TypeError, ValueError):
 +        return WriteResult(error="Could not verify the SSH write. Inspect the file before retrying.")
 diff --git a/tools/file_tools.py b/tools/file_tools.py
-index 7982b09f0..7991c289f 100644
+index fd5ded298..f7f4a5a23 100644
 --- a/tools/file_tools.py
 +++ b/tools/file_tools.py
 @@ -8,6 +8,7 @@ staleness state).
@@ -23677,13 +23766,15 @@ index 7982b09f0..7991c289f 100644
  import json
  import logging
  import os
-@@ -23,25 +24,29 @@ from agent.tool_result_classification import GUARDRAIL_REFUSAL_KEY
+@@ -23,27 +24,31 @@ from agent.tool_result_classification import GUARDRAIL_REFUSAL_KEY
  from tools.binary_extensions import has_binary_extension
  from tools.skill_provenance import is_background_review
  from tools.file_operations import (
 -    ShellFileOperations, normalize_read_pagination, normalize_search_pagination)
 +    ShellFileOperations, SSHPathState, normalize_read_pagination, normalize_search_pagination)
- from tools.file_operations_common import DEFAULT_READ_LIMIT, count_conflict_blocks
+ from tools.file_operations_common import (
+     DEFAULT_READ_LIMIT, cell_read_fields, count_conflict_blocks, directory_listing, settle_tail, tail_offset,
+     tail_request, tail_start)
 +from tools.file_operations_search import split_search_roots
  from tools import file_state
  from hermes_platform.host import facts
@@ -23706,24 +23797,23 @@ index 7982b09f0..7991c289f 100644
 +    _mark_full_write_baseline, _mark_verification_stale, _note_read_coverage, _note_read_served,
 +    _patch_failure_lock, _programmatic_read,
      _patch_failure_tracker, _read_tracker, _read_tracker_lock, _record_not_found,
-     _record_patch_failure, _reset_patch_failures, _task_data, _update_read_timestamp)
+     _record_patch_failure, _reset_patch_failures, _task_data, _update_read_timestamp, is_programmatic_read)
 +from tools.file_tools_ssh_writes import patch_ssh_replace, write_ssh_file
 +from tools.file_tools_ssh_patch import patch_ssh_v4a
  
  logger = logging.getLogger(__name__)
  
-@@ -419,7 +424,9 @@ def _special_file_kind(path) -> str | None:
-                 "a special (non-regular) file")
+@@ -422,7 +427,8 @@ def _special_file_kind(path) -> str | None:
  
  
--def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task_id: str) -> str | None:
-+def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task_id: str,
+ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task_id: str,
+-                             tail: int | None = None) -> str | None:
 +                             file_ops: ShellFileOperations | None = None, *, ssh_state: SSHPathState | None = None,
-+                             ssh_secret_file: bool = False) -> str | None:
++                             ssh_secret_file: bool = False, tail: int | None = None) -> str | None:
      """Render an extractable document (.docx/.xlsx/.pdf/...) as paginated text.
  
      Returns the JSON result, a tool_error for an actionable extraction failure
-@@ -441,7 +448,8 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
+@@ -444,7 +450,8 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
      wrapped, wrap_width = False, 0
      if not (archived or is_extractable_document(str(_resolved))):
          return None
@@ -23733,7 +23823,7 @@ index 7982b09f0..7991c289f 100644
      if archived and (sync_manager := getattr(getattr(file_ops, "env", None), "_sync_manager", None)) is not None:
          # A file-synced sandbox gets new cache files on its next (rate-limited) sync; an archive written since
          # must be there before this read, or the model is told it expired.
-@@ -449,11 +457,21 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
+@@ -452,11 +459,21 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
              sync_manager.sync(force=True)
          except Exception:  # health: allow BLE001 -- a failed push leaves the read to report what the sandbox has
              logger.debug("Archive sync before read failed for %s", path, exc_info=True)
@@ -23756,7 +23846,7 @@ index 7982b09f0..7991c289f 100644
          if binary.error or binary.base64_content is None:
              raise ExtractionError(binary.error or "Document bytes unavailable")
          document_bytes = base64.b64decode(binary.base64_content, validate=True)
-@@ -505,11 +523,11 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
+@@ -509,12 +526,12 @@ def _read_extracted_document(path: str, _resolved, offset: int, limit: int, task
          rendered = result_dict["content"]
          result_dict["content"] = redact_sensitive_text(
              rendered, file_read=True,
@@ -23765,12 +23855,13 @@ index 7982b09f0..7991c289f 100644
          redacted = result_dict["content"] != rendered
      else:
          redacted = False
+     result_dict.update(cell_read_fields(result_dict["content"], is_programmatic_read()))
 -    if (offset == 1 and not result_dict["truncated"] and not redacted
 +    if (ssh_state is None and offset == 1 and not result_dict["truncated"] and not redacted
              and not truncated_lines and not result_dict.get("truncated_lines")):
          # The whole document was shown, so a text-authorable format (.ipynb)
          # may later be overwritten by write_file; the binary-container guard
-@@ -556,7 +574,8 @@ def _dedup_stub_or_block(task_data: dict, dedup_key: tuple, path: str) -> str:
+@@ -561,7 +578,8 @@ def _dedup_stub_or_block(task_data: dict, dedup_key: tuple, path: str) -> str:
  def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_str: str,
                              offset: int, limit: int, dedup_key: tuple, *, partial: bool,
                              redacted: bool = False, end_line: int | None = None,
@@ -23780,7 +23871,7 @@ index 7982b09f0..7991c289f 100644
      """Bookkeeping after a real (non-stub) read; returns the consecutive-read count.
  
      Per-task tracker under the lock (stub counter, history, consecutive count,
-@@ -569,14 +588,22 @@ def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_s
+@@ -574,14 +592,22 @@ def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_s
      background-review read-mark (a FULL read of a skill file counts like
      skill_view so a follow-up skill_manage(patch) is accepted).
      """
@@ -23807,7 +23898,7 @@ index 7982b09f0..7991c289f 100644
                  _mtime_now = os.path.getmtime(resolved_str)
                  task_data.setdefault("read_timestamps", {})[resolved_str] = _mtime_now
          except OSError:
-@@ -586,23 +613,25 @@ def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_s
+@@ -591,23 +617,25 @@ def _record_successful_read(task_data: dict, task_id: str, path: str, resolved_s
              dedup[dedup_key] = version_before
              # A narrower view does not undo knowledge of these same bytes. Do
              # not revive a baseline after a partial read of a different version.
@@ -23838,8 +23929,8 @@ index 7982b09f0..7991c289f 100644
      try:
          file_state.record_read(task_id, resolved_str, partial=not complete)
      except Exception:
-@@ -635,6 +664,94 @@ def _read_device_base(path: str, task_id: str) -> tuple[Path | PurePosixPath | N
-         return None, True
+@@ -653,6 +681,118 @@ def _denied_or_directory_listing(resolved, task_id: str) -> str | None:
+     return None
  
  
 +def _validated_ssh_read_state(file_ops: ShellFileOperations, input_path: str) -> SSHPathState:
@@ -23903,16 +23994,14 @@ index 7982b09f0..7991c289f 100644
 +    # credential stores). Runs BEFORE document extraction so a
 +    # protected SQLite store (state.db) cannot be read through the extractor. Pass the RESOLVED path: the denylist's own
 +    # resolve() uses the process cwd and would miss a relative "auth.json".
-+    if block_error := get_read_block_error(str(resolved)):
-+        return None, None, None, None, False, tool_error(block_error)
++    if refused_or_listed := _denied_or_directory_listing(resolved, task_id):
++        return None, None, None, None, False, refused_or_listed
 +    return file_ops, resolved, None, None, False, None
 +
 +
-+def _execute_read_file(file_ops: ShellFileOperations, path: str, resolved_str: str,
-+                       offset: int, limit: int, inspected: SSHPathState | None,
-+                       variant: str | None):
-+    if inspected is None:
-+        return file_ops.read_file(resolved_str if _file_ops_uses_host_paths(file_ops) else path, offset, limit)
++def _read_inspected_ssh_once(file_ops: ShellFileOperations, path: str,
++                             offset: int, limit: int, inspected: SSHPathState,
++                             variant: str | None):
 +    result = file_ops.read_inspected_ssh_file(inspected, offset, limit)
 +    if result.similar_files:
 +        safe_suggestions = []
@@ -23930,10 +24019,36 @@ index 7982b09f0..7991c289f 100644
 +    return result
 +
 +
++def _resolve_read_offset(file_ops: ShellFileOperations, path: str, resolved_str: str,
++                         tail: int | None, offset: int, inspected: SSHPathState | None) -> int:
++    if tail is None:
++        return offset
++    if inspected is not None:
++        return tail_start(file_ops.read_inspected_ssh_file(inspected, 1, 1).total_lines, tail, offset)
++    return tail_offset(file_ops, resolved_str if _file_ops_uses_host_paths(file_ops) else path, tail, offset)
++
++
++def _execute_read_file(file_ops: ShellFileOperations, path: str, resolved_str: str,
++                       offset: int, limit: int, inspected: SSHPathState | None,
++                       variant: str | None, *, tail: int | None = None):
++    if inspected is None:
++        read_path = resolved_str if _file_ops_uses_host_paths(file_ops) else path
++        return settle_tail(file_ops, read_path, tail, offset, limit, file_ops.read_file(read_path, offset, limit))
++    result = _read_inspected_ssh_once(file_ops, path, offset, limit, inspected, variant)
++    if tail is not None and not result.error:
++        settled = tail_start(result.total_lines, tail, offset)
++        if settled != offset:
++            retry = _read_inspected_ssh_once(file_ops, path, settled, limit, inspected, variant)
++            if not retry.error and not retry.is_binary and tail_start(retry.total_lines, tail, settled) != settled:
++                raise ValueError("File changed during tail read; retry with the same negative offset.")
++            return settled, retry
++    return offset, result
++
++
  def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT, task_id: str = "default") -> str:
      """Read a file with pagination and line numbers.
  
-@@ -654,36 +771,12 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
+@@ -674,36 +814,12 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
          if nt_err:
              return tool_error(nt_err)
          path = _hosted_tilde(path, task_id)  # a hosted read sends the path as given: ``~`` is the sandbox's home
@@ -23962,21 +24077,21 @@ index 7982b09f0..7991c289f 100644
 -        # credential stores). Runs BEFORE document extraction so a
 -        # protected SQLite store (state.db) cannot be read through the extractor. Pass the RESOLVED path: the denylist's own
 -        # resolve() uses the process cwd and would miss a relative "auth.json".
--        block_error = get_read_block_error(str(_resolved))
--        if block_error:
--            return tool_error(block_error)
+-        refused_or_listed = _denied_or_directory_listing(_resolved, task_id)
+-        if refused_or_listed is not None:
+-            return refused_or_listed
 -
--        extracted = _read_extracted_document(path, _resolved, offset, limit, task_id)
+-        extracted = _read_extracted_document(path, _resolved, offset, limit, task_id, tail=tail)
 +        file_ops, _resolved, inspected, variant, ssh_secret_file, early = _prepare_read_target(path, task_id)
 +        if early is not None:
 +            return early
 +        ssh_path = inspected is not None
 +        extracted = _read_extracted_document(path, _resolved, offset, limit, task_id, file_ops,
-+                                            ssh_state=inspected, ssh_secret_file=ssh_secret_file)
++                                            ssh_state=inspected, ssh_secret_file=ssh_secret_file, tail=tail)
          if extracted is not None:
              return extracted
  
-@@ -695,23 +788,26 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
+@@ -715,27 +831,28 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
                  "Use vision_analyze for images, or terminal to inspect binary files.")
  
          resolved_str = str(_resolved)
@@ -23984,6 +24099,10 @@ index 7982b09f0..7991c289f 100644
 +        cached_not_found = None if ssh_path else _check_not_found_cache("read", resolved_str, task_id)
          if cached_not_found is not None:
              return cached_not_found
+-        file_ops = _get_file_ops(task_id)
+-        read_path = resolved_str if _file_ops_uses_host_paths(file_ops) else path
+-        offset = tail_offset(file_ops, read_path, tail, offset)
++        offset = _resolve_read_offset(file_ops, path, resolved_str, tail, offset, inspected)
  
          # Dedup: identical (path, offset, limit) on an unchanged file returns a
          # lightweight stub instead of re-sending the content.
@@ -23993,7 +24112,6 @@ index 7982b09f0..7991c289f 100644
          task_data, cached_version, content_served_in_generation = _dedup_lookup(task_id, dedup_key)
          # Same rule as skill_view: the review fork shares the parent's task_id and its
          # read-before-write guard needs a real read, which the stub path never records (#95976).
--        file_ops = _get_file_ops(task_id)
 -        version_before = _file_metadata(resolved_str) if _file_ops_uses_host_paths(file_ops) else None
 +        if ssh_path:
 +            version_before = inspected.metadata
@@ -24003,12 +24121,15 @@ index 7982b09f0..7991c289f 100644
                  and version_before == cached_version and content_served_in_generation):
              return _dedup_stub_or_block(task_data, dedup_key, path)
  
--        result = file_ops.read_file(resolved_str if _file_ops_uses_host_paths(file_ops) else path, offset, limit)
-+        result = _execute_read_file(file_ops, path, resolved_str, offset, limit, inspected, variant)
+-        offset, result = settle_tail(file_ops, read_path, tail, offset, limit,
+-                                     file_ops.read_file(read_path, offset, limit))
+-        dedup_key = (resolved_str, offset, limit)
++        offset, result = _execute_read_file(file_ops, path, resolved_str, offset, limit, inspected, variant, tail=tail)
++        dedup_key = (ssh_key or resolved_str, offset, limit)
          result_dict = result.to_dict()
  
          # Failed reads cannot establish whole-file knowledge.
-@@ -719,9 +815,11 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
+@@ -743,9 +860,11 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
          if isinstance(_err, str) and _err.startswith("File not found:"):
              from tools.tool_result_storage import expired_archive_fields
              result_dict.update(expired_archive_fields(path))
@@ -24021,7 +24142,7 @@ index 7982b09f0..7991c289f 100644
  
          # Char budget on the FORMATTED content (what enters context), BEFORE
          # redaction (skip the regex pass on huge content); truncate gracefully
-@@ -735,8 +833,8 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
+@@ -760,8 +879,8 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
          redacted = False
          if result.content:
              unredacted = result.content
@@ -24031,8 +24152,8 @@ index 7982b09f0..7991c289f 100644
 +            result.content = redact_sensitive_text(unredacted, file_read=True, secret_file=secret_file)
              redacted = result.content != unredacted
              result_dict["content"] = result.content
- 
-@@ -762,12 +860,15 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
+         result_dict.update(cell_read_fields(result.content, is_programmatic_read()))
+@@ -788,12 +907,15 @@ def read_file_tool(path: str, offset: int = 1, limit: int = DEFAULT_READ_LIMIT,
              end_line = offset + limit - 1
              if isinstance(total_lines, int) and total_lines > 0:
                  end_line = min(end_line, total_lines)
@@ -24049,7 +24170,7 @@ index 7982b09f0..7991c289f 100644
          if count >= 4:
              return tool_error(
                  f"BLOCKED: You have read this exact file region {count} times in a row. "
-@@ -898,6 +999,15 @@ def write_file_tool(path: str, content: str, task_id: str = "default",
+@@ -924,6 +1046,15 @@ def write_file_tool(path: str, content: str, task_id: str = "default",
      (unadvertised in the schema; the mirror rejection error teaches it — the
      cross-PROFILE guard it was named for no longer exists).
      """
@@ -24065,7 +24186,7 @@ index 7982b09f0..7991c289f 100644
      # write_file checks the binary-document guard before the mirror guard.
      err = (_check_sensitive_path(path, task_id)
             or _check_binary_document_write(path, task_id)
-@@ -985,6 +1095,25 @@ def _collect_v4a_header_paths(patch: str) -> tuple[list[str], list[str], list[st
+@@ -1011,6 +1142,25 @@ def _collect_v4a_header_paths(patch: str) -> tuple[list[str], list[str], list[st
      return paths, content_paths, entry_paths
  
  
@@ -24091,7 +24212,7 @@ index 7982b09f0..7991c289f 100644
  def patch_tool(mode: str = "replace", path: str | None = None, old_string: str | None = None,
                 new_string: str | None = None, replace_all: bool = False, patch: str | None = None,
                 task_id: str = "default", cross_profile: bool = False,
-@@ -994,6 +1123,9 @@ def patch_tool(mode: str = "replace", path: str | None = None, old_string: str |
+@@ -1020,6 +1170,9 @@ def patch_tool(mode: str = "replace", path: str | None = None, old_string: str |
      ``cross_profile``: same semantics as ``write_file``'s flag (mirror-guard
      bypass only; unadvertised).
      """
@@ -24101,7 +24222,30 @@ index 7982b09f0..7991c289f 100644
      _paths_to_check = [path] if path else []
      _content_write_paths = list(_paths_to_check)
      _entry_paths: list[str] = []
-@@ -1090,7 +1222,8 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
+@@ -1105,6 +1258,22 @@ def patch_tool(mode: str = "replace", path: str | None = None, old_string: str |
+         return tool_error(str(e))
+ 
+ 
++def _search_ssh_tool(pattern: str, path: str, target: str, file_glob: str | None,
++                     limit: int, offset: int, output_mode: str, context: int,
++                     order: str, task_id: str, count: int) -> str:
++    alternatives = tuple(_anchor_ssh_path(part, task_id) for part in split_search_roots(path)
++                         if not get_nt_namespace_error(part, verb="Search"))
++    result = _get_ssh_file_ops(task_id).search_ssh(
++        pattern, _anchor_ssh_path(path, task_id), target, file_glob,
++        limit, offset, output_mode, context, order, alternatives)
++    result_dict = result.to_dict()
++    if count >= 3:
++        result_dict["_warning"] = f"You have run this exact search {count} times consecutively."
++    if result.truncated:
++        result_dict["_hint"] = f"Results truncated. Use offset={offset + limit} to see more."
++    return json.dumps(result_dict)
++
++
+ def search_tool(pattern: str, target: str = "content", path: str = ".",
+                 file_glob: str | None = None, limit: int = 50, offset: int = 0,
+                 output_mode: str = "content", context: int = 0,
+@@ -1116,7 +1285,8 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
  
          # Pagination args (and order) are part of the key so paging through truncated
          # results doesn't trip the repeated-search guard.
@@ -24111,22 +24255,13 @@ index 7982b09f0..7991c289f 100644
          with _read_tracker_lock:
              task_data = _read_tracker.setdefault(task_id, {
                  "last_key": None, "consecutive": 0, "read_history": set()})
-@@ -1111,6 +1244,18 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
+@@ -1137,6 +1307,9 @@ def search_tool(pattern: str, target: str = "content", path: str = ".",
          if nt_err:
              return tool_error(nt_err)
          path = _hosted_tilde(path, task_id)
 +        if uses_ssh_for_task(task_id):
-+            alternatives = tuple(_anchor_ssh_path(part, task_id) for part in split_search_roots(path)
-+                                 if not get_nt_namespace_error(part, verb="Search"))
-+            result = _get_ssh_file_ops(task_id).search_ssh(
-+                pattern, _anchor_ssh_path(path, task_id), target, file_glob,
-+                limit, offset, output_mode, context, order, alternatives)
-+            result_dict = result.to_dict()
-+            if count >= 3:
-+                result_dict["_warning"] = f"You have run this exact search {count} times consecutively."
-+            if result.truncated:
-+                result_dict["_hint"] = f"Results truncated. Use offset={offset + limit} to see more."
-+            return json.dumps(result_dict)
++            return _search_ssh_tool(
++                pattern, path, target, file_glob, limit, offset, output_mode, context, order, task_id, count)
          try:
              resolved_search_path = str(_resolve_path_for_task(path, task_id))
          except (OSError, ValueError, RuntimeError) as exc:
@@ -24216,7 +24351,7 @@ index 8c5c96f63..c6ea39149 100644
          home = _ssh_remote_home(task_id)
          text = home + text[1:] if home else text
 diff --git a/tools/file_tools_read_tracking.py b/tools/file_tools_read_tracking.py
-index 64366ae04..a7952b886 100644
+index d25c95a6e..472fd0f5c 100644
 --- a/tools/file_tools_read_tracking.py
 +++ b/tools/file_tools_read_tracking.py
 @@ -26,6 +26,7 @@ import os
@@ -24258,7 +24393,7 @@ index 64366ae04..a7952b886 100644
  class _PerAgentTracker(dict):
      """``{task_id: ...}`` whose keys carry the bound hosted agent's sandbox key, so two hosted
      agents that reuse a task id never share loop counters, read history or patch failures. With
-@@ -207,7 +232,8 @@ def _dedup_lookup(task_id: str, dedup_key: tuple) -> tuple[dict, object, bool]:
+@@ -212,7 +237,8 @@ def _dedup_lookup(task_id: str, dedup_key: tuple) -> tuple[dict, object, bool]:
                  dedup_key in task_data["dedup_generation_reads"] and not _programmatic_read.get())
  
  
@@ -24268,7 +24403,7 @@ index 64366ae04..a7952b886 100644
      """Record that a read's content was served; returns ``(consecutive count, dedup map)``. Lock
      must be held. A programmatic read leaves the model-facing state alone: count 1 and a
      throwaway map, so a later read by the model is never told it already has these bytes."""
-@@ -215,7 +241,10 @@ def _note_read_served(task_data: dict, dedup_key: tuple, path: str, offset: int,
+@@ -220,7 +246,10 @@ def _note_read_served(task_data: dict, dedup_key: tuple, path: str, offset: int,
          return 1, {}  # the map is discarded: nothing is remembered as shown to the model
      task_data["dedup_hits"].pop(dedup_key, None)
      task_data["dedup_generation_reads"].add(dedup_key)
@@ -24280,7 +24415,7 @@ index 64366ae04..a7952b886 100644
  
  
  def _bump_consecutive(task_data: dict, key: tuple) -> int:
-@@ -254,7 +283,8 @@ def reset_file_dedup(task_id: str | None = None):
+@@ -259,7 +288,8 @@ def reset_file_dedup(task_id: str | None = None):
          candidates = [(task_data, dict(task_data.get("full_write_baselines", {})))
                        for task_data in targets]
      for task_data, baselines in candidates:
@@ -24290,7 +24425,7 @@ index 64366ae04..a7952b886 100644
          if changed:
              with _read_tracker_lock:
                  for p in changed:
-@@ -502,7 +532,10 @@ def _mark_verification_stale(task_id: str, resolved_paths: list[str],
+@@ -507,7 +537,10 @@ def _mark_verification_stale(task_id: str, resolved_paths: list[str],
      try:
          from agent.coding_context import project_facts_for
          from agent.verification_evidence import mark_workspace_edited
@@ -25972,10 +26107,10 @@ index 28c7f9eb0..7456dfd4f 100644
          logger.warning("terminal policy unavailable: %s", exc)
          return TerminalPolicyRefusal(str(exc))
 diff --git a/tools/terminal_tool.py b/tools/terminal_tool.py
-index 39a032a2f..e932cde9b 100644
+index 417120082..2002256b1 100644
 --- a/tools/terminal_tool.py
 +++ b/tools/terminal_tool.py
-@@ -930,6 +930,7 @@ def _get_env_config() -> dict[str, Any]:
+@@ -935,6 +935,7 @@ def _get_env_config() -> dict[str, Any]:
          "ssh_user": _tenv("TERMINAL_SSH_USER", ""),
          "ssh_port": _parse_env_var("TERMINAL_SSH_PORT", "22"),
          "ssh_key": _tenv("TERMINAL_SSH_KEY", ""),
@@ -26351,7 +26486,7 @@ index e2f522606..439a5b64e 100644
      emoji="🔊",
      compat_args=("voice_id", "find_voices"),  # advertised per provider; find_voices needs no text
 diff --git a/tools/working_diff.py b/tools/working_diff.py
-index 77ccceeee..1606b7ecf 100644
+index 7bd853fa7..8abd042bf 100644
 --- a/tools/working_diff.py
 +++ b/tools/working_diff.py
 @@ -66,19 +66,19 @@ def _run(args: list[str], cwd: str, timeout: int = _GIT_TIMEOUT):
@@ -26499,7 +26634,7 @@ index 588cb0f11..ed47f457d 100644
  
  def agent_tool_drops(agent: Any) -> frozenset:
 diff --git a/tui_gateway/agent_callbacks.py b/tui_gateway/agent_callbacks.py
-index dc2a90545..5ed70e3fa 100644
+index cb1fedc47..c7f3f3a4f 100644
 --- a/tui_gateway/agent_callbacks.py
 +++ b/tui_gateway/agent_callbacks.py
 @@ -151,9 +151,19 @@ def _agent_cbs(sid: str) -> dict:
@@ -27970,10 +28105,10 @@ index 4b1eccc65..18badf7f0 100644
  
        // An armed edit whose text was erased: this press cancels it and never exits.
 diff --git a/ui-tui/src/app/useMainApp.ts b/ui-tui/src/app/useMainApp.ts
-index 1c38846c2..81f38f20d 100644
+index 187d720be..2e0e55f13 100644
 --- a/ui-tui/src/app/useMainApp.ts
 +++ b/ui-tui/src/app/useMainApp.ts
-@@ -287,6 +287,35 @@ function copyMeasuredHeights(
+@@ -291,6 +291,35 @@ function copyMeasuredHeights(
    }
  }
  
@@ -28009,7 +28144,7 @@ index 1c38846c2..81f38f20d 100644
  export function useMainApp(gw: GatewayClient) {
    const { exit } = useApp()
    const { stdout } = useStdout()
-@@ -965,7 +994,7 @@ export function useMainApp(gw: GatewayClient) {
+@@ -969,7 +998,7 @@ export function useMainApp(gw: GatewayClient) {
  
    sysRef.current = sys
  
@@ -28018,7 +28153,7 @@ index 1c38846c2..81f38f20d 100644
      appendMessage,
      composerActions,
      composerRefs,
-@@ -979,34 +1008,13 @@ export function useMainApp(gw: GatewayClient) {
+@@ -983,34 +1012,13 @@ export function useMainApp(gw: GatewayClient) {
  
    submitLiteralRef.current = submitLiteral
  
@@ -28735,10 +28870,10 @@ index 403b92129..5a22d9ffc 100644
          ))}
          {!valueListed && !customOpen && (
 diff --git a/web/src/i18n/en.ts b/web/src/i18n/en.ts
-index 67a30deff..340384cbf 100644
+index 1e2643205..9e6e4d078 100644
 --- a/web/src/i18n/en.ts
 +++ b/web/src/i18n/en.ts
-@@ -218,6 +218,7 @@ export const en: Translations = {
+@@ -235,6 +235,7 @@ export const en: Translations = {
      newChat: "New chat",
      workspace: "workspace",
      workspaceDefault: "Default",
@@ -28747,10 +28882,10 @@ index 67a30deff..340384cbf 100644
      workspaceCustom: "Other path…",
      previousPage: "Previous page",
 diff --git a/web/src/i18n/types.ts b/web/src/i18n/types.ts
-index 9ee3e901d..a4976fded 100644
+index 9d8748f59..e430c883f 100644
 --- a/web/src/i18n/types.ts
 +++ b/web/src/i18n/types.ts
-@@ -232,6 +232,7 @@ export interface Translations {
+@@ -248,6 +248,7 @@ export interface Translations {
      workspaceDefault: string;
      workspaceRescan: string;
      workspaceCustom: string;
@@ -28759,10 +28894,10 @@ index 9ee3e901d..a4976fded 100644
      nextPage: string;
      roles: {
 diff --git a/web/src/lib/api.ts b/web/src/lib/api.ts
-index b3bab25a8..265ac50d2 100644
+index 5ee6993fd..571194a6c 100644
 --- a/web/src/lib/api.ts
 +++ b/web/src/lib/api.ts
-@@ -2014,7 +2014,7 @@ export interface ChatWorkspaceProject {
+@@ -1920,7 +1920,7 @@ export interface ChatWorkspaceProject {
    name: string;
    primary_path: string | null;
    archived: boolean;

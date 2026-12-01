@@ -321,28 +321,29 @@ Debian 13 ARM64 rootless Podman 5.4.2 (Compose 5.7.1) includes:
 
 ## Packaged Hermes qualification
 
-The derived Hermes image builds from official Hermes v0.23.4
-(`8fc0374447313e276f6b9a2764bfc750190c966a`, multiarch index
-`sha256:ef0650d523ee1b5ab32c779acabc446d9936869a9932591553688a62bcf0c42f`). The
+The derived Hermes image builds from official Hermes v0.23.5
+(`a428f5344f777ccafe389c79d5b09384abef1437`, multiarch index
+`sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854`). The
 build verifies the ARM64 source stamp and renderer receipt against official
-source hash `b70656c6a129f5b4172aa6b388e1e8991a5301eeff8b4d0a3bf8d09aeff04801`
+source hash `e8a66082388923bfa5b6e0d8b305790ada6bf65ac6e793abb36782a42dfd241b`
 before applying the [downstream patches](updates-and-plugins.md#downstream-responsibility-inventory).
 The packaged candidate patch (`0001-upstream-candidates.patch`, SHA-256
-`a00e7af5e12012b242d61ac43dd8f2b53499d9f1971f861f42285f672461f1f4`) is exported
-from `stack-patches/v0.23.4/combined` (`1cdcf6a54338c0f02b2a09f280a688ff20ad5ad7`).
-Downstream patches `0002` through `0011` apply unchanged. See
-[packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
+`eb5bcdbbe9b3737968a5d6e6486507be52c1bae12bea9f072987d72eeb5cfa1d`) is exported
+from `stack-patches/v0.23.5/combined` (`94db974950ede63b3ec397b131bfaf69716e8ea7`). Downstream patches `0002`
+through `0004`, `0008`, and `0010` through `0013` apply unchanged;
+`0009-browser-response-policy.patch` also removes upstream's Google Fonts
+preconnect and stylesheet tags from `hermes_cli/dashboard_auth/login_page.py`.
+See [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
 for the local topic and replay record.
 
-The table records the v0.23.4 cross-engine qualification matrix across macOS
-Docker Desktop 29.9.3 ARM64, Debian 13 ARM64 native Docker 29.10.0, and Debian
-13 ARM64 rootless Podman 5.4.2.
+The table records the v0.23.5 qualification matrix across macOS Docker Desktop
+ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 
 | Check or contract | Docker Desktop ARM64 | Native Linux Docker ARM64 | Rootless Podman ARM64 |
 | --- | --- | --- | --- |
-| `make check` (242 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
-| Lean and desktop image builds, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed (builds; receipt via shared image) | Passed |
-| `make hermes-ui-test` (TypeScript and 296 Vitest renderer tests across 16 files) | Passed | Covered by shared build | Covered by shared build |
+| `make check` (298 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
+| Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
+| `make hermes-ui-test` (TypeScript and 305 Vitest renderer tests across 17 files) | Passed | Covered by shared build | Covered by shared build |
 | `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |
 | `make webapp-test` (4 content modes across Chromium, Firefox, WebKit, Code and Agent terminals, stale-document restart, logout, and off, DNS canary, 12-endpoint MCP) | Passed | Passed | Passed |
 | `make computer-use-test` (SSH desktop CUA, takeover leases, Chromium sandbox, idle stop, variant switching) | Passed | Passed | Passed |
@@ -350,8 +351,8 @@ Docker Desktop 29.9.3 ARM64, Debian 13 ARM64 native Docker 29.10.0, and Debian
 | `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Passed | Passed | Passed |
 | `make storage-test`, `make images-test`, `make plugins-test` | Passed | Passed | Passed |
 | `tests/bind_mount_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py`, `capability_bootstrap.py`, `project_mount_smoke.py` | Passed | Passed | Passed |
-| `tests/project_mount_lifecycle.py --variant lean --prior-ref 4ce3e35` (populated v0.23.3 to v0.23.4 upgrade, classic, TUI, and WebApp browser) | Passed | Passed | Passed |
-| `make podman-paths-test` (39 allowed and forbidden path checks on live stack) | n/a | n/a | Passed (39/39) |
+| `tests/project_mount_lifecycle.py --variant lean --prior-ref a35b41c` (populated v0.23.4 to v0.23.5 upgrade, classic, TUI, and WebApp browser) | Passed | Passed | Passed |
+| `make podman-paths-test` (39 allowed and forbidden path checks on live stack) | n/a | n/a | Passed |
 
 Simulated TLS covers authenticated HTTPS checks, Tor routing is verified
 separately from browser containment, and `make onion-test` runs offline with
@@ -541,9 +542,11 @@ and [hermes-upstream-prep.md](plans/hermes-upstream-prep.md).
 Candidate tests run inside temporary Docker Desktop Linux ARM64 containers
 with isolated homes, `--init`, no engine socket, and no private mounts (using
 `scripts/check` and containerized Python and Node toolchains). The active
-release replay targets Hermes v0.23.4 (`8fc0374447313e276f6b9a2764bfc750190c966a`),
-and the 11 upstream submission branches target `origin/main` at
-`04be1bc06ba9fb3a7326679b0036bb65daaeda85`.
+release replay targets Hermes v0.23.5 (`a428f5344f777ccafe389c79d5b09384abef1437`,
+`stack-patches/v0.23.5/combined` at `94db974950ede63b3ec397b131bfaf69716e8ea7`),
+with the 11 wave branches currently rebased onto `v0.23.5` ahead of Stage 2
+(the table below retains the prior `origin/main` `04be1bc06` submission
+baseline until Stage 2 hops onto `origin/main`).
 The [submission plan](plans/hermes-upstream-prep.md#1-branches-to-submit) records
 the local submission branches and bases for all upstream candidate topics.
 
@@ -583,6 +586,7 @@ the local submission branches and bases for all upstream candidate topics.
   behavior. Native macOS and Windows runtimes, live providers, public ingress,
   OS clipboard integration, and financial operations are outside candidate
   evidence.
-- Detailed Phase 5 verification logs are stored locally in ignored
-  `upstream_work/wave-rebase-evidence/main/` (with prior `v0.23.4` logs in
-  `upstream_work/wave-rebase-evidence/`).
+- Detailed wave verification logs are stored locally in ignored
+  `upstream_work/wave-rebase-evidence/v0.23.5/` (with prior `origin/main`
+  `04be1bc06` logs in `upstream_work/wave-rebase-evidence/main/` and earlier
+  `v0.23.4` logs in `upstream_work/wave-rebase-evidence/`).

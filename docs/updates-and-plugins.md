@@ -149,8 +149,8 @@ inference or paid calls.
 ## Derived Hermes build and patch maintenance
 
 The derived Hermes image (`<COMPOSE_PROJECT_NAME>-agent:local`, default
-`private-hermes-agent:local`) builds from official Hermes v0.23.4 (source
-commit `8fc0374447313e276f6b9a2764bfc750190c966a`). In a separate frontend
+`private-hermes-agent:local`) builds from official Hermes v0.23.5 (source
+commit `a428f5344f777ccafe389c79d5b09384abef1437`). In a separate frontend
 build stage, `components/hermes/verify-build.mjs` verifies the base image's
 install stamp, source hash, and renderer receipt before applying the ordered
 patch series under `components/hermes/patches/`.
@@ -181,7 +181,7 @@ for upgrade steps.
 | `0003-desktop-and-terminal-policy` | Enforces explicit desktop enablement and recovery diagnostics, local Code and Agent terminal labels and startup acknowledgement, and safe absolute Code `cwd` handling. | Keep until upstream deployment controls satisfy the desktop and terminal checks. |
 | `0004-deployment-policy` | Captures `WEBAPP_EXTERNAL_CONTENT` and `COMPUTER_USE_ENABLED` before profile dotenv loading, validates WebApp content policy, and replaces the desktop HTML-widget system-prompt hint with Mermaid, SVG, and `MEDIA:` PNG guidance in private modes. | Keep until upstream deployment config preserves the same authority. |
 | `0008-private-image-routes` | Authenticated Tor image proxy and origin-consent APIs with bounded public IPv4 raster retrieval. | Verify with image endpoint, CDN consumer, and outage checks. |
-| `0009-browser-response-policy` | Response CSP, trusted bootstrap headers, exact-origin WebSockets, and inert private previews. | Verify with browser response, WebSocket, and active-file checks. |
+| `0009-browser-response-policy` | Response CSP, trusted bootstrap headers, exact-origin WebSockets, inert private previews, and removal of Google Fonts preconnect and stylesheet tags from the login and private-launch pages. | Verify with browser response, WebSocket, active-file, and cross-browser external-tunnel checks. |
 | `0010-browser-content` | Shared content rendering, image consent UI, and image Save and Copy through the Tor proxy. | Verify with renderer unit tests and cross-browser tests across all four content modes. |
 | `0011-mcp-probe-redirects` | Leaves HTTP redirects to the MCP SDK and treats redirected `initialize` responses in Hermes's separate diagnostic probe as inconclusive. | Verify `HEAD`, `GET`, and `initialize` redirects in `tests/local_integration_smoke.py`; remove once upstream's diagnostic respects the SDK's redirect boundary. |
 | `0012-mcp-server-instructions` | Surfaces connected MCP servers' `InitializeResult.instructions` in Hermes's volatile system-prompt tier with tool and scope gating, Tool Search awareness, threat scanning, delimiter neutralization, and strict size caps (eager servers only; `lazy: true` servers omit instructions until connected and rebuilt). | Verify extraction, scope isolation, Tool Search, sanitization, delimiter neutralization, and caps in `tests/hermes_build.py`; remove once upstream Hermes natively surfaces MCP server instructions. |
