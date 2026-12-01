@@ -65,7 +65,15 @@ def fetch(page, path, payload=None):
 
 
 def login(page, origin):
-    page.goto(origin + '/login')
+    response = page.goto(origin + '/login')
+    assert response is not None and response.status == 200, response
+    headers = response.headers
+    assert headers.get('x-dns-prefetch-control') == 'off', headers
+    assert headers.get('referrer-policy') == 'no-referrer', headers
+    assert 'link' not in headers and 'refresh' not in headers, headers
+    if mode != 'browser_native':
+        csp = headers.get('content-security-policy', '')
+        assert "font-src 'self' data:" in csp and "style-src 'self' 'unsafe-inline'" in csp, headers
     page.locator('input[name=username]').fill('admin')
     page.locator('input[name=password]').fill(PASSWORD)
     page.locator('button[type=submit]').click()
@@ -217,6 +225,33 @@ try:
                             failure = page.locator('[data-private-content="image"]').filter(has_text='Controlled Tor image failure')
                             failure.get_by_role('button', name='Load once through Tor / retry').click()
                             page.wait_for_function('''() => [...document.images].some(i => i.src.startsWith('data:image/png') && i.complete && i.naturalWidth===2)''')
+                        # Runtime theme font injection (mirrors apps/desktop/src/themes/context.tsx)
+                        # must be blocked by CSP without opening any external TCP/TLS tunnel.
+                        blocked_font = page.evaluate('''() => new Promise(resolve => {
+                          const target = 'https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&display=swap';
+                          const link = document.createElement('link');
+                          let settled = false;
+                          const finish = reason => {
+                            if (settled) return;
+                            settled = true;
+                            document.removeEventListener('securitypolicyviolation', onViolation);
+                            link.remove();
+                            resolve(reason);
+                          };
+                          const onViolation = event => {
+                            if ((event.blockedURI || '').startsWith('https://fonts.googleapis.com')) {
+                              finish(`csp:${event.violatedDirective || event.effectiveDirective}`);
+                            }
+                          };
+                          document.addEventListener('securitypolicyviolation', onViolation);
+                          link.rel = 'stylesheet';
+                          link.href = target;
+                          link.addEventListener('error', () => finish('error'), {once: true});
+                          link.addEventListener('load', () => finish('loaded'), {once: true});
+                          setTimeout(() => finish('timeout'), 1500);
+                          document.head.appendChild(link);
+                        })''')
+                        assert blocked_font.startswith('csp:') or blocked_font == 'error', blocked_font
                         assert len(requests) == begin and len(connections) == begin_connections
                         assert all(host == 'webapp-test.example.ts.net' for host, port in tunnels[tunnel_start:]), tunnels[tunnel_start:]
                     else:

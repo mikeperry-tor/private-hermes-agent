@@ -129,6 +129,147 @@ for _ in range(2):
         "import {outputIntact} from '/opt/hermes/scripts/build/freshness.mjs'; "
         "if (!outputIntact('/opt/hermes/apps/desktop/dist-webapp','webapp')) "
         "throw new Error('Delivered renderer differs from its native build receipt')")
+    # Trusted HTML documents must not carry CSP-bypassing resource hints or external assets.
+    result = run('run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
+                 '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied', '--entrypoint', PYTHON, IMAGE, '-c', r"""
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+from types import SimpleNamespace
+from unittest.mock import patch
+from hermes_cli.dashboard_auth import login_page
+from hermes_cli.private_browser_policy import INERT_PREVIEW
+
+BLOCKED_REL = {'preconnect', 'dns-prefetch', 'prefetch', 'prerender'}
+EXTERNAL_RE = re.compile(r'^(?:https?:)?//', re.I)
+IMPORT_EXTERNAL_RE = re.compile(r'@import\s*(?:url\(\s*)?["\']?(?:https?:)?//', re.I)
+URL_EXTERNAL_RE = re.compile(r'url\(\s*["\']?(?:https?:)?//', re.I)
+SRC_TAGS = {'script', 'img', 'iframe', 'audio', 'video', 'source', 'embed'}
+
+class DocumentAudit(HTMLParser):
+    def __init__(self, label):
+        super().__init__()
+        self.label = label
+        self.in_style = False
+        self.style_chunks = []
+        self.violations = []
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        mapping = {k.lower(): (v or '').strip() for k, v in attrs}
+        if URL_EXTERNAL_RE.search(mapping.get('style', '')):
+            self.violations.append(f'{self.label}: external CSS url() in style attribute on <{tag}>')
+        if tag == 'style':
+            self.in_style = True
+            self.style_chunks = []
+        elif tag == 'meta' and mapping.get('http-equiv', '').lower() == 'refresh':
+            self.violations.append(f'{self.label}: <meta http-equiv="refresh">')
+        elif tag == 'base' and EXTERNAL_RE.match(mapping.get('href', '')):
+            self.violations.append(f'{self.label}: external <base href={mapping.get("href")!r}>')
+        elif tag == 'link':
+            rels = set(mapping.get('rel', '').lower().split())
+            if rels & BLOCKED_REL:
+                self.violations.append(f'{self.label}: blocked link rel={mapping.get("rel")!r}')
+            if EXTERNAL_RE.match(mapping.get('href', '')):
+                self.violations.append(f'{self.label}: external <link href={mapping.get("href")!r}>')
+        elif tag in SRC_TAGS and EXTERNAL_RE.match(mapping.get('src', '')):
+            self.violations.append(f'{self.label}: external <{tag} src={mapping.get("src")!r}>')
+        elif tag == 'video' and EXTERNAL_RE.match(mapping.get('poster', '')):
+            self.violations.append(f'{self.label}: external <video poster={mapping.get("poster")!r}>')
+        elif tag == 'object' and EXTERNAL_RE.match(mapping.get('data', '')):
+            self.violations.append(f'{self.label}: external <object data={mapping.get("data")!r}>')
+        if tag in ('img', 'source') and mapping.get('srcset'):
+            for candidate in mapping['srcset'].split(','):
+                url = candidate.strip().split()[0] if candidate.strip() else ''
+                if EXTERNAL_RE.match(url):
+                    self.violations.append(f'{self.label}: external <{tag} srcset={url!r}>')
+    def handle_endtag(self, tag):
+        if tag.lower() == 'style' and self.in_style:
+            css = ''.join(self.style_chunks)
+            if IMPORT_EXTERNAL_RE.search(css):
+                self.violations.append(f'{self.label}: external CSS @import')
+            if URL_EXTERNAL_RE.search(css):
+                self.violations.append(f'{self.label}: external CSS url()')
+            self.in_style = False
+            self.style_chunks = []
+    def handle_data(self, data):
+        if self.in_style:
+            self.style_chunks.append(data)
+
+dummy = SimpleNamespace(name='password', display_name='Password', supports_password=True, interactive_login=True)
+with patch.object(login_page, 'list_session_providers', return_value=[dummy]), \
+     patch.object(login_page, 'list_interactive_providers', return_value=[dummy]):
+    active_login_html = login_page.render_login_html()
+assert 'name="password"' in active_login_html, 'render_login_html() did not render active login template'
+native_choice_html = login_page.render_native_provider_choice_html(
+    providers=[dummy], authorize_path='/auth/native/authorize',
+    code_challenge='challenge', code_challenge_method='S256',
+    redirect_uri='http://127.0.0.1/cb', state='state',
+)
+docs = {
+    'dist-webapp/index.html': Path('/opt/hermes/apps/desktop/dist-webapp/index.html').read_text(encoding='utf-8'),
+    'render_login_html(active)': active_login_html,
+    'render_native_provider_choice_html': native_choice_html,
+    'render_private_launch_html': login_page.render_private_launch_html(),
+    '_EMPTY_HTML': login_page._EMPTY_HTML,
+    '_TOKEN_MODE_HTML': login_page._TOKEN_MODE_HTML,
+    'INERT_PREVIEW': INERT_PREVIEW,
+}
+violations = []
+for label, html in docs.items():
+    parser = DocumentAudit(label)
+    parser.feed(html)
+    parser.close()
+    violations.extend(parser.violations)
+webapp_dist = Path('/opt/hermes/apps/desktop/dist-webapp')
+css_files = sorted(webapp_dist.rglob('*.css'))
+assert css_files, 'No compiled CSS assets found under dist-webapp'
+for css_path in css_files:
+    css_text = css_path.read_text(encoding='utf-8')
+    rel_css = css_path.relative_to(webapp_dist)
+    if IMPORT_EXTERNAL_RE.search(css_text):
+        violations.append(f'dist-webapp/{rel_css}: external CSS @import')
+    if URL_EXTERNAL_RE.search(css_text):
+        violations.append(f'dist-webapp/{rel_css}: external CSS url()')
+assert not violations, '\n'.join(violations)
+""", check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
+    # Every tool denied by managed_policy.py must still match a registered upstream tool.
+    result = run('run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
+                 '-e', 'HERMES_HOME=/tmp/tool-catalog-audit',
+                 '-e', 'WEBAPP_EXTERNAL_CONTENT=browser_native',
+                 '--entrypoint', PYTHON, IMAGE, '-c', r"""
+import importlib.util
+import model_tools, toolsets
+from tools.registry import registry
+
+spec = importlib.util.spec_from_file_location('private_managed_policy', '/opt/hermes/docker/private-managed-policy.py')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+denied = set()
+for term_mode in ('code', 'agent'):
+    for desktop in ('false', 'true'):
+        for content in ('tor_proxied', 'ask', 'off', 'browser_native'):
+            cfg, _ = mod.policy({
+                'WEBAPP_TERMINAL_ENVIRONMENT': term_mode,
+                'COMPUTER_USE_ENABLED': desktop,
+                'WEBAPP_EXTERNAL_CONTENT': content,
+                'TERMINAL_SSH_HOST': '10.203.82.3',
+                'TERMINAL_SSH_PORT': '2222',
+                'TERMINAL_SSH_USER': 'runner',
+                'TERMINAL_SSH_KEY': '/run/agent-ssh/id_ed25519',
+            })
+            denied.update(cfg['tools']['disabled'])
+assert denied, 'managed_policy.py returned empty tools.disabled'
+registered = set(registry.get_all_tool_names())
+in_toolsets = {name for ts in toolsets.TOOLSETS.values() for name in ts.get('tools', [])}
+missing_reg = sorted(name for name in denied if name not in registered)
+missing_ts = sorted(name for name in denied if name not in in_toolsets)
+assert not missing_reg, f'managed_policy.py denies unregistered tool(s): {missing_reg}'
+assert not missing_ts, f'managed_policy.py denies tool(s) absent from toolsets.TOOLSETS: {missing_ts}'
+""", check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
     run('run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
         '-e', 'HERMES_HOME=/tmp/approval-probe-test', '--entrypoint', PYTHON, IMAGE, '-c', """
 from unittest.mock import patch
