@@ -90,8 +90,25 @@ class PrivateContentMiddleware:
                 # Main SPA/handoff pages are marked by native page_headers.
                 # Login and auth callbacks are native trusted documents.
                 path = scope.get('path', '')
-                native_auth = (path == '/login' or path.startswith('/auth/') or path.startswith('/api/mcp/oauth/callback/')
-                               or path in ('/assets/webapp-preview.html', '/assets/webapp-guest.html'))
+                native_auth_page = (
+                    path == '/login'
+                    or path.startswith('/auth/')
+                    or path.startswith('/api/mcp/oauth/callback/')
+                )
+                preview_page = path in ('/assets/webapp-preview.html', '/assets/webapp-guest.html')
+                native_auth = native_auth_page or preview_page
+                if native_auth_page and mime in (b'text/html', b'application/xhtml+xml'):
+                    headers = [(key, value) for key, value in headers if key.lower() not in (
+                        b'x-frame-options', b'x-content-type-options')]
+                    headers += [
+                        (b'x-frame-options', b'DENY'),
+                        (b'x-content-type-options', b'nosniff'),
+                        (b'content-security-policy',
+                         b"default-src 'none'; script-src 'self' 'unsafe-inline'; "
+                         b"style-src 'self' 'unsafe-inline'; font-src 'self' data:; "
+                         b"img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+                         b"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
+                    ]
                 if mime in (b'text/html', b'application/xhtml+xml', b'image/svg+xml') and not (trusted_page or native_auth):
                     headers = [(key, value) for key, value in headers if key.lower() not in (
                         b'content-type', b'content-disposition', b'x-content-type-options')]

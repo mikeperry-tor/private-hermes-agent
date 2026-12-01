@@ -54,3 +54,7 @@ monitoring:
       enabled: false
 computer_use:
   cua_telemetry: false
+security:
+  allow_lazy_installs: false
+model_catalog:
+  enabled: false

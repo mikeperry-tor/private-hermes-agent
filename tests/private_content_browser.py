@@ -70,10 +70,12 @@ def login(page, origin):
     headers = response.headers
     assert headers.get('x-dns-prefetch-control') == 'off', headers
     assert headers.get('referrer-policy') == 'no-referrer', headers
+    assert headers.get('x-frame-options') == 'DENY', headers
+    assert headers.get('x-content-type-options') == 'nosniff', headers
     assert 'link' not in headers and 'refresh' not in headers, headers
-    if mode != 'browser_native':
-        csp = headers.get('content-security-policy', '')
-        assert "font-src 'self' data:" in csp and "style-src 'self' 'unsafe-inline'" in csp, headers
+    csp = headers.get('content-security-policy', '')
+    assert "frame-ancestors 'none'" in csp and "object-src 'none'" in csp, headers
+    assert "font-src 'self' data:" in csp and "style-src 'self' 'unsafe-inline'" in csp, headers
     page.locator('input[name=username]').fill('admin')
     page.locator('input[name=password]').fill(PASSWORD)
     page.locator('button[type=submit]').click()

@@ -180,11 +180,23 @@ else: raise AssertionError('Funnel reached localhost frontend')
             smoke.compose('restart', 'webapp-proxy')
             wait_ready()
             print('PASS: consolidated proxy drops all capabilities; fixed-backend egress and separate local/Funnel listeners survive restart', flush=True)
-            for path in ('/api/config', '/api/fs/list?path=/workspace', '/api/fs/read-text?path=/workspace/test.txt',
+            for path in ('/api/config', '/api/config/defaults', '/api/config/schema',
+                         '/api/model/info', '/api/dashboard/themes', '/api/dashboard/plugins',
+                         '/api/fs/list?path=/workspace', '/api/fs/read-text?path=/workspace/test.txt',
                          '/api/fs/download?path=/workspace/test.txt', '/api/webapp/socket-ticket?socket=host-terminal',
                          '/api/ops/backup/chunk?archive=absent.zip'):
                 code, _ = http(path)
                 assert code in (401, 403), (path, code)
+            class _NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *args, **kwargs):
+                    return None
+            no_redir = urllib.request.build_opener(_NoRedirect)
+            for bypass in ('/login-x', '/login/anything', '/auth/login-x'):
+                try:
+                    with no_redir.open(urllib.request.Request('http://127.0.0.1:19120' + bypass), timeout=3) as resp:
+                        raise AssertionError((bypass, resp.status))
+                except urllib.error.HTTPError as error:
+                    assert error.code in (302, 303, 307, 401, 403), (bypass, error.code)
             assert http('/api/ops/transfer/chunk', data=b'{}')[0] in (401, 403)
             assert http('/api/ops/transfer/restore', data=b'{}')[0] in (401, 403)
             assert http('/api/peer/health')[0] == 404  # No native peer-pass provider is configured.

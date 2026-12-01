@@ -328,11 +328,14 @@ build verifies the ARM64 source stamp and renderer receipt against official
 source hash `e8a66082388923bfa5b6e0d8b305790ada6bf65ac6e793abb36782a42dfd241b`
 before applying the [downstream patches](updates-and-plugins.md#downstream-responsibility-inventory).
 The packaged candidate patch (`0001-upstream-candidates.patch`, SHA-256
-`eb5bcdbbe9b3737968a5d6e6486507be52c1bae12bea9f072987d72eeb5cfa1d`) is exported
-from `stack-patches/v0.23.5/combined` (`94db974950ede63b3ec397b131bfaf69716e8ea7`). Downstream patches `0002`
+`399f55e50ad47cb58118b29087ea714b6d0df9508df8cc26371a26499848cf90`) is exported
+from `stack-patches/v0.23.5/combined` (`5e66fe39362f244cbb07882da78494d912e6e816`). Downstream patches `0002`
 through `0004`, `0008`, and `0010` through `0013` apply unchanged;
 `0009-browser-response-policy.patch` also removes upstream's Google Fonts
-preconnect and stylesheet tags from `hermes_cli/dashboard_auth/login_page.py`.
+preconnect and stylesheet tags from `hermes_cli/dashboard_auth/login_page.py`,
+anchors non-prefix routes in `hermes_cli/dashboard_auth/middleware.py`, and
+requires authentication for metadata routes in
+`hermes_cli/dashboard_auth/public_paths.py`.
 See [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
 for the local topic and replay record.
 
@@ -543,7 +546,7 @@ Candidate tests run inside temporary Docker Desktop Linux ARM64 containers
 with isolated homes, `--init`, no engine socket, and no private mounts (using
 `scripts/check` and containerized Python and Node toolchains). The active
 release replay targets Hermes v0.23.5 (`a428f5344f777ccafe389c79d5b09384abef1437`,
-`stack-patches/v0.23.5/combined` at `94db974950ede63b3ec397b131bfaf69716e8ea7`),
+`stack-patches/v0.23.5/combined` at `5e66fe39362f244cbb07882da78494d912e6e816`),
 with the 11 wave branches currently rebased onto `v0.23.5` ahead of Stage 2
 (the table below retains the prior `origin/main` `04be1bc06` submission
 baseline until Stage 2 hops onto `origin/main`).

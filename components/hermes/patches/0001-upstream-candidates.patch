@@ -987,7 +987,7 @@ index f1790615d..ee75bf9b2 100644
          if (transcoded := _transcode_to_png(raw)) is None:
              logger.warning(
 diff --git a/agent/inline_tool_executors.py b/agent/inline_tool_executors.py
-index 4494b5214..e59de1eb9 100644
+index 4494b5214..cd45f90d2 100644
 --- a/agent/inline_tool_executors.py
 +++ b/agent/inline_tool_executors.py
 @@ -255,8 +255,12 @@ def _scope_in_connected_mcp_servers(agent, result: Any) -> None:
@@ -1005,7 +1005,18 @@ index 4494b5214..e59de1eb9 100644
      added = [name for name in connected if name not in enabled]
      if added:
          agent.enabled_toolsets = [*enabled, *added]
-@@ -355,8 +359,8 @@ _RAW_INLINE_TOOL_EXECUTORS: dict[str, InlineToolExecutor] = {
+@@ -291,7 +295,9 @@ def _setup_beat(agent, args: dict, ctx: InlineToolContext) -> Any:
+ def _setup_mcp_shim(agent, args: dict, ctx: InlineToolContext) -> Any:
+     # Replay shim for conversations whose cached prompt still names setup_mcp.
+     # Not in _LEGACY_TOOL_ALIASES: inline tools bypass handle_function_call.
+-    return _manage_connections(agent, {
++    # Route through INLINE_TOOL_EXECUTORS["manage_connections"] so disabling
++    # manage_connections in managed policy also refuses legacy setup_mcp calls.
++    return INLINE_TOOL_EXECUTORS["manage_connections"](agent, {
+         "action": args.get("action", "install"),
+         "connectors": [{"name": args.get("server", ""), "mcp": True}],
+     }, ctx)
+@@ -355,8 +361,8 @@ _RAW_INLINE_TOOL_EXECUTORS: dict[str, InlineToolExecutor] = {
  
  def _coerced(name: str, executor: InlineToolExecutor) -> InlineToolExecutor:
      def _exec(agent, args: dict, ctx: InlineToolContext) -> Any:

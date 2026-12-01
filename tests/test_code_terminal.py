@@ -32,16 +32,26 @@ class ManagedPolicyTests(unittest.TestCase):
                 self.assertNotIn("cwd", config["terminal"])
                 self.assertNotIn("TERMINAL_CWD", env)
                 self.assertEqual(env["HERMES_CONFIG_BACKEND"], "file")
+                self.assertEqual(env["HERMES_DISABLE_LAZY_INSTALLS"], "1")
                 self.assertEqual(env["TERMINAL_ENV"], "ssh")
                 for field in ("ssh_host", "ssh_port", "ssh_user", "ssh_key", "ssh_config"):
                     self.assertEqual(env[f"TERMINAL_{field.upper()}"], config["terminal"][field])
                 self.assertEqual(config["context_references"], {"fetch_urls": False})
                 self.assertEqual(config["cron"], {"ssh_scripts_base": "/workspace/cron"})
+                self.assertEqual(config["security"], {"allow_lazy_installs": False})
+                self.assertEqual(config["nous"], {"guest": False})
+                self.assertEqual(config["model_catalog"], {"enabled": False})
                 self.assertTrue(config["bot_desktop"]["executor_only"])
                 self.assertTrue(config["browser"]["require_sandbox"])
 
     def test_desktop_and_preview_selections(self):
-        always = {"browser_cdp", "browser_dialog", "browser_vault", "read_window_below"}
+        always = {
+            "browser_cdp",
+            "browser_dialog",
+            "browser_vault",
+            "manage_connections",
+            "read_window_below",
+        }
         for mode in ("tor_proxied", "ask", "off", "browser_native"):
             for desktop in ("true", "false"):
                 with self.subTest(mode=mode, desktop=desktop):

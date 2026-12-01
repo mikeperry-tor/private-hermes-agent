@@ -22,7 +22,13 @@ def policy(env):
     if content not in ("tor_proxied", "ask", "off", "browser_native"):
         raise ValueError("WEBAPP_EXTERNAL_CONTENT must be tor_proxied, ask, off or browser_native")
 
-    disabled = ["browser_cdp", "browser_dialog", "browser_vault", "read_window_below"]
+    disabled = [
+        "browser_cdp",
+        "browser_dialog",
+        "browser_vault",
+        "manage_connections",
+        "read_window_below",
+    ]
     if desktop == "false":
         disabled += ["computer_use", "browser_exec"]
     if content != "browser_native":
@@ -42,6 +48,9 @@ def policy(env):
         "context_references": {"fetch_urls": False},
         "cron": {"ssh_scripts_base": "/workspace/cron"},
         "tools": {"disabled": disabled},
+        "security": {"allow_lazy_installs": False},
+        "nous": {"guest": False},
+        "model_catalog": {"enabled": False},
         "bot_desktop": {"executor_only": True},
         "computer_use": {"backend": "cua", "permission_mode": "standard"},
         "browser": {
@@ -50,7 +59,11 @@ def policy(env):
             "executor_workspace": "/workspace/browser-use",
         },
     }
-    dotenv = {"HERMES_CONFIG_BACKEND": "file", "TERMINAL_ENV": terminal["backend"]}
+    dotenv = {
+        "HERMES_CONFIG_BACKEND": "file",
+        "HERMES_DISABLE_LAZY_INSTALLS": "1",
+        "TERMINAL_ENV": terminal["backend"],
+    }
     # Apply after profile dotenv loading so native clients keep using the
     # namespace route and the gateway remains the authority for local grants.
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):

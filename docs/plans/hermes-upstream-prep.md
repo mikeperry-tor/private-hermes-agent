@@ -13,7 +13,7 @@ upgrades.
 - **Wrapper branch and starting commit:** `hermes-v0.23.5` at `a35b41c`
 - **Current status:** Stage 1 and the Private Hermes `v0.23.5` stack upgrade
   are complete (`v0.23.5` wave branches `W1-1` through `W3-3` and
-  `stack-patches/v0.23.5/combined` at `94db97495` verified and independently
+  `stack-patches/v0.23.5/combined` at `5e66fe393` verified and independently
   reviewed; Private Hermes `v0.23.5` stack upgrade passed full cross-engine
   qualification on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux
   Docker, and Debian 13 ARM64 rootless Podman; ready for Phase 3). All 11 prior
@@ -96,17 +96,17 @@ Update this table in place as each phase and branch completes.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Phase 0: Pre-flight, `backup/04be1bc06/*`, and overlap scan | `v0.23.5` (`a428f5344`) | `v0.23.5` (`a428f5344`) | `a428f5344` (`04be1bc06 -> a428f5344 -> origin/main`) | 11 `backup/04be1bc06/*` refs saved; 0 build-input changes (`pyproject.toml`, `uv.lock`, `package.json` TS `6.0.3`, `pnpm-lock.yaml`); 0 topics superseded in `04be1bc06..a428f5344`; offline Docker test images verified present | n/a | n/a | Done |
 | `W1-1` Managed config | `fix/managed-config` | `a428f5344` (`v0.23.5`) | `7b8efdc04` (2 commits) | `scripts/check` 22/22 ok (0 blocking, 1 advisory); 60/61 Python files, 657 passed, 4 skipped (`v0.23.5/W1-1.log`; 1 container-only mode check in `test_config_edit_seed.py`) | `W1-1-managed-config.md` | Clean | Done |
-| `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `a428f5344` (`v0.23.5`) | `92a9efc25` (8 commits) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 15 Python files, 144 passed, 14 skipped (`v0.23.5/W1-2.log`); Desktop `tsc` and `ui-tui` `tsc`/8 passed (`v0.23.5/W1-ui.log`) | `W1-2-ssh-workspace-fixes.md` | Clean | Done |
+| `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `a428f5344` (`v0.23.5`) | `da4f1b9f5` (7 commits) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 15 Python files, 144 passed, 14 skipped (`v0.23.5/W1-2.log`); Desktop `tsc` and `ui-tui` `tsc`/8 passed (`v0.23.5/W1-ui.log`) | `W1-2-ssh-workspace-fixes.md` | Clean | Done |
 | `W1-3` Desktop and browser fixes | `fix/executor-desktop-browser` | `a428f5344` (`v0.23.5`) | `027b4ee52` (3 commits) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 107/110 Python files, 1,227 passed (`v0.23.5/W1-3.log`; 3 ambient-container files); Desktop `tsc` and 6 passed (`v0.23.5/W1-W3-ui.log`) | `W1-3-executor-desktop-browser-fixes.md` | Clean | Done |
 | `W1-4` Literal SSH and OSC 7 `cwd` | `fix/terminal-ssh-cwd` | `a428f5344` (`v0.23.5`) | `99d2d45e9` (1 commit) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 6 Python files, 44 passed (`v0.23.5/W1-4.log`); Desktop `tsc`, 3 UI and 117 Electron passed, 4 skipped (`v0.23.5/W1-W3-ui.log`) | `W1-4-terminal-ssh-cwd.md` | Clean | Done |
 | `W1-5` Speech output placement | `fix/tts-output-placement` | `a428f5344` (`v0.23.5`) | `149480824` (1 commit) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 5 Python files, 18 passed (`v0.23.5/W1-5.log`) | `W1-5-tts-output-placement.md` | Clean | Done |
 | `W2-1` Explicit SSH client config | `feat/ssh-client-config` | `W1-1` (`7b8efdc04`) | `aa586c24f` (1 commit) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 4/5 Python files, 113 passed, 20 skipped (`v0.23.5/W2-1.log`; 3 baseline `test_doctor.py` failures) | `W2-1-ssh-client-config.md` | Clean | Done |
 | `W2-2` URL reference opt-out | `feat/url-reference-fetching` | `W1-1` (`7b8efdc04`) | `aec9645c7` (1 commit) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 3 Python files, 69 passed (`v0.23.5/W2-2.log`) | `W2-2-url-reference-fetching.md` | Clean | Done |
-| `W2-3` Managed tool denials | `feat/managed-tool-denials` | `W1-1` (`7b8efdc04`) | `d594a9de4` (6 commits) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 17/18 Python files, 1,101 passed, 8 skipped (`v0.23.5/W2-3.log`; 3 baseline `test_doctor.py` failures) | `W2-3-managed-tool-denials.md` | Clean | Done |
+| `W2-3` Managed tool denials | `feat/managed-tool-denials` | `W1-1` (`7b8efdc04`) | `e9261ae44` (6 commits) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 17/18 Python files, 1,102 passed, 8 skipped (`v0.23.5/W2-3.log` plus `test_managed_tool_policy.py` 57/57) | `W2-3-managed-tool-denials.md` | Clean | Done |
 | `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `W2-1` and `W1-3` (`f7247915d`) | `9c2c43dd2` (4 commits) | `scripts/check` 22/22 ok (0 blocking, 1 advisory); 9 Python files, 188 passed (`v0.23.5/W3-1.log`) | `W3-1-executor-desktop-placement.md` | Clean | Done |
 | `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `W1-1` and `W1-4` (`58bf13cc8`) | `fab702f44` (6 commits) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 23 Python files, 316 passed (`v0.23.5/W3-2-python.log`); Desktop `tsc` and 248 passed, `ui-tui` `tsc` ok (`v0.23.5/W1-W3-ui.log`) | `W3-2-webapp-executor-terminals.md` | Clean | Done |
-| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `W1-1`, `W1-2`, and `W2-1` (`447f17a84`) | `21363f62e` (10 commits) | `scripts/check` 22/22 ok (185 files, 0 blocking, 0 advisory); 21 Python files, 204 passed, 14 skipped (`v0.23.5/W3-3-python.log`); `tests/cron/` 202/203 files, 1,840 passed, 10 skipped (`v0.23.5/W3-3-cron.log`) | `W3-3-ssh-executor-isolation.md` | Clean | Done |
-| Phase 2: Combined `v0.23.5` replay, `stack-patches/v0.23.5/combined`, and review | `stack-patches/v0.23.5/combined` | `a428f5344` (`v0.23.5`) | `94db97495` (all 11 wave branches merged) | `scripts/check` 22/22 ok (448 files, 0 blocking, 2 advisory); 175 Python files, 1,843 passed, 18 skipped (`v0.23.5/Phase2-combined-python.log`); Desktop `tsc`, 300 UI and 117 Electron passed, `ui-tui` `tsc` and 36 passed (`v0.23.5/Phase2-combined-ui.log`) | n/a | Clean (0 blocking, 0 material) | Done |
+| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `W1-1`, `W1-2`, and `W2-1` (`a57a75a20`) | `cdf4ca078` (10 commits) | `scripts/check` 22/22 ok (185 files, 0 blocking, 0 advisory); 21 Python files, 204 passed, 14 skipped (`v0.23.5/W3-3-python.log`); `tests/cron/` 202/203 files, 1,840 passed, 10 skipped (`v0.23.5/W3-3-cron.log`) | `W3-3-ssh-executor-isolation.md` | Clean | Done |
+| Phase 2: Combined `v0.23.5` replay, `stack-patches/v0.23.5/combined`, and review | `stack-patches/v0.23.5/combined` | `a428f5344` (`v0.23.5`) | `5e66fe393` (all 11 wave branches merged) | `scripts/check` 22/22 ok (448 files, 0 blocking, 2 advisory); 175 Python files, 1,843 passed, 18 skipped (`v0.23.5/Phase2-combined-python.log`); Desktop `tsc`, 300 UI and 117 Electron passed, `ui-tui` `tsc` and 36 passed (`v0.23.5/Phase2-combined-ui.log`); `test_managed_tool_policy.py` 57/57 | n/a | Clean (0 blocking, 0 material) | Done |
 | Pause: Private Hermes `v0.23.5` stack upgrade and cross-engine qualification | `0001-upstream-candidates.patch` and wrapper pin | `a428f5344` (`v0.23.5`) | `eecbea8` (`0001` SHA-256 `eb5bcdbbe9b3`) | Passed on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux Docker, and Debian 13 ARM64 rootless Podman: `make check` (298), `make hermes-ui-test` (305 Vitest), `tests/hermes_build.py` (HTML, CSS, and `tools.disabled` audits), `make test`, `make webapp-test`, `make computer-use-test`, `make browser-use-test`, `make onion-test`, `make storage-test`, `make images-test`, `make plugins-test`, all 5 standalone smoke scripts, `project_mount_lifecycle.py` (`v0.23.4 -> v0.23.5`), and `make podman-paths-test` (39/39) | n/a | Clean (all upgrade and audit passes) | Done |
 | Phase 3: Verify wave sync, clean history, and hop `W1-1` through `W3-3` onto `origin/main` | `W1-1` through `W3-3` plus combined check | `origin/main` (TBD) | Pending | Pending | Pending refresh | Pending | Pending |
 
@@ -142,16 +142,16 @@ configuration keys alongside all consumers that enforce them.
 | ID | Draft (`upstream_work/submissions/`) | Local branch | Current head (`v0.23.5` base) | Review base | Current scope (`base..HEAD`) | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | `W1-1` | `W1-1-managed-config.md` | `fix/managed-config` | `7b8efdc046e4e839cd3cd8bae9397b84ca116330` | `v0.23.5` (`a428f5344`) | 2 commits, 19 files (+684 / -167) | Verified on `v0.23.5`; carries `contributors/emails/mikeperry-git@untrusted.systems`. |
-| `W1-2` | `W1-2-ssh-workspace-fixes.md` | `fix/ssh-workspace` | `92a9efc256b96f6426c2e31bee883a128f43d421` | `v0.23.5` (`a428f5344`) | 8 commits, 53 files (+3,314 / -338) | Verified on `v0.23.5`; 8 linear commits. |
+| `W1-2` | `W1-2-ssh-workspace-fixes.md` | `fix/ssh-workspace` | `da4f1b9f54499074a021563dd63afb023fd0af3f` | `v0.23.5` (`a428f5344`) | 7 commits, 53 files (+3,314 / -338) | Verified on `v0.23.5`; 7 linear commits. |
 | `W1-3` | `W1-3-executor-desktop-browser-fixes.md` | `fix/executor-desktop-browser` | `027b4ee526f73d0c4d29b33cc8a7e45b17231dac` | `v0.23.5` (`a428f5344`) | 3 commits, 31 files (+1,430 / -247) | Verified on `v0.23.5`; 3 linear commits. |
 | `W1-4` | `W1-4-terminal-ssh-cwd.md` | `fix/terminal-ssh-cwd` | `99d2d45e968768bb0a2b11d6d76e2e013f1a6b57` | `v0.23.5` (`a428f5344`) | 1 commit, 11 files (+57 / -15) | Verified on `v0.23.5`. |
 | `W1-5` | `W1-5-tts-output-placement.md` | `fix/tts-output-placement` | `149480824573aff924b465dc137d489ce43906e3` | `v0.23.5` (`a428f5344`) | 1 commit, 6 files (+110 / -19) | Verified on `v0.23.5`. |
 | `W2-1` | `W2-1-ssh-client-config.md` | `feat/ssh-client-config` | `aa586c24f30f58eeefe80eb915cb25e74d155cbc` | `W1-1` (`7b8efdc04`) | 1 commit, 17 files (+206 / -19) | Verified on `v0.23.5`; enables `terminal.ssh_config`. |
 | `W2-2` | `W2-2-url-reference-fetching.md` | `feat/url-reference-fetching` | `aec9645c7bf8461d8bb5fbf9ebda21d6f1b2276c` | `W1-1` (`7b8efdc04`) | 1 commit, 6 files (+333 / -6) | Verified on `v0.23.5`; enables `context_references.fetch_urls: false`. |
-| `W2-3` | `W2-3-managed-tool-denials.md` | `feat/managed-tool-denials` | `d594a9de44ad8aa203db57da251efb157ca347e1` | `W1-1` (`7b8efdc04`) | 6 commits, 60 files (+2,184 / -463) | Verified on `v0.23.5`; 6 linear commits enabling `tools.disabled`. |
+| `W2-3` | `W2-3-managed-tool-denials.md` | `feat/managed-tool-denials` | `e9261ae4458eff80f1cfaab9356d6b843ccac145` | `W1-1` (`7b8efdc04`) | 6 commits, 60 files (+2,198 / -464) | Verified on `v0.23.5`; 6 linear commits enabling `tools.disabled`. |
 | `W3-1` | `W3-1-executor-desktop-placement.md` | `feat/executor-desktop-placement` | `9c2c43dd2b5e31af643c29e917cddb610cf5dfa6` | `W2-1` and `W1-3` (`f7247915d`) | 4 commits (`f7247915d..9c2c43dd2`), 53 files (+3,101 / -283) | Verified on `v0.23.5`; 4 sequential commits. |
 | `W3-2` | `W3-2-webapp-executor-terminals.md` | `feat/webapp-executor-terminals` | `fab702f44b47e9dbded61176358fa671b1afc01c` | `W1-1` and `W1-4` (`58bf13cc8`) | 6 commits (`58bf13cc8..fab702f44`), 97 files (+4,342 / -661) | Verified on `v0.23.5`; 6 sequential commits. |
-| `W3-3` | `W3-3-ssh-executor-isolation.md` | `feat/ssh-executor-isolation` | `21363f62eabe3181fc8531f45eb1e50f3ecd5ec9` | `W1-1`, `W1-2`, and `W2-1` (`447f17a84`) | 10 commits (`447f17a84..21363f62e`), 196 files (+7,486 / -1,001) | Verified on `v0.23.5`; 10 sequential commits with splittable skills (#9) and cron (#10) tails. |
+| `W3-3` | `W3-3-ssh-executor-isolation.md` | `feat/ssh-executor-isolation` | `cdf4ca0783c948aebd3da21540f6a90cb5d0a06a` | `W1-1`, `W1-2`, and `W2-1` (`a57a75a20`) | 10 commits (`a57a75a20..cdf4ca078`), 196 files (+7,486 / -1,001) | Verified on `v0.23.5`; 10 sequential commits with splittable skills (#9) and cron (#10) tails. |
 | Deferred | `deferred-webapp-content-privacy.md` | `upstream-pr/webapp-content-privacy` | `25a1302eacb563c59eb3b7454c1a53f8c89f274c` | Deferred | Design only (0 commits) | Downstream patches `0008`-`0010` remain until upstream design settles. |
 
 ## 2. Upstream submission and merge-order checklist
@@ -337,16 +337,16 @@ Resume here after the `v0.23.5` stack upgrade passes cross-engine qualification
 
 ### v0.23.5 build provenance
 
-`stack-patches/v0.23.5/combined` (`94db974950ede63b3ec397b131bfaf69716e8ea7`)
+`stack-patches/v0.23.5/combined` (`5e66fe39362f244cbb07882da78494d912e6e816`)
 in `upstream_work/hermes-agent/` merges all 11 verified `v0.23.5` wave branches (`W1-1` through `W3-3`, listed
 in [Section 1](#1-branches-to-submit)) onto official Hermes v0.23.5
 (`a428f5344f777ccafe389c79d5b09384abef1437`, multiarch index
 `sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854`).
-Exporting `a428f5344..94db97495` (excluding `tests/`, `website/`,
+Exporting `a428f5344..5e66fe393` (excluding `tests/`, `website/`,
 `contributors/`, `apps/desktop/electron/`, `ui-tui/src/__tests__/`, `scripts/`,
 and `cli-config.yaml.example`) produces
 `components/hermes/patches/0001-upstream-candidates.patch` (321 paths, SHA-256
-`eb5bcdbbe9b3737968a5d6e6486507be52c1bae12bea9f072987d72eeb5cfa1d`).
+`399f55e50ad47cb58118b29087ea714b6d0df9508df8cc26371a26499848cf90`).
 
 ### v0.23.4 build provenance
 

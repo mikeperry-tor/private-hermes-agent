@@ -133,16 +133,21 @@ inference or paid calls.
 
 ## Privacy defaults
 
-- **Telemetry off:** Hermes shared-metrics collection is disabled with the
-  consent prompt marked declined. OTLP diagnostics export, computer-use
-  telemetry, and browser telemetry environment flags are disabled in Hermes and
-  the executor. Update checks and plugin notifications stay enabled
-  independently.
+- **Telemetry and background fetches off:** Hermes shared-metrics collection is
+  disabled with the consent prompt marked declined. OTLP diagnostics export,
+  computer-use telemetry, and browser telemetry environment flags are disabled
+  in Hermes and the executor. Managed container policy also pins
+  `security.allow_lazy_installs: false` (`HERMES_DISABLE_LAZY_INSTALLS=1`),
+  `nous.guest: false`, and `model_catalog.enabled: false` to prevent unattended
+  startup plugin-catalog fetches, remote-triggered default plugin installs,
+  automatic Nous guest registration, and 20-minute background model-catalog
+  polling. Explicit operator plugin installs (`make plugins`) and local model
+  snapshots stay available.
 - **Font and style CSP:** HAProxy adds a `Content-Security-Policy` restricting
   fonts and styles to local resources and inline styles, which browsers
   intersect with Hermes's own CSP. This blocks Google Fonts on local, Funnel,
-  and onion ingress while preserving bundled and system font fallbacks, model
-  catalogs, and agent-side Tor requests.
+  and onion ingress while preserving bundled and system font fallbacks and
+  agent-side Tor requests.
 - **Scope:** Because profile files are writable, these are explicit defaults
   rather than immutable controls against arbitrary agent or plugin code.
 
@@ -181,7 +186,7 @@ for upgrade steps.
 | `0003-desktop-and-terminal-policy` | Enforces explicit desktop enablement and recovery diagnostics, local Code and Agent terminal labels and startup acknowledgement, and safe absolute Code `cwd` handling. | Keep until upstream deployment controls satisfy the desktop and terminal checks. |
 | `0004-deployment-policy` | Captures `WEBAPP_EXTERNAL_CONTENT` and `COMPUTER_USE_ENABLED` before profile dotenv loading, validates WebApp content policy, and replaces the desktop HTML-widget system-prompt hint with Mermaid, SVG, and `MEDIA:` PNG guidance in private modes. | Keep until upstream deployment config preserves the same authority. |
 | `0008-private-image-routes` | Authenticated Tor image proxy and origin-consent APIs with bounded public IPv4 raster retrieval. | Verify with image endpoint, CDN consumer, and outage checks. |
-| `0009-browser-response-policy` | Response CSP, trusted bootstrap headers, exact-origin WebSockets, inert private previews, and removal of Google Fonts preconnect and stylesheet tags from the login and private-launch pages. | Verify with browser response, WebSocket, active-file, and cross-browser external-tunnel checks. |
+| `0009-browser-response-policy` | Response CSP, trusted bootstrap headers, clickjacking and CSP headers on `native_auth` HTML pages, exact-origin WebSockets, inert private previews, anchored non-prefix auth routes, authentication on metadata API routes, and removal of Google Fonts preconnect and stylesheet tags from the login and private-launch pages. | Verify with browser response, WebSocket, active-file, pre-auth route, and cross-browser external-tunnel checks. |
 | `0010-browser-content` | Shared content rendering, image consent UI, and image Save and Copy through the Tor proxy. | Verify with renderer unit tests and cross-browser tests across all four content modes. |
 | `0011-mcp-probe-redirects` | Leaves HTTP redirects to the MCP SDK and treats redirected `initialize` responses in Hermes's separate diagnostic probe as inconclusive. | Verify `HEAD`, `GET`, and `initialize` redirects in `tests/local_integration_smoke.py`; remove once upstream's diagnostic respects the SDK's redirect boundary. |
 | `0012-mcp-server-instructions` | Surfaces connected MCP servers' `InitializeResult.instructions` in Hermes's volatile system-prompt tier with tool and scope gating, Tool Search awareness, threat scanning, delimiter neutralization, and strict size caps (eager servers only; `lazy: true` servers omit instructions until connected and rebuilt). | Verify extraction, scope isolation, Tool Search, sanitization, delimiter neutralization, and caps in `tests/hermes_build.py`; remove once upstream Hermes natively surfaces MCP server instructions. |
@@ -209,7 +214,7 @@ At startup, the Hermes entrypoint writes `/etc/hermes/config.yaml` and
 
 | Deployment setting | Disabled tools |
 | --- | --- |
-| Every deployment | `browser_cdp`, `browser_dialog`, `browser_vault`, `read_window_below` |
+| Every deployment | `browser_cdp`, `browser_dialog`, `browser_vault`, `manage_connections`, `read_window_below` |
 | `COMPUTER_USE_ENABLED=false` | Add `computer_use`, `browser_exec` |
 | `WEBAPP_EXTERNAL_CONTENT` is `tor_proxied`, `ask`, or `off` | Add `desktop_preview`, `drive_preview`, `annotate_preview` |
 
