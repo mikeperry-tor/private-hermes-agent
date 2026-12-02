@@ -37,7 +37,7 @@ def run_suite():
         }.items():
             assert all(production['servers'][name]['wallet'] == wallet for name in names)
         identity = json.loads(subprocess.check_output(command + ['build-info'], text=True))
-        assert identity['source_revision'] == '8e49d255267bcb5e1522e484f5e7d52be1a6e0d8'
+        assert identity['source_revision'] == 'dc0d00212d7159cc37d085af8479be36a4907b5f'
         assert identity['source_dirty'] is False
         gate = subprocess.run([*engine_command(), 'run', '--rm', '--network', 'none', '--entrypoint', 'python3',
                                'private-hermes-x402-treazury-test-x402_treazury:local', '-c',
