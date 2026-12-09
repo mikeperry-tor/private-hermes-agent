@@ -1,6 +1,7 @@
 """Real socket destinations, redirects and DNS rebinding against isolated canaries."""
 import http.client
 import json
+import os
 import socket
 import sys
 import time
@@ -8,6 +9,9 @@ from unittest.mock import patch
 from hermes_cli import private_public_images as images
 
 PUBLIC = '11.203.88.3'
+NETWORK_PREFIX = os.environ.get('NETWORK_PREFIX', '10.203')
+TEEP_IP = f'{NETWORK_PREFIX}.83.3'
+MCP_IP = f'{NETWORK_PREFIX}.84.10'
 connections = []
 def socket_audit(event, args):
     if event == 'socket.connect' and args[0].family in (socket.AF_INET, socket.AF_INET6):
@@ -18,7 +22,7 @@ lookups = []
 
 def resolve(host, port, *args, **kwargs):
     lookups.append(host)
-    addresses = [PUBLIC] if host in ('public.test', 'other.test') else ['10.203.83.3'] if host == 'host.docker.internal' else [host]
+    addresses = [PUBLIC] if host in ('public.test', 'other.test') else [TEEP_IP] if host == 'host.docker.internal' else [host]
     return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', (ip, port)) for ip in addresses]
 
 
@@ -63,7 +67,7 @@ with patch.object(images.socket, 'getaddrinfo', side_effect=resolve):
     for event in received:
         assert not {'cookie', 'authorization', 'referer', 'proxy-authorization'} & {k.lower() for k in event['headers']}
     for url in ('http://127.0.0.1:9120/image', 'http://169.254.169.254/image',
-                'http://10.203.83.3:8337/image', 'http://10.203.84.10:8000/image',
+                f'http://{TEEP_IP}:8337/image', f'http://{MCP_IP}:8000/image',
                 'http://192.168.65.1/image', 'http://host.docker.internal/image',
                 'http://2130706433/image', 'http://0177.0.0.1/image',
                 'http://0x7f000001/image', 'http://[::1]/image', 'file:///etc/passwd',
@@ -95,7 +99,7 @@ calls = []
 def rebinding(host, port, *args, **kwargs):
     calls.append(host)
     return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '',
-             (PUBLIC if len(calls) == 1 else '10.203.83.3', port))]
+             (PUBLIC if len(calls) == 1 else TEEP_IP, port))]
 with patch.object(images.socket, 'getaddrinfo', side_effect=rebinding):
     images.fetch_image('http://public.test:8080/image')
     assert calls == ['public.test']
@@ -106,7 +110,7 @@ with patch.object(images.socket, 'getaddrinfo', side_effect=rebinding):
 # Reject a mixed public/private DNS set before any connection.
 with patch.object(images.socket, 'getaddrinfo', return_value=[
     (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', (PUBLIC, 8080)),
-    (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', ('10.203.83.3', 8080)),
+    (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', (TEEP_IP, 8080)),
 ]):
     before = len(events())
     refused('http://public.test:8080/image')

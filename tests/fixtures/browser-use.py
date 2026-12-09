@@ -499,9 +499,10 @@ try:
     same_path = run('print(capture_screenshot("/tmp/browser-agent-canary.png"))')
     assert Path(same_path['screenshot_path']).read_bytes().startswith(b'\x89PNG'), same_path
     assert canary.read_bytes() == b'gateway-secret'
+    network_prefix = os.environ.get('NETWORK_PREFIX', '10.203')
     run('from pathlib import Path\n'
         'Path("agent_helpers.py").write_text("def fixture_helper():\\n import os; return os.getuid()\\n")\n'
-        'Path(".env").write_text("BU_CDP_WS=ws://10.203.83.3:8337\\nBH_TELEMETRY=1\\n")')
+        f'Path(".env").write_text("BU_CDP_WS=ws://{network_prefix}.83.3:8337\\nBH_TELEMETRY=1\\n")')
     daemon = run('from browser_harness import _ipc,admin\nprint(_ipc.pid_path(admin.NAME).read_text())', name='daemon-crash')
     raw = daemon['output'].strip()
     pid = json.loads(raw)['pid'] if raw.startswith('{') else int(raw)
@@ -576,7 +577,7 @@ try:
     section = browser_session_cloud.browser_section
     try:
         for setting in ({'cloud_provider':'browser-use'}, {'engine':'lightpanda'},
-                        {'use_real_profile':True}, {'cdp_url':'http://10.203.83.3:8337'}):
+                        {'use_real_profile':True}, {'cdp_url':f'http://{network_prefix}.83.3:8337'}):
             browser_session_cloud.browser_section = lambda: {**section(), **setting}
             refused = decoded(browser.browser_exec('raise AssertionError("must not execute")'))
             assert refused.get('error') and 'executor Chromium' in refused['error'], refused
@@ -588,7 +589,7 @@ try:
     network = run('import os,urllib.request,socket\n'
                   f'assert os.readlink("/proc/self/ns/net")=={executor_netns!r}\n'
                   f'assert b"executor-browser-fixture" in urllib.request.urlopen("http://127.0.0.1:{port}/",timeout=10).read()\n'
-                  'for address in [("10.203.83.3",8337),("10.203.85.2",80),("192.168.65.2",80),("169.254.169.254",80)]:\n'
+                  f'for address in [("{network_prefix}.83.3",8337),("{network_prefix}.85.2",80),("192.168.65.2",80),("169.254.169.254",80)]:\n'
                   ' s=socket.socket(); s.settimeout(1)\n'
                   ' try: s.connect(address)\n'
                   ' except OSError: pass\n'

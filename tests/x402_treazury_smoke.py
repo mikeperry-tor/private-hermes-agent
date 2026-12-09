@@ -130,11 +130,11 @@ for port in range(3010,3022):
  except urllib.error.HTTPError as e: assert e.code==401
  else: raise AssertionError('Unauthenticated MCP request accepted')
 """)
-        smoke.python('executor', """import os, pathlib, socket
+        smoke.python('executor', f"""import os, pathlib, socket
 assert not os.getenv('X402_TREAZURY_MCP_TOKEN')
 for path in ('/opt/data/.env','/run/x402_treazury-auth/token','/var/lib/x402/state','/home/runner/.hermes/.env'):
  assert not pathlib.Path(path).exists(), path
-for host in ('127.0.0.1','10.203.80.2','10.203.82.2'):
+for host in ('127.0.0.1',{smoke.NETWORK_PREFIX + '.80.2'!r},{smoke.NETWORK_PREFIX + '.82.2'!r}):
  for port in (3010,3021):
   try: s=socket.create_connection((host,port),timeout=.5)
   except OSError: pass
@@ -196,7 +196,7 @@ assert all(len(server['tools'])==1 for server in inventory), inventory
 """)
         print('PASS: Tor outage completes warming with unavailable coverage and no direct fallback; offline inspection retains the accepted cache', flush=True)
         assert smoke.curl('hermes', 'https://check.torproject.org/api/ip', check=False).returncode != 0
-        assert json.loads(smoke.curl('hermes', 'http://10.203.83.3:8337/health').stdout)['status']=='ok'
+        assert json.loads(smoke.curl('hermes', f'http://{smoke.NETWORK_PREFIX}.83.3:8337/health').stdout)['status']=='ok'
         failed = False
         print('PASS: Tor outage has no direct fallback; local inference remains available', flush=True)
     except Exception as error:

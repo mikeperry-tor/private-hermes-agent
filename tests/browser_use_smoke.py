@@ -84,7 +84,7 @@ assert r.get('output','').strip()=='harness-recovered',r
 if __name__ == '__main__':
     os.environ['COMPUTER_USE_ENABLED'] = 'true'
     smoke.COMPOSE = smoke.compose_command(
-        'private-hermes-test',
+        'private-hermes-browser-use-test',
         extra=('tests/compose.yaml', 'tests/offline-tor-compose.yaml'),
     )
     with smoke.storage_fixture(), smoke.offline_tor_fixture():

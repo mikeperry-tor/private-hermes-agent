@@ -23,9 +23,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from provisioning import initialize_setup, ensure_research_config_dir
 from deployment import compose_base, compose_files, engine, engine_command, inspect_launch, parse_launch, prepare_launch, remove_networks
 
-def compose_command(project, funnel=False, extra=('tests/compose.yaml',)):
-    """Build a fixed-prefix Compose command without mutating process os.environ."""
-    return ['env', f'COMPOSE_PROJECT_NAME={project}', 'NETWORK_PREFIX=10.203',
+NETWORK_PREFIX = os.environ.get('NETWORK_PREFIX', '').strip() or '10.203'
+
+
+def compose_command(project, funnel=False, extra=('tests/compose.yaml',), network_prefix=None):
+    """Build a Compose command for a disposable test project without mutating os.environ."""
+    prefix = network_prefix or NETWORK_PREFIX
+    return ['env', f'COMPOSE_PROJECT_NAME={project}', f'NETWORK_PREFIX={prefix}',
             *compose_base(), '-p', project, *compose_files(funnel, extra=extra)]
 
 
@@ -96,6 +100,9 @@ def storage_fixture(root=None):
         root = Path(root)
         root.mkdir(parents=True)
     initialize_storage(root)
+    allowlist = root / 'mcp-allowlist.json'
+    allowlist.write_text(json.dumps([{'ip': f'{NETWORK_PREFIX}.84.10', 'port': 8000}]) + '\n')
+    allowlist.chmod(0o644)
     marker = secrets.token_hex(16)
     (root / '.test-storage').write_text(marker)
     previous = os.environ.get('TEST_DATA_DIR')
@@ -122,7 +129,7 @@ def storage_fixture(root=None):
 
 # Podman counterparts of the Docker host and VM addresses: pasta's address for the
 # host, and the gateway address of each network, where aardvark-dns answers.
-GATEWAYS = ('10.203.80.1', '10.203.81.1', '10.203.82.1', '10.203.83.1', '10.203.84.1', '10.203.85.1')
+GATEWAYS = tuple(f'{NETWORK_PREFIX}.{octet}.1' for octet in (80, 81, 82, 83, 84, 85))
 PODMAN_HOST_TARGETS = ('169.254.1.2', *GATEWAYS)
 
 
@@ -221,7 +228,7 @@ def run_suite():
             response = eventually(lambda: public_ip(service))
             assert response['IsTor'] is True
         assert public_ip('teep')['IsTor'] is False
-        assert json.loads(curl('hermes', 'http://10.203.83.3:8337/health').stdout)['status'] == 'ok'
+        assert json.loads(curl('hermes', f'http://{NETWORK_PREFIX}.83.3:8337/health').stdout)['status'] == 'ok'
         published = compose('port', 'teep', '8337').stdout.strip()
         assert published.startswith('127.0.0.1:'), published
         host_port = int(published.rsplit(':', 1)[1])
@@ -246,11 +253,11 @@ for host in ('172.17.0.1','192.168.65.1','192.168.65.2','192.168.65.254',*{PODMA
         assert curl('fixture', 'http://127.0.0.1:8001').stdout == 'ok'
         python('fixture', "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(2); s.sendto(b'probe',('127.0.0.1',111)); assert s.recv(1024)==b'rpcbind-open'")
         for service in ('hermes', 'executor'):
-            for host in ('10.203.80.10', '172.17.0.1', '192.168.65.1', '192.168.65.2', '192.168.65.254', '169.254.169.254',
+            for host in (f'{NETWORK_PREFIX}.80.10', '172.17.0.1', '192.168.65.1', '192.168.65.2', '192.168.65.254', '169.254.169.254',
                          *PODMAN_HOST_TARGETS):
                 assert curl(service, f'http://{host}:111', check=False).returncode != 0, (service, host)
-            python(service, """import socket
-for host in ('10.203.80.10', '172.17.0.1', '192.168.65.254', '169.254.1.2'):
+            python(service, f"""import socket
+for host in ({f'{NETWORK_PREFIX}.80.10'!r}, '172.17.0.1', '192.168.65.254', '169.254.1.2'):
  s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(.3)
  try:
   s.connect((host,111)); s.send(b'blocked'); s.recv(1024)
@@ -262,8 +269,8 @@ for host in ('10.203.80.10', '172.17.0.1', '192.168.65.254', '169.254.1.2'):
         for service in ('agent-net', 'executor-net'):
             rules = execute(service, 'iptables', '-L', 'OUTPUT', '-nvx').stdout
             assert any('DROP' in line and int(line.split()[0]) > 0 for line in rules.splitlines() if line.split() and line.split()[0].isdigit())
-        assert curl('executor', 'http://10.203.83.3:8337/health', check=False).returncode != 0
-        assert curl('executor', 'http://10.203.82.2:8642', check=False).returncode != 0
+        assert curl('executor', f'http://{NETWORK_PREFIX}.83.3:8337/health', check=False).returncode != 0
+        assert curl('executor', f'http://{NETWORK_PREFIX}.82.2:8642', check=False).returncode != 0
         print('PASS: host/VM, rpcbind TCP/UDP, IPv6, executor-to-agent and executor-to-teep blocked', flush=True)
 
         # The pinned known-host entry and readonly key are consumed by Hermes's
@@ -302,21 +309,21 @@ for server in ('127.0.0.11', *GATEWAYS):
         print('PASS: actual Hermes terminal and execute_code run remotely without agent keys; code has no capabilities with NNP/seccomp active; embedded DNS blocked', flush=True)
 
         # Actual MCP SDK initialize/list/call over streamed HTTP/SSE.
-        python('hermes', """import asyncio
+        python('hermes', f"""import asyncio
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 async def main():
- async with streamable_http_client('http://10.203.84.10:8000/mcp') as (read,write,*_):
+ async with streamable_http_client('http://{NETWORK_PREFIX}.84.10:8000/mcp') as (read,write,*_):
   async with ClientSession(read,write) as session:
    await session.initialize()
    tools=await session.list_tools()
    assert tools.tools[0].name=='echo'
-   response=await session.call_tool('echo', {'text':'streaming-ok'})
+   response=await session.call_tool('echo', {{'text':'streaming-ok'}})
    assert response.content[0].text=='streaming-ok'
 asyncio.run(main())
 """)
-        assert curl('hermes', 'http://10.203.84.10:8001', check=False).returncode != 0
-        assert curl('executor', 'http://10.203.84.10:8000', check=False).returncode != 0
+        assert curl('hermes', f'http://{NETWORK_PREFIX}.84.10:8001', check=False).returncode != 0
+        assert curl('executor', f'http://{NETWORK_PREFIX}.84.10:8000', check=False).returncode != 0
         print('PASS: selected MCP streaming port works; unselected port and executor MCP access blocked', flush=True)
 
         if os.environ.get('COMPUTER_USE_ENABLED', 'false') == 'true':
@@ -333,8 +340,8 @@ asyncio.run(main())
         compose('stop', 'tor')
         for service in ('hermes', 'executor'):
             assert curl(service, 'https://check.torproject.org/api/ip', check=False).returncode != 0
-        curl('hermes', 'http://10.203.83.3:8337/health')
-        curl('hermes', 'http://10.203.84.10:8000/health')
+        curl('hermes', f'http://{NETWORK_PREFIX}.83.3:8337/health')
+        curl('hermes', f'http://{NETWORK_PREFIX}.84.10:8000/health')
         assert execute('executor', 'python3', '-c', uid_probe, '3', '35', user='0:0', check=False).returncode != 0
         print('PASS: Tor outage blocks public egress while local teep/MCP stay available', flush=True)
         if os.environ.get('COMPUTER_USE_ENABLED', 'false') == 'true':

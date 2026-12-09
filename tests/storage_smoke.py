@@ -106,7 +106,7 @@ for enabled, model in [('true', ''), ('false', 'fixture-disabled')]:
         assert not _has_any_provider_configured(strict_profile_scope=True)
         if enabled == 'true':
             teep = config['providers']['teep']
-            assert teep['base_url'] == 'http://10.203.83.3:8337/v1'
+            assert teep['base_url'] == f"http://{os.environ.get('NETWORK_PREFIX', '10.203')}.83.3:8337/v1"
             assert teep['discover_models'] and 'models' not in teep
         else:
             assert config['providers'] == {}
@@ -138,7 +138,7 @@ with TemporaryDirectory(dir='/tmp') as folder:
                               "assert all(l.split()[-1]=='lo' for l in Path('/proc/net/if_inet6').read_text().splitlines()); "
                               f"assert not any(Path(p).exists() for p in {forbidden!r}); "
                               "assert int(next(l.split()[1] for l in Path('/proc/self/status').read_text().splitlines() if l.startswith('CapEff:')),16)==0; "
-                              "s=socket.socket(); s.settimeout(.5); assert s.connect_ex(('10.203.83.3',8337))!=0; s.close()")
+                              f"s=socket.socket(); s.settimeout(.5); assert s.connect_ex(({smoke.NETWORK_PREFIX + '.83.3'!r},8337))!=0; s.close()")
             print('PASS: maintenance jobs use unprivileged identities, zero effective capabilities, no unrelated private mounts or internal network access', flush=True)
             snapshot = """import hashlib,json
 from pathlib import Path

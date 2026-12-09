@@ -1,10 +1,13 @@
 """Controlled HTTP/TLS image destinations; never forwards requests externally."""
 import io
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ssl
 import threading
 from PIL import Image
+
+NETWORK_PREFIX = os.environ.get('NETWORK_PREFIX', '10.203')
 
 buffer = io.BytesIO()
 Image.new('RGB', (2, 2), 'blue').save(buffer, format='PNG')
@@ -24,7 +27,7 @@ class Handler(BaseHTTPRequestHandler):
             body, mime, code = PNG, 'image/png', 200
             if self.path.startswith('/redirect-private'):
                 self.send_response(302)
-                self.send_header('Location', 'http://10.203.83.3:8080/private-hop')
+                self.send_header('Location', f'http://{NETWORK_PREFIX}.83.3:8080/private-hop')
                 self.end_headers()
                 return
             if self.path.startswith('/redirect-other'):

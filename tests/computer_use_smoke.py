@@ -75,7 +75,8 @@ print(json.dumps({p:hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in (
     original = snapshot()
     for enabled in ('false', 'true'):
         environment = dict(os.environ, COMPUTER_USE_ENABLED=enabled)
-        smoke.compose('build', 'executor', env=environment)
+        if os.environ.get('SKIP_BUILD') != '1':
+            smoke.compose('build', 'executor', env=environment)
         smoke.compose('up', '-d', '--wait', '--no-deps', 'executor', 'hermes', env=environment)
         assert snapshot() == original
         result = smoke.python('hermes', """import model_tools
@@ -135,6 +136,7 @@ else: raise AssertionError('desktop started with executor stopped')
 if __name__ == '__main__':
     import sys
     os.environ['COMPUTER_USE_ENABLED'] = 'true'
+    smoke.COMPOSE = smoke.compose_command('private-hermes-computer-use-test')
     if '--desktop-only' not in sys.argv:
         smoke.main()
     else:

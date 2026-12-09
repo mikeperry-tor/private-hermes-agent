@@ -7,13 +7,15 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     read_only: true
+    environment:
+      NETWORK_PREFIX: ${NETWORK_PREFIX:-10.203}
     volumes:
       - ./fixtures/image-canary.py:/opt/image-canary.py:ro
       - ${IMAGE_TEST_TLS:?disposable TLS fixture required}:/run/test-tls:ro
     networks:
       public: {ipv4_address: 11.203.88.3}
-      inference: {ipv4_address: 10.203.83.3}
-      mcp: {ipv4_address: 10.203.84.10}
+      inference: {ipv4_address: "${NETWORK_PREFIX:-10.203}.83.3"}
+      mcp: {ipv4_address: "${NETWORK_PREFIX:-10.203}.84.10"}
   check:
     image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-agent:local
     entrypoint: [/opt/hermes/.venv/bin/python, /opt/images_check.py]
@@ -21,6 +23,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
+      NETWORK_PREFIX: ${NETWORK_PREFIX:-10.203}
       WEBAPP_EXTERNAL_CONTENT: tor_proxied
       SSL_CERT_FILE: /run/test-tls/cert.pem
     volumes:
@@ -28,8 +31,8 @@ services:
       - ${IMAGE_TEST_TLS:?disposable TLS fixture required}:/run/test-tls:ro
     networks:
       public: {ipv4_address: 11.203.88.2}
-      inference: {ipv4_address: 10.203.83.2}
-      mcp: {ipv4_address: 10.203.84.2}
+      inference: {ipv4_address: "${NETWORK_PREFIX:-10.203}.83.2"}
+      mcp: {ipv4_address: "${NETWORK_PREFIX:-10.203}.84.2"}
 networks:
   # A public-numbered destination is entirely inside this isolated fixture.
   # No service publishes a host port or joins an uplink.
@@ -38,7 +41,7 @@ networks:
     ipam: {config: [{subnet: 11.203.88.0/24}]}
   inference:
     internal: true
-    ipam: {config: [{subnet: 10.203.83.0/24}]}
+    ipam: {config: [{subnet: "${NETWORK_PREFIX:-10.203}.83.0/24"}]}
   mcp:
     internal: true
-    ipam: {config: [{subnet: 10.203.84.0/24}]}
+    ipam: {config: [{subnet: "${NETWORK_PREFIX:-10.203}.84.0/24"}]}

@@ -72,7 +72,7 @@ services:
   agent-net:
     volumes:
       - type: bind
-        source: ./tests/fixtures/mcp-allowlist.json
+        source: ${TEST_DATA_DIR:?disposable test data required}/mcp-allowlist.json
         target: /etc/private-hermes/mcp-allowlist.json
         read_only: true
         bind:
