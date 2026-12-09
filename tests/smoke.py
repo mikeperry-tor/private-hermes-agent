@@ -103,6 +103,10 @@ def storage_fixture(root=None):
     allowlist = root / 'mcp-allowlist.json'
     allowlist.write_text(json.dumps([{'ip': f'{NETWORK_PREFIX}.84.10', 'port': 8000}]) + '\n')
     allowlist.chmod(0o644)
+    for name, octet in (('hermes-resolv.conf', 80), ('executor-resolv.conf', 81)):
+        resolv = root / name
+        resolv.write_text(f'nameserver {NETWORK_PREFIX}.{octet}.3\noptions timeout:5 attempts:2\n')
+        resolv.chmod(0o644)
     marker = secrets.token_hex(16)
     (root / '.test-storage').write_text(marker)
     previous = os.environ.get('TEST_DATA_DIR')

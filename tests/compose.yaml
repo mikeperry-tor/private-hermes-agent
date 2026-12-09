@@ -52,7 +52,7 @@ services:
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ./components/hermes/resolv.conf
+        source: ${TEST_DATA_DIR:?disposable test data required}/hermes-resolv.conf
         target: /etc/resolv.conf
         read_only: true
         bind: {create_host_path: false}
@@ -138,7 +138,7 @@ services:
         target: /workspace
         bind: {create_host_path: false}
       - type: bind
-        source: ./components/executor/resolv.conf
+        source: ${TEST_DATA_DIR:?disposable test data required}/executor-resolv.conf
         target: /etc/resolv.conf
         read_only: true
         bind: {create_host_path: false}

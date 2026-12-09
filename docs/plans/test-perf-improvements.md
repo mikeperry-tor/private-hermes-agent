@@ -1,7 +1,7 @@
 # Test performance improvements
 
-- **Status:** In progress (pre-implementation design review complete; starting
-  Phase 1)
+- **Status:** In progress (Phases 1-5 implemented and documented; pending
+  final whole-changeset re-review and cross-engine validation on `debvml`)
 - **Working branch:** `test-perf-improvements` (starting commit `16cd2af`;
   baseline measurements authored at `eecbea8`)
 - **Plan path:** `docs/plans/test-perf-improvements.md`
@@ -83,8 +83,8 @@ place as phases complete.
 | Phase 2: Offline Tor (`DisableNetwork 1`) for non-live suites | `tests/offline-tor-compose.yaml`, `tests/smoke.py`, `tests/browser_use_smoke.py`, `tests/webapp_smoke.py` (non-live) | `19a1b9c` | Docker Desktop: `make check`, `make browser-use-test` (2m 39s) passed; `plugins-test` confirmed to require live Tor (`uv lock` fetches `misaki.git`) (Podman pending) | Passed intermediate review | In progress |
 | Phase 3: `webapp-test` polling and redundant-recreate cleanup | `tests/webapp_smoke.py` | `94c5c11` | Docker Desktop: `make check` (Playwright `webapp-test` and Podman pending) | Pending final review | In progress |
 | Phase 4: Parameterized `NETWORK_PREFIX` and bounded parallel runner | `Makefile`, port-free suites (`smoke.py`, `browser_use_smoke.py`, `storage_smoke.py`, `plugins_smoke.py`, `x402_treazury_smoke.py`, `images-compose.yaml`, `images_check.py`), `tests/run_qualification.py` | `f1c3507` | Docker Desktop: `make check`, parallel `browser-use-test` (`10.205`, 159.3s) + `images-test` (`10.206`, 5s) passed with zero collisions (Podman pending) | Pending final review | In progress |
-| Phase 5: `project_mount_lifecycle.py` current-ref reuse | `tests/project_mount_lifecycle.py`, `docs/development.md` | Pending | Docker Desktop: `make check` (`--variant lean --skip-browser --reuse-current-images` and Podman pending) | Pending final review | In progress |
-| Final combined review and cleanup | Net diff over base, guide updates, plan removal | Pending | Full cross-engine timing comparison | Pending | Pending |
+| Phase 5: `project_mount_lifecycle.py` current-ref reuse | `tests/project_mount_lifecycle.py`, `docs/development.md` | `857e1f3` | Docker Desktop: `make check` (`--variant lean --prior-ref --reuse-current-images` and Podman pending) | Pending re-review | In progress |
+| Final combined review and cleanup | Net diff over `16cd2af`, guide updates, cross-engine qualification, plan removal | Pending | Pending `debvml` Docker/Podman and Playwright runs | Pending re-review | In progress |
 
 #### Open findings and next action
 
@@ -120,8 +120,17 @@ place as phases complete.
   live-Tor slot in Phase 4.
 - `storage-test` on Docker Desktop hit a pre-existing `install.lock` permission
   error at line 187 of `tests/storage_smoke.py` (unrelated to `IMAGE_PREFIX`).
-- Next action: run the intermediate independent review covering Phases 1-2,
-  then proceed to Phases 3-5.
+- Final combined review of `16cd2af..857e1f3` caught hardcoded `10.203`
+  `/etc/resolv.conf` binds in `tests/compose.yaml` (which broke DNS in Slot B
+  on `10.205`); fixed by generating `hermes-resolv.conf` and
+  `executor-resolv.conf` in `tests/smoke.py:storage_fixture()` and adding
+  defensive `WEBAPP_EXTERNAL_CONTENT='tor_proxied'` in `tests/webapp_smoke.py`.
+- Next action: complete fresh final whole-changeset re-review after the
+  `resolv.conf` fix, then run full cross-engine qualification (`debvml` Native
+  Linux Docker ARM64 and Rootless Podman ARM64, Playwright-enabled `webapp-test`
+  and `onion-test`, `tests/project_mount_lifecycle.py --variant lean
+  --prior-ref ... --reuse-current-images`, and 3-slot
+  `tests/run_qualification.py`) before removing this plan.
 
 ## Proposed implementation phases
 

@@ -114,6 +114,7 @@ def run_suite():
                         'subjectAltName=DNS:webapp-test.example.ts.net'], check=True, capture_output=True)
         (tls / 'key.pem').chmod(0o644)  # disposable fixture key; readable by unprivileged TLS server
         os.environ.update(WEBAPP_PORT='19120', WEBAPP_USERNAME='admin',
+                          WEBAPP_EXTERNAL_CONTENT='tor_proxied',
                           TAILSCALE_FUNNEL_ENABLED='true', TAILSCALE_FUNNEL_HOST='webapp-test.example.ts.net',
                           TAILSCALE_FUNNEL_PORT='10000', TS_AUTHKEY='',
                           WEBAPP_TERMINAL_ENVIRONMENT='code',
