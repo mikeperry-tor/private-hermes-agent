@@ -12,12 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Disjoint network prefixes (10.204 is reserved for GRE inner addresses):
 # - Slot A (10.203): WebApp and onion suites (serialized on fixed host ports).
-# - Slot B (10.205): Live-Tor and desktop suites (serialized to avoid Tor/CPU contention).
-# - Slot C (10.206): Fast offline suites.
+# - Slot B (10.205): Live-Tor suites (serialized to avoid Tor circuit contention).
+# - Slot C (10.206): Offline suites (storage, images, and offline-Tor browser-use).
 SLOTS = (
     ('slot-a', '10.203', ('webapp-test', 'onion-test')),
-    ('slot-b', '10.205', ('test', 'computer-use-test', 'browser-use-test', 'x402_treazury-test', 'plugins-test')),
-    ('slot-c', '10.206', ('storage-test', 'images-test')),
+    ('slot-b', '10.205', ('test', 'computer-use-test', 'x402_treazury-test', 'plugins-test')),
+    ('slot-c', '10.206', ('storage-test', 'images-test', 'browser-use-test')),
 )
 
 

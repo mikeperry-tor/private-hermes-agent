@@ -97,8 +97,8 @@ still run). Pass `IMAGE_PREFIX=private-hermes-test` when invoking standalone
 For multi-suite runs on one engine, `python3 tests/run_qualification.py` runs
 `make check` and `make test-build` once, then executes suites across three
 disjoint network prefixes (`10.203` for `webapp-test` and `onion-test`, `10.205`
-for `test`, `computer-use-test`, `browser-use-test`, `x402_treazury-test`, and
-`plugins-test`, and `10.206` for `storage-test` and `images-test`). Non-live
+for `test`, `computer-use-test`, `x402_treazury-test`, and `plugins-test`, and
+`10.206` for `storage-test`, `images-test`, and `browser-use-test`). Non-live
 `make browser-use-test` and `make webapp-test` runs use `DisableNetwork 1` via
 `tests/offline-tor-compose.yaml`; live Tor routing remains required in
 `make test`, `make computer-use-test`, `make webapp-live-test`,
