@@ -70,6 +70,7 @@ or `CONTAINER_ENGINE=podman` to select the engine without editing `.env`.
 | Target | Scope | Owning details |
 | --- | --- | --- |
 | `make check` | Unit tests, `make help`, Docker and Podman Compose models, and Python compilation | [Core unit and smoke suites](#core-unit-and-smoke-suites) |
+| `make test-build` | Build shared same-engine test images (`private-hermes-test-*:local`, lean and desktop) | [Core unit and smoke suites](#core-unit-and-smoke-suites) |
 | `make test` | Isolated live stack (SSH executor, secret separation, Tor, Teep, and MCP) | [Core unit and smoke suites](#core-unit-and-smoke-suites) |
 | `make webapp-test` | Isolated WebApp auth, Code and Agent terminals, and browser content containment | [WebApp verification](webapp.md#verification-and-qualification) |
 | `make webapp-live-test` | Live public-network Tor image retrieval, outage, and recovery | [WebApp verification](webapp.md#verification-and-qualification) |
@@ -83,6 +84,26 @@ or `CONTAINER_ENGINE=podman` to select the engine without editing `.env`.
 | `make images-test` | Isolated HTTP and TLS canaries for authenticated image proxy destination and DNS checks | [WebApp qualification](webapp.md#qualification) |
 | `make hermes-ui-test` | Frontend TypeScript type-checking and renderer terminal, gateway, and session tests | [Code terminal qualification](#code-terminal-qualification) |
 | `make podman-paths-test` | Allowed and forbidden network paths of a running stack on rootless Podman | [Core unit and smoke suites](#core-unit-and-smoke-suites) |
+
+Test targets share same-engine image tags under `IMAGE_PREFIX=private-hermes-test`
+while keeping distinct per-suite Compose project names for containers, volumes,
+and networks. Standalone `make <suite>-test` invocations run `make check` and
+build their images by default. After running `make check` and `make test-build`
+for the current checkout on one engine, pass `SKIP_CHECK=1 SKIP_BUILD=1` to
+avoid repeating unit checks and image builds across suites (preflight checks
+still run). Pass `IMAGE_PREFIX=private-hermes-test` when invoking standalone
+`tests/*_smoke.py` scripts directly against those images.
+
+For multi-suite runs on one engine, `python3 tests/run_qualification.py` runs
+`make check` and `make test-build` once, then executes suites across three
+disjoint network prefixes (`10.203` for `webapp-test` and `onion-test`, `10.205`
+for `test`, `computer-use-test`, `browser-use-test`, `x402_treazury-test`, and
+`plugins-test`, and `10.206` for `storage-test` and `images-test`). Non-live
+`make browser-use-test` and `make webapp-test` runs use `DisableNetwork 1` via
+`tests/offline-tor-compose.yaml`; live Tor routing remains required in
+`make test`, `make computer-use-test`, `make webapp-live-test`,
+`make onion-live-test`, `make plugins-test`, `make x402_treazury-test`, and
+`make podman-paths-test`.
 
 ### Preflight checks
 
@@ -203,7 +224,9 @@ for chat, editor, and Code terminal checks. With `--skip-browser`, the test
 skips those checks and still exercises chat through `make chat`. Pass `--prior-ref <local-git-revision>` to populate the
 disposable checkout using an older wrapper before testing the in-place
 upgrade. The scratch checkout uses the committed source at `HEAD` for the
-new wrapper. The recorded upgrade fixtures cover the lean image on Docker
+new wrapper; pass `--reuse-current-images` after `make test-build` to reuse the
+same-engine `private-hermes-test` images for the `HEAD` phase while keeping
+`--prior-ref` isolated. The recorded upgrade fixtures cover the lean image on Docker
 Desktop from `5131b69` and on ARM64 Debian 13 (native Docker 29.10.0 and
 rootless Podman 5.4.2, ext4 with POSIX ACLs) from `a6a6f642` to `5605078`.
 

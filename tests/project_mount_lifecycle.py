@@ -120,8 +120,17 @@ def assert_host_write(path, runner_uid, content, *, mode=None):
     assert path.read_text() == content + '# host edit\n'
 
 
-def managed_probe(scratch, backend, variant, prior, browser):
+def managed_probe(scratch, backend, variant, prior, browser, reuse_current=False):
     from smoke import remove_storage_fixture
+
+    reuse_prefix = (os.environ.get('IMAGE_PREFIX', '').strip() or 'private-hermes-test') if reuse_current else None
+    if reuse_prefix:
+        executor_variant = 'executor-true' if variant == 'desktop' else 'executor-false'
+        required = [f'{reuse_prefix}-{name}:local' for name in ('agent', 'network', 'webapp-proxy', 'x402_treazury', executor_variant)]
+        missing = [tag for tag in required if subprocess.run(
+            [*engine_command(), 'image', 'inspect', tag], capture_output=True, text=True).returncode != 0]
+        if missing:
+            raise RuntimeError('Missing shared test images for --reuse-current-images (run `make test-build` first): ' + ', '.join(missing))
 
     checkout, source = scratch / 'deployment', scratch / 'project $host$$'
     checkout.mkdir()
@@ -158,6 +167,9 @@ def managed_probe(scratch, backend, variant, prior, browser):
             'WEBAPP_EXTERNAL_CONTENT': 'off', 'WEBAPP_TERMINAL_ENVIRONMENT': 'code',
             'HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS': 'none', 'HERMES_INTEGRATIONS_LAN_ENDPOINTS': 'none',
             SETTING: ''}
+    base.pop('IMAGE_PREFIX', None)
+    if reuse_prefix and not prior:
+        base['IMAGE_PREFIX'] = reuse_prefix
     configured = {**base, SETTING: f'{source}:{TARGET},{nested}:{POLICY_TARGET}'}
     marker = uuid.uuid4().hex
     nonce = marker[:12]
@@ -346,6 +358,9 @@ assert decide(False) and not undecided()
             ssh("printf preserved > /workspace/prior-work; printf preserved > ~/prior-home")
             make('down')
             extract_revision(checkout, current)
+            if reuse_prefix:
+                base['IMAGE_PREFIX'] = reuse_prefix
+                configured['IMAGE_PREFIX'] = reuse_prefix
         rejected = {**base, SETTING: f'{checkout}:/mnt/projects/protected'}
         for target in ('up', 'gateway'):
             result = subprocess.run(['make', target], cwd=checkout, env=rejected, text=True, capture_output=True)
@@ -474,7 +489,8 @@ else:
         storage = checkout / 'data'
         if storage.is_dir():
             (storage / '.test-storage').write_text(marker)
-            remove_storage_fixture(storage, marker, image=f'{project}-agent:local')
+            cleanup_prefix = base.get('IMAGE_PREFIX') or project
+            remove_storage_fixture(storage, marker, image=f'{cleanup_prefix}-agent:local')
 
 
 def main():
@@ -482,12 +498,15 @@ def main():
     parser.add_argument('--variant', choices=('lean', 'desktop'), default='lean')
     parser.add_argument('--prior-ref', help='Exercise the in-place upgrade from this local Git revision.')
     parser.add_argument('--skip-browser', action='store_true')
+    parser.add_argument('--reuse-current-images', action='store_true',
+                        help='Reuse same-engine IMAGE_PREFIX (default private-hermes-test) images for the HEAD phase.')
     args = parser.parse_args()
     backend = engine()
     engine_views(backend, Path.home().resolve())
     parent = Path('/private/tmp') if sys.platform == 'darwin' else Path.home()
     with tempfile.TemporaryDirectory(prefix='hermes-managed-share-', dir=parent) as directory:
-        managed_probe(Path(directory).resolve(), backend, args.variant, args.prior_ref, not args.skip_browser)
+        managed_probe(Path(directory).resolve(), backend, args.variant, args.prior_ref,
+                      not args.skip_browser, reuse_current=args.reuse_current_images)
 
 
 if __name__ == '__main__':
