@@ -353,14 +353,15 @@ before applying the [downstream patches](updates-and-plugins.md#downstream-respo
 The packaged candidate patch (`0001-upstream-candidates.patch`, SHA-256
 `a2f4e5bb75c1c7f887ef27ff1db5c9f0962fc35495f4ff35b8e693c59ee89ab7`) is exported
 from `stack-patches/v1.0.0/combined` (`8785b73a14bc0c4c3471e1f4e6177f09c5d5468e`).
-Downstream patches `0002` through `0004` and `0008` through `0013` are rebased
-onto `v1.0.0` (targeting `terminal_backends/`, `bots/desktop/`, `browser/`, and
-`tools/mcp/`); `0008` also gates `/api/git/github-pr` and `/api/linear/issue`
-link previews in private content modes, `0009` adds
-`X-Private-Hermes-Trusted-Page` to `/webapp/launch` and `/webapp/window` and
-strips Google Fonts from exported session HTML, `browser_policy.py` adds
-`/webapp/gateway-connections/oauth/callback` to `native_auth_page`, and `0010`
-gates the five new media components in `apps/desktop/src/`.
+Downstream patches `0002` through `0004` and `0008` through `0013` target the
+`v1.0.0` package layout (`terminal_backends/`, `bots/desktop/`, `browser/`, and
+`tools/mcp/`). `0008` gates `/api/git/github-pr` and `/api/linear/issue` link
+previews in private content modes; `0009` adds `X-Private-Hermes-Trusted-Page`
+to `/webapp/launch` and `/webapp/window` and strips Google Fonts links and
+`<meta>` CSP origins from exported session HTML; `browser_policy.py` includes
+`/webapp/gateway-connections/oauth/callback` in `native_auth_page`; and `0010`
+gates `media-attachment`, `library-collections`, `library-image-view`,
+`agent-orb`, and `portal-agent-screen` in `apps/desktop/src/`.
 See [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
 for the local topic and replay record.
 

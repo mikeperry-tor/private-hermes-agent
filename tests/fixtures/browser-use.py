@@ -14,7 +14,7 @@ import time
 
 import model_tools
 from tools import browser_use_cli as browser
-from tools.bot_desktop import runtime, placement, lease
+from bots.desktop import runtime, placement, lease
 from tools.environments import streams
 from tools.registry import registry
 from tools import browser_use_executor as remote
@@ -44,7 +44,7 @@ assert registered.get('output','').strip() == 'registry-remote', registered
 from unittest.mock import Mock, patch
 from browser import session as browser_session, session_lifecycle as browser_session_lifecycle, session_sandbox as browser_session_sandbox
 from tools import browser_url_policy
-from tools.bot_desktop import sandbox_host
+from bots.desktop import sandbox_host
 
 with patch.object(browser_url_policy, 'check_website_access', return_value={
         'message': 'Blocked by website policy', 'host': 'fixture.invalid', 'rule': 'fixture.invalid', 'source': 'fixture',

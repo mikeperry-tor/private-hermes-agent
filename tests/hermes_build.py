@@ -164,6 +164,9 @@ class DocumentAudit(HTMLParser):
             self.style_chunks = []
         elif tag == 'meta' and mapping.get('http-equiv', '').lower() == 'refresh':
             self.violations.append(f'{self.label}: <meta http-equiv="refresh">')
+        elif tag == 'meta' and mapping.get('http-equiv', '').lower() == 'content-security-policy':
+            if re.search(r'(?:https?:)?//', mapping.get('content', ''), re.I):
+                self.violations.append(f'{self.label}: external origin in <meta> CSP: {mapping.get("content")!r}')
         elif tag == 'base' and EXTERNAL_RE.match(mapping.get('href', '')):
             self.violations.append(f'{self.label}: external <base href={mapping.get("href")!r}>')
         elif tag == 'link':
