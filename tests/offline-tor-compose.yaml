@@ -1,0 +1,11 @@
+# Offline Tor configuration for non-live-egress test suites (DisableNetwork 1).
+services:
+  tor:
+    volumes:
+      - type: bind
+        source: ${OFFLINE_TOR_TORRC:?disposable offline Tor config required}
+        target: /etc/tor/torrc
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, test, -S, /run/tor-control/control.sock]

@@ -83,9 +83,16 @@ assert r.get('output','').strip()=='harness-recovered',r
 
 if __name__ == '__main__':
     os.environ['COMPUTER_USE_ENABLED'] = 'true'
-    with smoke.storage_fixture():
+    smoke.COMPOSE = smoke.compose_command(
+        'private-hermes-test',
+        extra=('tests/compose.yaml', 'tests/offline-tor-compose.yaml'),
+    )
+    with smoke.storage_fixture(), smoke.offline_tor_fixture():
         try:
-            smoke.start_stack()
+            smoke.start_stack(
+                services=('tor', 'agent-net', 'executor-net', 'executor', 'teep', 'hermes'),
+                connect_mcp=False,
+            )
             if '--tabs-only' in sys.argv:
                 check_tabs()
             else:

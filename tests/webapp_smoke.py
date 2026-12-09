@@ -120,6 +120,17 @@ def run_suite():
                           WEBAPP_TEST_CONFIG=str(folder), WEBAPP_TEST_PROXY=str(folder / 'proxy.cfg'),
                           WEBAPP_TEST_TLS=str(tls))
         resources.enter_context(smoke.storage_fixture())
+        if '--live-egress' not in sys.argv:
+            resources.enter_context(smoke.offline_tor_fixture())
+            smoke.COMPOSE = smoke.compose_command(
+                PROJECT, funnel=True,
+                extra=('tests/compose.yaml', 'tests/webapp-compose.yaml', 'tests/offline-tor-compose.yaml'),
+            )
+        else:
+            smoke.COMPOSE = smoke.compose_command(
+                PROJECT, funnel=True,
+                extra=('tests/compose.yaml', 'tests/webapp-compose.yaml'),
+            )
         try:
             print('Starting real pinned Hermes with local and simulated HTTPS ingress...', flush=True)
             smoke.compose('down', '--volumes', '--remove-orphans')

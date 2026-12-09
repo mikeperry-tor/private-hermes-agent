@@ -70,6 +70,25 @@ for base,dirs,files in os.walk(root):
 
 
 @contextmanager
+def offline_tor_fixture():
+    """Bind a disposable DisableNetwork 1 torrc for non-live-egress suites."""
+    root = Path(__file__).resolve().parents[1]
+    previous = os.environ.get('OFFLINE_TOR_TORRC')
+    with tempfile.TemporaryDirectory(prefix='private-hermes-offline-tor-') as directory:
+        torrc = Path(directory) / 'torrc'
+        torrc.write_text((root / 'components/network/torrc').read_text() + '\nDisableNetwork 1\n')
+        torrc.chmod(0o644)
+        os.environ['OFFLINE_TOR_TORRC'] = str(torrc)
+        try:
+            yield torrc
+        finally:
+            if previous is None:
+                os.environ.pop('OFFLINE_TOR_TORRC', None)
+            else:
+                os.environ['OFFLINE_TOR_TORRC'] = previous
+
+
+@contextmanager
 def storage_fixture(root=None):
     if root is None:
         root = Path(tempfile.mkdtemp(prefix='private-hermes-storage-'))
@@ -175,16 +194,17 @@ def eventually(operation, attempts=4):
             time.sleep(2)
 
 
-def start_stack(setup=True):
+def start_stack(setup=True, *, services=None, connect_mcp=True):
     if setup:
         initialize_setup(COMPOSE)
     identifier = compose('ps', '-a', '-q', 'setup').stdout.strip()
     started = subprocess.check_output([*engine_command(), 'inspect', identifier, '--format', '{{.State.StartedAt}}'], text=True)
     # The unfunded test fixture intentionally connects its MCP inventory before
     # startup. Production only connects after authenticated endpoint readiness.
-    compose('run', '--rm', '-T', '--no-deps', 'mcp-config', 'connect')
-    compose('up', '-d', '--no-build', '--wait', '--no-deps', '--wait-timeout', '600',
-            'tor', 'agent-net', 'executor-net', 'executor', 'teep', 'fixture', 'x402_treazury', 'hermes')
+    if connect_mcp:
+        compose('run', '--rm', '-T', '--no-deps', 'mcp-config', 'connect')
+    selected = services or ('tor', 'agent-net', 'executor-net', 'executor', 'teep', 'fixture', 'x402_treazury', 'hermes')
+    compose('up', '-d', '--no-build', '--wait', '--no-deps', '--wait-timeout', '600', *selected)
     assert subprocess.check_output([*engine_command(), 'inspect', identifier, '--format', '{{.State.StartedAt}}'], text=True) == started
 
 

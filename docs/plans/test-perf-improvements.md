@@ -79,8 +79,8 @@ place as phases complete.
 | --- | --- | --- | --- | --- | --- |
 | Baseline measurements | Docker and Rootless Podman timings on `debvml` | `eecbea8` | Docker (~39m) and Rootless Podman (~69m) complete | N/A | Done |
 | Pre-implementation design review | Challenge Phases 1-5 and verify same-engine reuse safety | `16cd2af` | Read-only source audit | Passed with revisions | Done |
-| Phase 1: Same-engine test image sharing and build-once batching | `compose.yaml`, `compose.funnel.yaml`, `tests/*compose.yaml`, `Makefile`, `scripts/deployment.py`, `tests/smoke.py`, `tests/onion_smoke.py`, `tests/x402_treazury_smoke.py` | Pending | `make check`, multi-suite runs, stale-build checks | Pending | In progress |
-| Phase 2: Offline Tor (`DisableNetwork 1`) for non-live suites | `tests/offline-tor-compose.yaml`, `tests/smoke.py`, `tests/onion_smoke.py`, `tests/plugins_smoke.py`, `tests/browser_use_smoke.py`, `tests/webapp_smoke.py` (non-live) | Pending | Changed suites plus live-egress confirmation | Pending | Pending |
+| Phase 1: Same-engine test image sharing and build-once batching | `compose.yaml`, `compose.funnel.yaml`, `tests/*compose.yaml`, `Makefile`, `scripts/deployment.py`, `tests/smoke.py`, `tests/onion_smoke.py`, `tests/x402_treazury_smoke.py` | `d071207` | Docker Desktop: `make check` (299 tests), `make test-build`, `make images-test`, `tests/hermes_build.py` (Podman pending) | Pending intermediate review | In progress |
+| Phase 2: Offline Tor (`DisableNetwork 1`) for non-live suites | `tests/offline-tor-compose.yaml`, `tests/smoke.py`, `tests/browser_use_smoke.py`, `tests/webapp_smoke.py` (non-live) | Pending | Docker Desktop: `make check`, `make browser-use-test` (2m 39s) passed; `plugins-test` confirmed to require live Tor (`uv lock` fetches `misaki.git`) (Podman pending) | Pending intermediate review | In progress |
 | Phase 3: `webapp-test` polling and redundant-recreate cleanup | `tests/webapp_smoke.py` | Pending | `make webapp-test` | Pending | Pending |
 | Phase 4: Parameterized `NETWORK_PREFIX` and bounded parallel runner | `Makefile`, port-free suites (`smoke.py`, `browser_use_smoke.py`, `storage_smoke.py`, `plugins_smoke.py`, `x402_treazury_smoke.py`, `images-compose.yaml`, `images_check.py`), `tests/run_qualification.py` | Pending | 3-slot parallel run (`10.203`, `10.205`, `10.206`) with zero collisions | Pending | Pending |
 | Phase 5: `project_mount_lifecycle.py` current-ref reuse | `tests/project_mount_lifecycle.py` | Pending | `--variant lean --prior-ref` | Pending | Pending |
@@ -113,7 +113,15 @@ place as phases complete.
   - Phase 5 keeps operator `scripts/stack.py` untouched and uses `IMAGE_PREFIX`
     only for the `HEAD` phase of `project_mount_lifecycle.py` (never
     `--prior-ref`).
-- Next action: commit the revised plan and implement Phase 1.
+- Runtime testing of Phase 2 on Docker Desktop established that `plugins-test`
+  requires live Tor egress (`hermes plugins install --enable --yes-deps` runs
+  `uv lock`, which fetches `https://github.com/NousResearch/misaki.git` over
+  Tor), so `tests/plugins_smoke.py` remains on live Tor and will stay in the
+  live-Tor slot in Phase 4.
+- `storage-test` on Docker Desktop hit a pre-existing `install.lock` permission
+  error at line 187 of `tests/storage_smoke.py` (unrelated to `IMAGE_PREFIX`).
+- Next action: run the intermediate independent review covering Phases 1-2,
+  then proceed to Phases 3-5.
 
 ## Proposed implementation phases
 
@@ -191,8 +199,10 @@ live Tor network requests:
 - Share the existing `onion_smoke.py` offline `torrc` override pattern
   (`DisableNetwork 1` and control-socket healthcheck) via
   `tests/offline-tor-compose.yaml` and a small helper in `tests/smoke.py`, and
-  enable it for `onion_smoke.py` (non-`--live`), `plugins_smoke.py`,
-  `browser_use_smoke.py`, and non-`--live-egress` `webapp_smoke.py`.
+  enable it for `browser_use_smoke.py` and non-`--live-egress`
+  `webapp_smoke.py` (`onion_smoke.py` keeps `tests/onion-compose.yaml`, and
+  `plugins_smoke.py` stays on live Tor because `uv lock` fetches
+  `NousResearch/misaki.git` over Tor).
 - In `browser_use_smoke.py`, omit unused `fixture`, `x402_treazury`, and
   `mcp-config connect`, while keeping `teep` running so
   `tests/fixtures/browser-use.py` still probes a live inference listener for
