@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 DISABLED = {
     'browser_exec', 'browser_cdp', 'browser_dialog', 'browser_vault',
-    'computer_use', 'read_window_below',
+    'computer_use', 'manage_connections', 'read_window_below',
 }
 
 
