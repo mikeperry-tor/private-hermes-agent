@@ -79,8 +79,8 @@ with frozen_runtime_config(config):
                           'set', 'model.default', 'setup-qualification-model')
             smoke.compose('run', '--rm', '-T', '--no-deps', '-e', 'TEEP_ENABLED=false',
                           '-e', 'TEEP_INSTALL_MODEL=fixture-ignored', 'setup', 'init')
-            smoke.compose('run', '--rm', '-T', '--no-deps', '--entrypoint',
-                          '/opt/hermes/.venv/bin/python', 'setup', '-c', r"""
+            smoke.compose('run', '--rm', '-T', '--no-deps', '-e', 'HERMES_HOME=/tmp/setup-probe',
+                          '--entrypoint', '/opt/hermes/.venv/bin/python', 'setup', '-c', r"""
 import os
 from pathlib import Path
 import sys

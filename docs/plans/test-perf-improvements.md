@@ -83,7 +83,7 @@ place as phases complete.
 | Phase 1: Same-engine test image sharing and build-once batching | `compose.yaml`, `compose.funnel.yaml`, `tests/*compose.yaml`, `Makefile`, `scripts/deployment.py`, `tests/smoke.py`, `tests/onion_smoke.py`, `tests/x402_treazury_smoke.py` | `d071207` | Docker Desktop: `make check` (299 tests), `make test-build`, `make images-test`, `tests/hermes_build.py` (Podman pending) | Passed intermediate review | In progress |
 | Phase 2: Offline Tor (`DisableNetwork 1`) for non-live suites | `tests/offline-tor-compose.yaml`, `tests/smoke.py`, `tests/browser_use_smoke.py`, `tests/webapp_smoke.py` (non-live) | `19a1b9c` | Docker Desktop: `make check`, `make browser-use-test` (2m 39s) passed; `plugins-test` confirmed to require live Tor (`uv lock` fetches `misaki.git`) (Podman pending) | Passed intermediate review | In progress |
 | Phase 3: `webapp-test` polling and redundant-recreate cleanup | `tests/webapp_smoke.py` | `94c5c11`, `bf38544` | Docker Desktop: `make check` (Playwright `webapp-test` and Podman pending) | Passed final review (`bf38544`) | In progress |
-| Phase 4: Parameterized `NETWORK_PREFIX` and bounded parallel runner | `Makefile`, port-free suites (`smoke.py`, `browser_use_smoke.py`, `storage_smoke.py`, `plugins_smoke.py`, `x402_treazury_smoke.py`, `images-compose.yaml`, `images_check.py`), `tests/run_qualification.py` | `f1c3507`, `bf38544` | Docker Desktop: `make check`, parallel `browser-use-test` (`10.205`, 159.3s) + `images-test` (`10.206`, 5s) passed with zero collisions (Podman pending) | Passed final review (`bf38544`) | In progress |
+| Phase 4: Parameterized `NETWORK_PREFIX` and bounded parallel runner | `Makefile`, port-free suites (`smoke.py`, `browser_use_smoke.py`, `storage_smoke.py`, `plugins_smoke.py`, `x402_treazury_smoke.py`, `images-compose.yaml`, `images_check.py`), `tests/run_qualification.py` | `f1c3507`, `bf38544` | Docker Desktop: `make check`, parallel `browser-use-test` (`10.205`, 159.3s) + `images-test` (`10.206`, 5s), and `storage-test` (`10.206`, 17s) passed with zero collisions (Podman pending) | Passed final review (`bf38544`) | In progress |
 | Phase 5: `project_mount_lifecycle.py` current-ref reuse | `tests/project_mount_lifecycle.py`, `docs/development.md` | `857e1f3` | Docker Desktop: `make check` (`--variant lean --prior-ref --reuse-current-images` and Podman pending) | Passed final review (`bf38544`) | In progress |
 | Final combined review and cleanup | Net diff over `16cd2af`, guide updates, cross-engine qualification, plan removal | `bf38544` | Pending `debvml` Docker/Podman and Playwright runs | Passed (`16cd2af..bf38544`) | In progress |
 
@@ -119,8 +119,6 @@ place as phases complete.
   `uv lock`, which fetches `https://github.com/NousResearch/misaki.git` over
   Tor), so `tests/plugins_smoke.py` remains on live Tor and will stay in the
   live-Tor slot in Phase 4.
-- `storage-test` on Docker Desktop hit a pre-existing `install.lock` permission
-  error at line 187 of `tests/storage_smoke.py` (unrelated to `IMAGE_PREFIX`).
 - Final combined review of `16cd2af..857e1f3` caught hardcoded `10.203`
   `/etc/resolv.conf` binds in `tests/compose.yaml` (which broke DNS in Slot B
   on `10.205`); fixed by generating `hermes-resolv.conf` and
