@@ -1,8 +1,8 @@
 diff --git a/apps/desktop/src/lib/browser-terminal.ts b/apps/desktop/src/lib/browser-terminal.ts
-index 825def968..bd4e194e8 100644
+index 16997da9ba..ba6cfdab0b 100644
 --- a/apps/desktop/src/lib/browser-terminal.ts
 +++ b/apps/desktop/src/lib/browser-terminal.ts
-@@ -220,7 +220,7 @@ async function dialTerminal(state: TerminalState, context: DialContext): Promise
+@@ -239,7 +239,7 @@ async function dialTerminal(state: TerminalState, context: DialContext): Promise
    if (!resuming && url.searchParams.has('environment')) {
      url.searchParams.set('action', 'start')
    }
@@ -11,14 +11,69 @@ index 825def968..bd4e194e8 100644
      url.searchParams.set('startup', '1')
    }
    const socket = state.socket = new WebSocket(url)
+diff --git a/bots/desktop/placement.py b/bots/desktop/placement.py
+index b048a18c50..35d8b7a6f4 100644
+--- a/bots/desktop/placement.py
++++ b/bots/desktop/placement.py
+@@ -88,6 +88,10 @@ def _plugin_host_isolated() -> bool:
+ 
+ 
+ def resolve() -> Placement:
++    from hermes_bootstrap import PRIVATE_HERMES_COMPUTER_USE
++
++    if not PRIVATE_HERMES_COMPUTER_USE:
++        return Placement(REFUSED, "ssh", "Computer use requires COMPUTER_USE_ENABLED=true and a rebuilt executor")
+     try:
+         required = executor_only()
+     except RuntimeError as exc:
+diff --git a/bots/desktop/runtime.py b/bots/desktop/runtime.py
+index c72f15efb9..cb0926b993 100644
+--- a/bots/desktop/runtime.py
++++ b/bots/desktop/runtime.py
+@@ -713,7 +713,9 @@ def _sandbox_status(profile: Optional[str], where) -> DesktopStatus:
+     # A sandbox missing the stack is a blocker (shown in place of Start) naming the image that has it.
+     blocker = probe_error or display_error
+     image_switch = None
+-    if missing:
++    if missing and where.backend == "ssh":
++        blocker = sandbox_host.ssh_dependency_error(missing)
++    elif missing:
+         advice = sandbox_host.plugin_image_advice(where.backend) or (
+             f"use {sandbox_host.SANDBOX_IMAGE_HINT} as terminal.{where.backend}_image (the default sandbox base "
+             f"plus the desktop stack)")
+diff --git a/bots/desktop/sandbox_host.py b/bots/desktop/sandbox_host.py
+index 467e47805f..14034b8a51 100644
+--- a/bots/desktop/sandbox_host.py
++++ b/bots/desktop/sandbox_host.py
+@@ -388,6 +388,11 @@ def published_env(env: Any, profile: str, *, strict: bool = False) -> dict[str,
+     return _published(env, _remote_dir(env, profile), strict=strict)
+ 
+ 
++def ssh_dependency_error(missing: list[str]) -> str:
++    return (f"The SSH executor lacks {', '.join(missing)}. "
++            "Set COMPUTER_USE_ENABLED=true and run make up to rebuild the desktop executor.")
++
++
+ def start(env: Any, profile: str, *, geometry: str, wait_seconds: float = 20.0,
+           browser_exec: Optional[str] = None, browser_exec_line: Optional[str] = None) -> dict[str, str]:
+     """Bring the screen up inside ``env`` (idempotent); returns the published env. Raises RuntimeError naming
+@@ -401,6 +406,8 @@ def start(env: Any, profile: str, *, geometry: str, wait_seconds: float = 20.0,
+     stop(env, profile)  # a dead launcher may have left Xvnc holding :20; the relaunch needs it gone
+     missing = missing_binaries(env)
+     if missing:
++        if streams.shell_joined(env):
++            raise RuntimeError(ssh_dependency_error(missing))
+         advice = plugin_image_advice(getattr(env, "_hermes_backend_name", None)) or (
+             f"use {SANDBOX_IMAGE_HINT} (the default sandbox base plus the desktop stack) as "
+             f"terminal.docker_image / modal_image")
 diff --git a/hermes_cli/web_host_terminal.py b/hermes_cli/web_host_terminal.py
-index dc75310f4..0a80c1be0 100644
+index f3723c620c..51c10302bd 100644
 --- a/hermes_cli/web_host_terminal.py
 +++ b/hermes_cli/web_host_terminal.py
 @@ -242,6 +242,14 @@ def _executor_settings(home):
              'Executor terminal configuration is unavailable; repair it and retry') from None
-
-
+ 
+ 
 +def _executor_cwd(path):
 +    if not isinstance(path, str) or not path.startswith('/') or any(
 +        ord(char) < 32 or 127 <= ord(char) <= 159 or 0xD800 <= ord(char) <= 0xDFFF for char in path
@@ -68,14 +123,14 @@ index dc75310f4..0a80c1be0 100644
      argv = [binary, '-tt', *build_exec_args(endpoint, 'bash -c ' + login_shell_quote(command), ssh_config=ssh_config)]
 -    return argv, str(home), env, 'Executor · ' + endpoint.target, remote_cwd
 +    return argv, str(home), env, 'Code · ' + endpoint.target, remote_cwd
-
-
+ 
+ 
  _PROBE = '''import json, os, shutil, sys
 diff --git a/hermes_cli/web_host_terminal_sessions.py b/hermes_cli/web_host_terminal_sessions.py
-index 14de1ba94..d5714f7e2 100644
+index 744cefbccd..ff23c0a62a 100644
 --- a/hermes_cli/web_host_terminal_sessions.py
 +++ b/hermes_cli/web_host_terminal_sessions.py
-@@ -614,10 +614,7 @@ async def host_terminal(ws: WebSocket) -> None:
+@@ -630,10 +630,7 @@ async def host_terminal(ws: WebSocket) -> None:
      try:
          registry = get_host_terminals(ws.app)
          if ws.query_params.get("attach") is None:
@@ -87,72 +142,17 @@ index 14de1ba94..d5714f7e2 100644
                  startup_ack = _StartupAck()
                  await ws.send_text(META_PREFIX + '{"preparing":true,"ackStartup":true}')
              inbox = _InputQueue()
-diff --git a/tools/bot_desktop/placement.py b/tools/bot_desktop/placement.py
-index 3909f401a..7f2e43bc1 100644
---- a/tools/bot_desktop/placement.py
-+++ b/tools/bot_desktop/placement.py
-@@ -87,6 +87,10 @@ def _plugin_host_isolated() -> bool:
-
-
- def resolve() -> Placement:
-+    from hermes_bootstrap import PRIVATE_HERMES_COMPUTER_USE
-+
-+    if not PRIVATE_HERMES_COMPUTER_USE:
-+        return Placement(REFUSED, "ssh", "Computer use requires COMPUTER_USE_ENABLED=true and a rebuilt executor")
-     try:
-         required = executor_only()
-     except RuntimeError as exc:
-diff --git a/tools/bot_desktop/runtime.py b/tools/bot_desktop/runtime.py
-index 07bb4b2f5..8fa38eba7 100644
---- a/tools/bot_desktop/runtime.py
-+++ b/tools/bot_desktop/runtime.py
-@@ -700,7 +700,9 @@ def _sandbox_status(profile: Optional[str], where) -> DesktopStatus:
-     # A sandbox missing the stack is a blocker (shown in place of Start) naming the image that has it.
-     blocker = probe_error or display_error
-     image_switch = None
--    if missing:
-+    if missing and where.backend == "ssh":
-+        blocker = sandbox_host.ssh_dependency_error(missing)
-+    elif missing:
-         advice = sandbox_host.plugin_image_advice(where.backend) or (
-             f"use {sandbox_host.SANDBOX_IMAGE_HINT} as terminal.{where.backend}_image (the default sandbox base "
-             f"plus the desktop stack)")
-diff --git a/tools/bot_desktop/sandbox_host.py b/tools/bot_desktop/sandbox_host.py
-index 4e3afdb3b..caa87b0d3 100644
---- a/tools/bot_desktop/sandbox_host.py
-+++ b/tools/bot_desktop/sandbox_host.py
-@@ -378,6 +378,11 @@ def published_env(env: Any, profile: str, *, strict: bool = False) -> dict[str,
-     return _published(env, _remote_dir(env, profile), strict=strict)
-
-
-+def ssh_dependency_error(missing: list[str]) -> str:
-+    return (f"The SSH executor lacks {', '.join(missing)}. "
-+            "Set COMPUTER_USE_ENABLED=true and run make up to rebuild the desktop executor.")
-+
-+
- def start(env: Any, profile: str, *, geometry: str, wait_seconds: float = 20.0,
-           browser_exec: Optional[str] = None, browser_exec_line: Optional[str] = None) -> dict[str, str]:
-     """Bring the screen up inside ``env`` (idempotent); returns the published env. Raises RuntimeError naming
-@@ -391,6 +396,8 @@ def start(env: Any, profile: str, *, geometry: str, wait_seconds: float = 20.0,
-     stop(env, profile)  # a dead launcher may have left Xvnc holding :20; the relaunch needs it gone
-     missing = missing_binaries(env)
-     if missing:
-+        if streams.shell_joined(env):
-+            raise RuntimeError(ssh_dependency_error(missing))
-         advice = plugin_image_advice(getattr(env, "_hermes_backend_name", None)) or (
-             f"use {SANDBOX_IMAGE_HINT} (the default sandbox base plus the desktop stack) as "
-             f"terminal.docker_image / modal_image")
 diff --git a/tools/browser_use_cli.py b/tools/browser_use_cli.py
-index aef13e3ad..ee094509e 100644
+index 21b2068d0a..dad349adce 100644
 --- a/tools/browser_use_cli.py
 +++ b/tools/browser_use_cli.py
-@@ -255,6 +255,21 @@ def _find_cli() -> Optional[list[str]]:
+@@ -256,6 +256,21 @@ def _find_cli() -> Optional[list[str]]:
      return [sys.executable, "-m", "browser_harness.run"]
-
-
+ 
+ 
 +def _executor_browser_route_refusal() -> str | None:
-+    from tools.browser_session_cdp import env_cdp_url, live_cdp_override
-+    from tools.browser_session_cloud import browser_section
++    from browser.session_cdp import env_cdp_url, live_cdp_override
++    from browser.session_cloud import browser_section
 +
 +    cfg = browser_section()
 +    if (live_cdp_override() or env_cdp_url() or str(cfg.get('cdp_url') or '').strip() or
@@ -167,20 +167,20 @@ index aef13e3ad..ee094509e 100644
 +
  def browser_exec_available() -> bool:
      """Check the harness on an active desktop executor or in Hermes's local venv."""
-     from tools.bot_desktop import placement
-@@ -265,7 +280,7 @@ def browser_exec_available() -> bool:
+     from bots.desktop import placement  # health: allow PLC0415 -- keep browser_use_cli import lean and avoid cycles
+@@ -266,7 +281,7 @@ def browser_exec_available() -> bool:
      try:
          if placement.executor_only():
-             from tools.browser_use_executor import available
+             from tools.browser_use_executor import available  # health: allow PLC0415 -- keep browser_use_cli import lean and avoid cycles
 -            return available(require_ready=True)
 +            return not _executor_browser_route_refusal() and available(require_ready=True)
      except RuntimeError:
          return False
-
-@@ -854,6 +869,8 @@ def _needs_gateway_harness(env: dict, local: bool, local_sidecar: bool) -> bool:
+ 
+@@ -855,6 +870,8 @@ def _needs_gateway_harness(env: dict, local: bool, local_sidecar: bool) -> bool:
  def _execute_required_browser(code: str, session: str, timeout_s: int, task_id: Optional[str], local: bool):
-     from tools.registry import tool_error
-
+     from tools.registry import tool_error  # health: allow PLC0415 -- keep browser_use_cli import lean and avoid cycles
+ 
 +    if refusal := _executor_browser_route_refusal():
 +        return tool_error(refusal)
      if local:

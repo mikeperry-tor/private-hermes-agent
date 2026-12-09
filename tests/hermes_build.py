@@ -59,7 +59,7 @@ else:
                  '--version', check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
-    assert '0.23.5' in result.stdout, result.stdout
+    assert '1.0.0' in result.stdout, result.stdout
     result = run('run', '--rm', '--network', 'none', '-e', 'HERMES_UID=10000',
                  '-e', 'HERMES_GID=10000', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied', IMAGE,
                  PYTHON, '-c', 'import os; assert os.getuid()==10000 and os.getgid()==10000')
@@ -99,7 +99,7 @@ from hermes_cli.config import reload_env
 from hermes_cli.config_effective import load_user_config_effective
 from hermes_cli.managed_scope import load_managed_config, load_managed_env
 from hermes_cli.web_host_terminal import resolve_argv
-from tools.hosted_tool_policy import tool_refusal
+from tools.context import tool_refusal
 
 load_hermes_dotenv(hermes_home=home, load_external_secrets=False)
 for _ in range(2):
@@ -137,6 +137,7 @@ from pathlib import Path
 import re
 from types import SimpleNamespace
 from unittest.mock import patch
+from hermes_cli import session_export_html
 from hermes_cli.dashboard_auth import login_page
 from hermes_cli.private_browser_policy import INERT_PREVIEW
 
@@ -209,9 +210,11 @@ docs = {
     'dist-webapp/index.html': Path('/opt/hermes/apps/desktop/dist-webapp/index.html').read_text(encoding='utf-8'),
     'render_login_html(active)': active_login_html,
     'render_native_provider_choice_html': native_choice_html,
+    'render_native_sign_in_done_html': login_page.render_native_sign_in_done_html(),
     'render_private_launch_html': login_page.render_private_launch_html(),
     '_EMPTY_HTML': login_page._EMPTY_HTML,
     '_TOKEN_MODE_HTML': login_page._TOKEN_MODE_HTML,
+    'session_export_html.HTML_TEMPLATE': session_export_html.HTML_TEMPLATE,
     'INERT_PREVIEW': INERT_PREVIEW,
 }
 violations = []
@@ -240,7 +243,8 @@ assert not violations, '\n'.join(violations)
                  '-e', 'WEBAPP_EXTERNAL_CONTENT=browser_native',
                  '--entrypoint', PYTHON, IMAGE, '-c', r"""
 import importlib.util
-import model_tools, toolsets
+import tools.schemas  # noqa: F401
+from tools import toolsets
 from tools.registry import registry
 
 spec = importlib.util.spec_from_file_location('private_managed_policy', '/opt/hermes/docker/private-managed-policy.py')
@@ -273,7 +277,7 @@ assert not missing_ts, f'managed_policy.py denies tool(s) absent from toolsets.T
     run('run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
         '-e', 'HERMES_HOME=/tmp/approval-probe-test', '--entrypoint', PYTHON, IMAGE, '-c', """
 from unittest.mock import patch
-from tools import approval
+from approval import gate as approval
 
 request = dict(pattern_key='image-probe', description='image probe', display_target='fixture',
                autoapprove_log_prefix='image probe', fail_closed_when_no_human=True)
@@ -292,6 +296,31 @@ with patch.object(approval, '_yolo_active', return_value=True), \\
     run('run', '--rm', '-i', '--network', 'none', '--cap-drop', 'ALL',
         '--entrypoint', PYTHON, IMAGE, '-c',
         (ROOT / 'tests/fixtures/mcp-unwrap-result.py').read_text())
+    # External link-preview routes must refuse requests in private content modes.
+    for mode in ('tor_proxied', 'ask', 'off'):
+        result = run('run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
+                     '-e', f'WEBAPP_EXTERNAL_CONTENT={mode}', '--entrypoint', PYTHON, IMAGE, '-c', r"""
+import asyncio
+from fastapi import HTTPException
+from hermes_cli.web_routers.git import github_pr_preview_route
+from hermes_cli.web_routers.linear import linear_issue_preview_route
+
+async def check():
+    for fn, kwargs in (
+        (github_pr_preview_route, {'owner': 'NousResearch', 'repo': 'hermes-agent', 'number': 1}),
+        (linear_issue_preview_route, {'workspace': 'ws', 'identifier': 'ENG-1'}),
+    ):
+        try:
+            await fn(**kwargs)
+        except HTTPException as exc:
+            assert exc.status_code == 403, exc
+        else:
+            raise AssertionError(f'{fn.__name__} allowed external preview in private mode')
+
+asyncio.run(check())
+""", check=False)
+        if result.returncode:
+            raise RuntimeError(result.stderr)
     print('PASS: native dispatch/version, selected rebuilt renderer, strict modes and profile-override resistance')
 
 

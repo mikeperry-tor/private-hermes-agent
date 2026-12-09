@@ -1,51 +1,41 @@
+diff --git a/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx b/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx
+index d2a4b44ab7..81045b2147 100644
 --- a/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx
 +++ b/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateImage } from '@/components/ui/private-content'
  import './catalog.css'
-
- import { type CSSProperties, type ReactNode, useState } from 'react'
-@@ -36,7 +37,7 @@
+ 
+ import { type CSSProperties, memo, type ReactNode, useState } from 'react'
+@@ -36,7 +37,7 @@ export function CatalogImage({ src, className }: { src: string; className?: stri
    const [failed, setFailed] = useState(false)
-
+ 
    return failed ? null : (
 -    <img
 +    <PrivateImage
        alt=""
        className={cn('block w-full object-contain', className)}
        decoding="async"
+diff --git a/apps/desktop/src/app/chat/composer/attachments.tsx b/apps/desktop/src/app/chat/composer/attachments.tsx
+index 0a0c4b7a72..60db7c457f 100644
 --- a/apps/desktop/src/app/chat/composer/attachments.tsx
 +++ b/apps/desktop/src/app/chat/composer/attachments.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateImage } from '@/components/ui/private-content'
  import { useStore } from '@nanostores/react'
  import { useState } from 'react'
-
-@@ -161,7 +162,7 @@
-           >
-             <span className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border/55 bg-muted/35 text-muted-foreground">
-               {(attachment.thumbnailUrl || attachment.previewUrl) && attachment.kind === 'image' ? (
--                <img
-+                <PrivateImage
-                   alt={attachment.label}
-                   className="size-full object-cover"
-                   draggable={false}
---- a/apps/desktop/src/app/chat/right-rail/preview-artifact.tsx
-+++ b/apps/desktop/src/app/chat/right-rail/preview-artifact.tsx
-@@ -1,3 +1,4 @@
-+import { PrivateFrame } from '@/components/ui/private-content'
- import { useStore } from '@nanostores/react'
- import DOMPurify from 'dompurify'
- import { useEffect, useMemo, useState } from 'react'
-@@ -76,7 +77,7 @@
- /**
-  * Live view for renderable artifact content.
-  *
-- * HTML runs in an `<iframe sandbox="allow-scripts">` — scripts execute in an
-+ * HTML runs in an `<PrivateFrame sandbox="allow-scripts">` — scripts execute in an
-  * opaque origin with no same-origin access, no top navigation, no popups, no
-  * form submission out of the frame. The parent app is unreachable. SVG is
-  * DOMPurify-sanitized with the same profile as the inline ```svg embed.
+ 
+@@ -69,7 +70,7 @@ function AttachmentThumb({ attachment }: { attachment: ComposerAttachment }) {
+   return (
+     <span className="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-border/55 bg-muted/35 text-muted-foreground">
+       {image ? (
+-        <img alt={attachment.label} className="size-full object-cover" draggable={false} src={image} />
++        <PrivateImage alt={attachment.label} className="size-full object-cover" draggable={false} src={image} />
+       ) : (
+         <Icon className="size-3.5" />
+       )}
+diff --git a/apps/desktop/src/app/chat/right-rail/preview-browser-frame.ts b/apps/desktop/src/app/chat/right-rail/preview-browser-frame.ts
+index 47b5387683..37f9e38df0 100644
 --- a/apps/desktop/src/app/chat/right-rail/preview-browser-frame.ts
 +++ b/apps/desktop/src/app/chat/right-rail/preview-browser-frame.ts
 @@ -1,3 +1,4 @@
@@ -53,8 +43,8 @@
  /**
   * Browser-hosted Desktop has no Electron `<webview>`, so a live web preview
   * mounts a sandboxed iframe instead. The frame is opaque to this renderer
-@@ -26,7 +27,7 @@
-
+@@ -26,7 +27,7 @@ export interface BrowserPreviewFrameOptions {
+ 
  /** Mount the frame into `host` and publish it as the pane's navigation
   *  surface. Returns the mount effect's cleanup. */
 -export function mountBrowserPreviewFrame({
@@ -62,7 +52,7 @@
    host,
    navigationRef,
    onError,
-@@ -82,3 +83,48 @@
+@@ -82,3 +83,48 @@ export function mountBrowserPreviewFrame({
      frame.remove()
    }
  }
@@ -111,6 +101,8 @@
 +  })
 +  return () => { disposed = true; cleanup() }
 +}
+diff --git a/apps/desktop/src/app/chat/right-rail/preview-file.tsx b/apps/desktop/src/app/chat/right-rail/preview-file.tsx
+index ac01e7696e..96283678a2 100644
 --- a/apps/desktop/src/app/chat/right-rail/preview-file.tsx
 +++ b/apps/desktop/src/app/chat/right-rail/preview-file.tsx
 @@ -1,3 +1,4 @@
@@ -118,8 +110,8 @@
  import { fileUrlToNativePath } from '@hermes/shared'
  import { useStore } from '@nanostores/react'
  import type * as React from 'react'
-@@ -392,7 +393,7 @@
-
+@@ -402,7 +403,7 @@ function MarkdownTable({ className, ...rest }: ComponentProps<'table'>) {
+ 
  function MarkdownImage({ alt, src, ...rest }: ComponentProps<'img'>) {
    return (
 -    <img
@@ -127,7 +119,7 @@
        alt={alt ?? ''}
        className="my-3 max-h-96 w-auto max-w-full rounded-lg border border-border object-contain shadow-sm"
        src={src}
-@@ -1182,7 +1183,7 @@
+@@ -1326,7 +1327,7 @@ export function LocalFilePreview({ autoReloadKey = 0, onClose, onSelectRendered,
    if (isImage && state.dataUrl) {
      return (
        <div className="flex h-full w-full items-center justify-center overflow-auto bg-transparent p-4">
@@ -136,7 +128,7 @@
            alt={target.label}
            className="max-h-full max-w-full rounded-lg object-contain shadow-sm"
            draggable={false}
-@@ -1195,7 +1196,7 @@
+@@ -1339,7 +1340,7 @@ export function LocalFilePreview({ autoReloadKey = 0, onClose, onSelectRendered,
    if (isPdf && state.dataUrl && pdfUrl) {
      return (
        <div className="h-full w-full overflow-hidden bg-transparent">
@@ -145,17 +137,19 @@
            aria-label={target.label}
            className="h-full w-full border-0 bg-white"
            src={pdfUrl}
+diff --git a/apps/desktop/src/app/chat/right-rail/preview-pane.test.tsx b/apps/desktop/src/app/chat/right-rail/preview-pane.test.tsx
+index 76971fe940..005f32942f 100644
 --- a/apps/desktop/src/app/chat/right-rail/preview-pane.test.tsx
 +++ b/apps/desktop/src/app/chat/right-rail/preview-pane.test.tsx
 @@ -1,3 +1,4 @@
 +import { browserContentMode } from '@/components/ui/private-content'
- import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+ import { EditorView } from '@codemirror/view'
+ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
  import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-@@ -16,6 +17,11 @@
+@@ -18,6 +19,11 @@ import { PreviewPane } from './preview-pane'
  import { readActivePreview } from './preview-reader'
  import { activePreviewScriptRunner } from './preview-script-runner'
-
+ 
 +vi.mock('@/components/ui/private-content', async importOriginal => {
 +  const actual = await importOriginal<typeof import('@/components/ui/private-content')>()
 +  return {...actual, browserContentMode: vi.fn(async () => 'browser_native')}
@@ -164,26 +158,26 @@
  // The consent dialog has its own test file and needs a QueryClientProvider;
  // these tests exercise the pane's console/watch/webview wiring, not the
  // prompt, so isolate it the way the pane's other collaborators are.
-@@ -42,6 +48,7 @@
-
+@@ -44,6 +50,7 @@ function stubPdfObjectUrls() {
+ 
  describe('PreviewPane console state', () => {
    beforeEach(() => {
 +    vi.mocked(browserContentMode).mockResolvedValue('browser_native')
      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
        window.setTimeout(() => callback(Date.now()), 0)
      )
-@@ -148,6 +155,7 @@
-
+@@ -192,6 +199,7 @@ describe('PreviewPane console state', () => {
+ 
      const rendered = render(<PreviewPane tabId={tabId} target={target} />)
-
+ 
 +    await waitFor(() => expect(rendered.container.querySelector('iframe')).not.toBeNull())
      const frame = rendered.container.querySelector('iframe')
-
+ 
      expect(frame).toBeInstanceOf(HTMLIFrameElement)
-@@ -175,7 +183,17 @@
+@@ -231,7 +239,17 @@ describe('PreviewPane console state', () => {
      })
    })
-
+ 
 -  it('reuses the browser iframe when a tab navigates to another target URL', () => {
 +  it('never assigns a live web-preview frame in private modes', async () => {
 +    globalThis.document.documentElement.dataset.hermesDesktopHost = 'browser'
@@ -197,50 +191,190 @@
 +
 +  it('reuses the browser iframe when a tab navigates to another target URL', async () => {
      globalThis.document.documentElement.dataset.hermesDesktopHost = 'browser'
-
+ 
      const target = {
-@@ -186,6 +204,7 @@
+@@ -242,6 +260,7 @@ describe('PreviewPane console state', () => {
      }
-
+ 
      const rendered = render(<PreviewPane tabId="reuse-browser-frame" target={target} />)
 +    await waitFor(() => expect(rendered.container.querySelector('iframe')).not.toBeNull())
      const frame = rendered.container.querySelector('iframe')!
      const sandbox = frame.getAttribute('sandbox')
      fireEvent.load(frame)
-@@ -242,7 +261,7 @@
+@@ -298,7 +317,7 @@ describe('PreviewPane console state', () => {
      expect(focus).toHaveBeenCalledOnce()
    })
-
+ 
 -  it('keeps the original URL available outside an embedded browser preview after loading', () => {
 +  it('keeps the original URL available outside an embedded browser preview after loading', async () => {
      globalThis.document.documentElement.dataset.hermesDesktopHost = 'browser'
      const openPreviewInBrowser = vi.fn(async () => undefined)
      vi.stubGlobal('hermesDesktop', { openPreviewInBrowser })
-@@ -256,6 +275,8 @@
-
+@@ -312,6 +331,8 @@ describe('PreviewPane console state', () => {
+ 
      const rendered = render(<PreviewPane embedded target={target} />)
-
+ 
 +    await waitFor(() => expect(rendered.container.querySelector('iframe')).not.toBeNull())
 +
      // Browsers also fire load when framing is denied. Recovery must stay
      // available without guessing whether the frame loaded successfully.
      fireEvent.load(rendered.container.querySelector('iframe')!)
-@@ -266,6 +287,7 @@
-
+@@ -322,6 +343,7 @@ describe('PreviewPane console state', () => {
+ 
      const nextTarget = { ...target, source: 'https://example.org/next', url: 'https://example.org/next' }
      rendered.rerender(<PreviewPane embedded target={nextTarget} />)
 +    await waitFor(() => expect(rendered.container.querySelector('iframe')).not.toBeNull())
      fireEvent.load(rendered.container.querySelector('iframe')!)
      expect(openPreviewInBrowser).toHaveBeenCalledTimes(1)
-
+ 
+diff --git a/apps/desktop/src/app/chat/sidebar/portal/portal-agent-screen.tsx b/apps/desktop/src/app/chat/sidebar/portal/portal-agent-screen.tsx
+index 047db7505f..f0cfbb5c84 100644
+--- a/apps/desktop/src/app/chat/sidebar/portal/portal-agent-screen.tsx
++++ b/apps/desktop/src/app/chat/sidebar/portal/portal-agent-screen.tsx
+@@ -1,3 +1,4 @@
++import { PrivateImage } from '@/components/ui/private-content'
+ import { Codicon, host } from '@hermes/plugin-sdk'
+ import { useStore } from '@nanostores/react'
+ import { useEffect, useMemo, useRef, useState } from 'react'
+@@ -307,7 +308,7 @@ function OverviewAgentScreenPreview({ connectionId, profile }: { connectionId: n
+           type="button"
+         >
+           {frame ? (
+-            <img alt="" data-seen={running ? 'live' : 'last'} draggable={false} src={frame} />
++            <PrivateImage alt="" data-seen={running ? 'live' : 'last'} draggable={false} src={frame} />
+           ) : (
+             <span className="portal-overview-screen-placeholder">
+               <Codicon name={screen.tone === 'missing' ? 'cloud-download' : 'device-desktop'} />
+diff --git a/apps/desktop/src/app/context-menu/app-context-menu.tsx b/apps/desktop/src/app/context-menu/app-context-menu.tsx
+index 3928526154..23c09f20c9 100644
+--- a/apps/desktop/src/app/context-menu/app-context-menu.tsx
++++ b/apps/desktop/src/app/context-menu/app-context-menu.tsx
+@@ -277,7 +277,7 @@ function domImageSection(
+         icon="save"
+         key="image-save"
+         label={copy.image.saveImageAs}
+-        onSelect={() => void window.hermesDesktop?.saveImageFromUrl?.(target.imageUrl)}
++        onSelect={() => void window.hermesDesktop?.saveImageFromUrl?.(target.imageUrl, target.imageSuggestedName)}
+       />
+     ) : null
+   ].filter(Boolean)
+diff --git a/apps/desktop/src/app/context-menu/target.ts b/apps/desktop/src/app/context-menu/target.ts
+index 3eb02202a1..2372fc6ab4 100644
+--- a/apps/desktop/src/app/context-menu/target.ts
++++ b/apps/desktop/src/app/context-menu/target.ts
+@@ -21,6 +21,7 @@ export interface ContextMenuDomTarget {
+   linkUrl: string
+   /** Source URL of the clicked image, when the click landed on one. */
+   imageUrl: string
++  imageSuggestedName?: string
+   /** True when the click landed on an `<img>` (imageUrl may still be empty
+    *  for a broken image; Copy image works through coordinates either way). */
+   onImage: boolean
+@@ -58,6 +59,7 @@ export function resolveDomTarget(element: Element | null): ContextMenuDomTarget
+     // A placeholder anchor is not a link the menu can act on.
+     linkUrl: linkUrl === '#' ? '' : linkUrl,
+     imageUrl: image instanceof HTMLImageElement ? image.currentSrc || image.src : '',
++    imageSuggestedName: image instanceof HTMLImageElement ? image.dataset.privateImageFilename : undefined,
+     onImage: Boolean(image),
+     selectionText: window.getSelection()?.toString().trim() ?? ''
+   }
+diff --git a/apps/desktop/src/app/library/library-collections.tsx b/apps/desktop/src/app/library/library-collections.tsx
+index d5d84bd5ea..753f9316ef 100644
+--- a/apps/desktop/src/app/library/library-collections.tsx
++++ b/apps/desktop/src/app/library/library-collections.tsx
+@@ -1,3 +1,4 @@
++import { PrivateImage } from '@/components/ui/private-content'
+ import { memo, useEffect, useState } from 'react'
+ 
+ import { CopyButton } from '@/components/ui/copy-button'
+@@ -72,7 +73,7 @@ export const ItemThumb = memo(function ItemThumb({ chat, className, item }: Thum
+         </span>
+       ) : (
+         src && (
+-          <img alt="" decoding="async" draggable={false} loading="lazy" onError={() => setBroken(true)} src={src} />
++          <PrivateImage alt="" decoding="async" draggable={false} loading="lazy" onError={() => setBroken(true)} src={src} />
+         )
+       )}
+     </span>
+diff --git a/apps/desktop/src/app/library/library-image-view.tsx b/apps/desktop/src/app/library/library-image-view.tsx
+index 6afb026928..f36bc09032 100644
+--- a/apps/desktop/src/app/library/library-image-view.tsx
++++ b/apps/desktop/src/app/library/library-image-view.tsx
+@@ -1,3 +1,5 @@
++import { PrivateImage } from '@/components/ui/private-content'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+ import { Dialog as DialogPrimitive } from 'radix-ui'
+ import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from 'react'
+ 
+@@ -91,6 +93,8 @@ export function ImagePreview(props: ImagePreviewProps) {
+   const item = items[index]!
+   const chat = chatOfItem(chats, item)
+   const { failed, src } = useItemImageSrc(item, chat)
++  const browser = isBrowserHostedDesktop()
++  const ImageOpener = browser ? 'span' : 'button'
+   const [zoom, setZoom] = useState<null | number>(null)
+   const titleRef = useRef<HTMLHeadingElement>(null)
+ 
+@@ -140,21 +144,34 @@ export function ImagePreview(props: ImagePreviewProps) {
+         {failed ? (
+           <p className="library-preview-missing">{copy.imageUnavailable}</p>
+         ) : (
+-          <button
++          <ImageOpener
+             aria-label={copy.enlarge}
+             className="library-preview-image"
+-            onClick={onEnlarge}
+-            ref={enlargeRef}
+-            type="button"
++            onClick={event => {
++              if (!browser || event.target instanceof HTMLImageElement) {
++                onEnlarge()
++              }
++            }}
++            ref={enlargeRef as never}
++            type={browser ? undefined : 'button'}
+           >
+             {src && (
+-              <img
++              <PrivateImage
+                 alt={item.label}
++                aria-label={browser ? copy.enlarge : undefined}
++                onKeyDown={event => {
++                  if (browser && (event.key === 'Enter' || event.key === ' ')) {
++                    event.preventDefault()
++                    onEnlarge()
++                  }
++                }}
++                role={browser ? 'button' : undefined}
+                 src={src}
+                 style={zoom === null ? undefined : { width: `${zoom * 100}%`, maxWidth: 'none', maxHeight: 'none' }}
++                tabIndex={browser ? 0 : undefined}
+               />
+             )}
+-          </button>
++          </ImageOpener>
+         )}
+         <div className="library-zoom">
+           <Button aria-label={copy.zoomOut} onClick={() => zoomBy(-1)} size="icon-sm" variant="ghost">
+@@ -293,7 +310,7 @@ export function ImageLightbox(props: ImageLightboxProps) {
+             {failed ? (
+               <p className="library-preview-missing">{copy.imageUnavailable}</p>
+             ) : (
+-              src && <img alt={item.label} src={src} />
++              src && <PrivateImage alt={item.label} src={src} />
+             )}
+             <span className="library-lightbox-step">
+               <Button
+diff --git a/apps/desktop/src/app/messaging/relay-link.tsx b/apps/desktop/src/app/messaging/relay-link.tsx
+index f6adf01e0b..b9d89b75a4 100644
 --- a/apps/desktop/src/app/messaging/relay-link.tsx
 +++ b/apps/desktop/src/app/messaging/relay-link.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateImage } from '@/components/ui/private-content'
  import { useCallback, useEffect, useRef, useState } from 'react'
-
+ 
  import { Badge } from '@/components/ui/badge'
-@@ -322,7 +323,7 @@
+@@ -341,7 +342,7 @@ export function RelayLinkSetup({
              <span className="text-xs text-muted-foreground">{r.waiting}</span>
            </div>
            {qrDataUrl && (
@@ -249,22 +383,26 @@
                alt={r.qrAlt(platform.name)}
                className="size-48 rounded-lg border border-(--ui-stroke-secondary) bg-white p-1"
                src={qrDataUrl}
+diff --git a/apps/desktop/src/app/messaging/telegram-qr-setup.tsx b/apps/desktop/src/app/messaging/telegram-qr-setup.tsx
+index 14bd6727fd..bb6c99c0c5 100644
 --- a/apps/desktop/src/app/messaging/telegram-qr-setup.tsx
 +++ b/apps/desktop/src/app/messaging/telegram-qr-setup.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateImage } from '@/components/ui/private-content'
- import { useEffect, useMemo, useState } from 'react'
-
- import { Badge } from '@/components/ui/badge'
-@@ -367,7 +368,7 @@
-           </div>
-
-           <div className="flex flex-col items-center gap-2">
--            <img alt="Telegram setup QR code" className="size-56 rounded-md bg-white p-2" src={qrDataUrl} />
-+            <PrivateImage alt="Telegram setup QR code" className="size-56 rounded-md bg-white p-2" src={qrDataUrl} />
-             <Badge variant={expiresIn ? 'outline' : 'destructive'}>
-               {expiresIn ? q.expiresIn(expiresIn) : q.expired}
-             </Badge>
+ import { type ReactNode, useEffect, useMemo, useState } from 'react'
+ import { createPortal } from 'react-dom'
+ 
+@@ -413,7 +414,7 @@ function TelegramQrPanel({ deepLink, expiresIn, onCancel, phase, qrDataUrl }: Te
+ 
+   return (
+     <div className="flex flex-col items-center gap-2">
+-      <img alt="Telegram setup QR code" className="size-56 rounded-md bg-white p-2" src={qrDataUrl} />
++      <PrivateImage alt="Telegram setup QR code" className="size-56 rounded-md bg-white p-2" src={qrDataUrl} />
+       <Badge variant={expiresIn ? 'outline' : 'destructive'}>
+         {expiresIn ? q.expiresIn(expiresIn) : q.expired}
+       </Badge>
+diff --git a/apps/desktop/src/app/pet-generate/components/draft-grid.tsx b/apps/desktop/src/app/pet-generate/components/draft-grid.tsx
+index d8e98a415e..0dffe60eb7 100644
 --- a/apps/desktop/src/app/pet-generate/components/draft-grid.tsx
 +++ b/apps/desktop/src/app/pet-generate/components/draft-grid.tsx
 @@ -1,3 +1,4 @@
@@ -272,7 +410,7 @@
  import { PixelEggSprite } from '@/components/pet/pixel-egg-sprite'
  import { Button } from '@/components/ui/button'
  import { Codicon } from '@/components/ui/codicon'
-@@ -67,7 +68,7 @@
+@@ -67,7 +68,7 @@ export function DraftGrid({
                >
                  {draft != null ? (
                    // Hatches into place as each draft streams back.
@@ -281,22 +419,26 @@
                      alt=""
                      className="pet-reveal size-full object-contain p-1.5"
                      draggable={false}
+diff --git a/apps/desktop/src/app/pet-generate/components/reference-chip.tsx b/apps/desktop/src/app/pet-generate/components/reference-chip.tsx
+index 3eedfc0b77..e871e82754 100644
 --- a/apps/desktop/src/app/pet-generate/components/reference-chip.tsx
 +++ b/apps/desktop/src/app/pet-generate/components/reference-chip.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateImage } from '@/components/ui/private-content'
  import { useState } from 'react'
-
+ 
  import { ImageLightbox } from '@/components/chat/zoomable-image'
-@@ -21,7 +22,7 @@
+@@ -21,7 +22,7 @@ export function ReferenceChip({ name, onRemove, src }: ReferenceChipProps) {
    return (
      <div className="ml-auto flex h-6 items-center gap-2 self-start rounded-lg border border-border/60 bg-background/50 pl-1 pr-2">
        <button aria-label={t.desktop.openImage} className="shrink-0" onClick={() => setViewing(true)} type="button">
 -        <img alt={name} className="size-4 rounded-md object-cover" src={src} />
 +        <PrivateImage alt={name} className="size-4 rounded-md object-cover" src={src} />
        </button>
-
+ 
        <span className="max-w-40 truncate text-[0.64rem] font-medium text-foreground/50">{name || 'Reference'}</span>
+diff --git a/apps/desktop/src/app/settings/appearance-settings.tsx b/apps/desktop/src/app/settings/appearance-settings.tsx
+index 1f4489d647..5acd18c856 100644
 --- a/apps/desktop/src/app/settings/appearance-settings.tsx
 +++ b/apps/desktop/src/app/settings/appearance-settings.tsx
 @@ -1,3 +1,5 @@
@@ -304,29 +446,77 @@
 +import { isBrowserHostedDesktop } from '@/lib/platform'
  import { useStore } from '@nanostores/react'
  import { useQuery } from '@tanstack/react-query'
- import { useEffect, useState } from 'react'
-@@ -426,6 +428,7 @@
-   const titlebarAppActionsSide = useStore($titlebarAppActionsSide)
-   const zoomPercent = useStore($zoomPercent)
-   const chatTextScale = useStore($chatTextScale)
+ import { type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
+@@ -1125,6 +1127,7 @@ function LinkPreviewsRow({ copy }: RowProps) {
+   const { t } = useI18n()
+   const a = t.settings.appearance
+   const labels = usePortalShell() ? a.redesign : a
 +  const deployment = useExternalPolicy()
    const embedMode = useStore($embedMode)
    const embedAllowed = useStore($embedAllowed)
-   const composerPopoutGesturesEnabled = useStore($composerPopoutGesturesEnabled)
-@@ -1060,7 +1063,12 @@
-             />
-           )}
-
--          {show('chat-display') && (
-+          {show('chat-display') && isBrowserHostedDesktop() && <ListRow
-+            title="External content deployment policy"
-+            description={(deployment?.error || deployment?.mode || 'unavailable') + '. Private image approval never permits browser-native loading. Unsupported content opens externally.'}
-+            action={<ImagePermissions />}
-+          />}
-+          {show('chat-display') && (!isBrowserHostedDesktop() || deployment?.mode === 'browser_native') && (
-             <ListRow
-               action={
-                 <SegmentedControl
+ 
+@@ -1135,26 +1138,40 @@ function LinkPreviewsRow({ copy }: RowProps) {
+   ] as const satisfies readonly { id: EmbedMode; label: string }[]
+ 
+   return (
+-    <ListRow
+-      action={
+-        <SegmentedControl
+-          onChange={id => {
+-            triggerHaptic('selection')
+-            setEmbedMode(id)
+-          }}
+-          options={options}
+-          value={embedMode}
++    <>
++      {isBrowserHostedDesktop() && (
++        <ListRow
++          action={<ImagePermissions />}
++          description={
++            (deployment?.error || deployment?.mode || 'unavailable') +
++            '. Private image approval never permits browser-native loading. Unsupported content opens externally.'
++          }
++          title="External content deployment policy"
+         />
+-      }
+-      below={
+-        embedAllowed.length > 0 && (
+-          <RowFootnoteAction onClick={clearEmbedAllowed}>{a.embedsReset(embedAllowed.length)}</RowFootnoteAction>
+-        )
+-      }
+-      description={copy?.[1] ?? a.embedsDesc}
+-      id={settingElementId(ids.embeds)}
+-      title={copy?.[0] ?? labels.embedsTitle}
+-    />
++      )}
++      {(!isBrowserHostedDesktop() || deployment?.mode === 'browser_native') && (
++        <ListRow
++          action={
++            <SegmentedControl
++              onChange={id => {
++                triggerHaptic('selection')
++                setEmbedMode(id)
++              }}
++              options={options}
++              value={embedMode}
++            />
++          }
++          below={
++            embedAllowed.length > 0 && (
++              <RowFootnoteAction onClick={clearEmbedAllowed}>{a.embedsReset(embedAllowed.length)}</RowFootnoteAction>
++            )
++          }
++          description={copy?.[1] ?? a.embedsDesc}
++          id={settingElementId(ids.embeds)}
++          title={copy?.[0] ?? labels.embedsTitle}
++        />
++      )}
++    </>
+   )
+ }
+ 
+diff --git a/apps/desktop/src/app/settings/billing/tier-art.tsx b/apps/desktop/src/app/settings/billing/tier-art.tsx
+index 9d34a048a8..127b2a1335 100644
 --- a/apps/desktop/src/app/settings/billing/tier-art.tsx
 +++ b/apps/desktop/src/app/settings/billing/tier-art.tsx
 @@ -1,3 +1,4 @@
@@ -334,7 +524,7 @@
  import automationArt from '@/assets/tiers/feature-automation.webp'
  import connectArt from '@/assets/tiers/feature-connect.webp'
  import memoryArt from '@/assets/tiers/feature-memory.webp'
-@@ -59,7 +60,7 @@
+@@ -59,7 +60,7 @@ export function TierArt({ className, name, size = 40 }: { className?: string; na
        className={cn('relative shrink-0 overflow-hidden rounded-md', className)}
        style={{ background: NOUS_BLUE, height: size, width: size }}
      >
@@ -343,31 +533,17 @@
          alt=""
          className={cn('pointer-events-none absolute inset-0 size-full max-w-none object-cover', BLEND_CLASS[art.blend])}
          src={art.src}
---- a/apps/desktop/src/app/shell/model-menu-row-decorations.tsx
-+++ b/apps/desktop/src/app/shell/model-menu-row-decorations.tsx
-@@ -1,3 +1,4 @@
-+import { PrivateImage } from '@/components/ui/private-content'
- import { isValidElement, type ReactElement, type ReactNode, useMemo } from 'react'
-
- import { ErrorBoundary } from '@/components/error-boundary'
-@@ -32,7 +33,7 @@
-   /** Plain text chip after core's own chips (`$3/M`, `NEW`). */
-   badge?: string
-   /** Leading mark drawn in a fixed 1rem box before the name: an element
--   *  (`<img>`, `<svg>`, a component) or short text (an emoji, a monogram). */
-+   *  (`<PrivateImage>`, `<svg>`, a component) or short text (an emoji, a monogram). */
-   icon?: ReactNode
- }
-
+diff --git a/apps/desktop/src/components/Backdrop.tsx b/apps/desktop/src/components/Backdrop.tsx
+index 342f3d9169..6b235a2181 100644
 --- a/apps/desktop/src/components/Backdrop.tsx
 +++ b/apps/desktop/src/components/Backdrop.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateImage } from '@/components/ui/private-content'
  import { useStore } from '@nanostores/react'
-
+ 
  import { $backdrop } from '@/store/backdrop'
-@@ -13,7 +14,7 @@
-
+@@ -13,7 +14,7 @@ export function Backdrop() {
+ 
    return (
      <div aria-hidden className="pointer-events-none absolute inset-0 z-2 opacity-[0.025] mix-blend-difference">
 -      <img
@@ -375,34 +551,19 @@
          alt=""
          className="h-[160dvh] w-auto min-w-dvw object-cover object-left-top [filter:invert(var(--backdrop-invert-mul,1))]"
          fetchPriority="low"
---- a/apps/desktop/src/components/assistant-ui/directive-text.tsx
-+++ b/apps/desktop/src/components/assistant-ui/directive-text.tsx
-@@ -1,4 +1,6 @@
- 'use client'
-+
-+import { PrivateImage } from '@/components/ui/private-content'
-
- import type { Unstable_DirectiveFormatter, Unstable_DirectiveSegment, Unstable_TriggerItem } from '@assistant-ui/core'
- import type { TextMessagePartComponent, TextMessagePartProps } from '@assistant-ui/react'
-@@ -442,7 +444,7 @@
-         }
-
-         // Full resolution powers the click-to-zoom lightbox and Save; the inline
--        // <img> gets a bounded thumbnail so a turn full of screenshots does not
-+        // <PrivateImage> gets a bounded thumbnail so a turn full of screenshots does not
-         // hand Chromium multi-MB paint sources.
-         setZoomSrc(url)
-         const thumbnail = await downscaleDataUrlForPreview(url)
+diff --git a/apps/desktop/src/components/assistant-ui/embeds/frame-embed.tsx b/apps/desktop/src/components/assistant-ui/embeds/frame-embed.tsx
+index 7d99c0dd7a..e114510514 100644
 --- a/apps/desktop/src/components/assistant-ui/embeds/frame-embed.tsx
 +++ b/apps/desktop/src/components/assistant-ui/embeds/frame-embed.tsx
-@@ -1,4 +1,6 @@
+@@ -1,5 +1,7 @@
  'use client'
-+
+ 
 +import { PrivateFrame } from '@/components/ui/private-content'
-
++
  import { type CSSProperties } from 'react'
-
-@@ -25,7 +27,7 @@
+ 
+ import type { FrameEmbed } from './providers/types'
+@@ -25,7 +27,7 @@ export default function FrameEmbedRenderer({ descriptor }: { descriptor: FrameEm
    if (isMap) {
      return (
        <div className="relative w-full overflow-hidden" style={style}>
@@ -411,25 +572,28 @@
            allow={ALLOW}
            className="absolute inset-0 size-full border-0 bg-transparent"
            loading="lazy"
-@@ -40,7 +42,7 @@
+@@ -40,7 +42,7 @@ export default function FrameEmbedRenderer({ descriptor }: { descriptor: FrameEm
    }
-
+ 
    return (
 -    <iframe
 +    <PrivateFrame
        allow={ALLOW}
        allowFullScreen
        className="block w-full border-0 bg-transparent"
+diff --git a/apps/desktop/src/components/assistant-ui/embeds/listing-embed.tsx b/apps/desktop/src/components/assistant-ui/embeds/listing-embed.tsx
+index 23a69a5a5c..3f6bf959fd 100644
 --- a/apps/desktop/src/components/assistant-ui/embeds/listing-embed.tsx
 +++ b/apps/desktop/src/components/assistant-ui/embeds/listing-embed.tsx
-@@ -1,4 +1,6 @@
+@@ -1,5 +1,7 @@
  'use client'
-+
+ 
 +import { PrivateImage } from '@/components/ui/private-content'
-
- import { useEffect, useState } from 'react'
-
-@@ -238,7 +240,7 @@
++
+ import { useState } from 'react'
+ 
+ import { WIDGET_SHELL_CLASS } from '@/components/chat/widget-shell'
+@@ -230,7 +232,7 @@ function GalleryTile({
          onClick={onOpen}
          type="button"
        >
@@ -438,34 +602,37 @@
            alt={address}
            className="size-full object-cover transition-opacity hover:opacity-90"
            loading="lazy"
+diff --git a/apps/desktop/src/components/assistant-ui/embeds/mermaid-embed.tsx b/apps/desktop/src/components/assistant-ui/embeds/mermaid-embed.tsx
+index 6ad9c6fea5..28fd2fbb35 100644
 --- a/apps/desktop/src/components/assistant-ui/embeds/mermaid-embed.tsx
 +++ b/apps/desktop/src/components/assistant-ui/embeds/mermaid-embed.tsx
-@@ -1,4 +1,6 @@
+@@ -1,5 +1,7 @@
  'use client'
-+
+ 
 +import { PrivateImage } from '@/components/ui/private-content'
-
++
  import { useStore } from '@nanostores/react'
  import katex from 'katex'
-@@ -20,7 +22,7 @@
+ import { atom, onMount } from 'nanostores'
+@@ -20,7 +22,7 @@ import type { RichFenceProps } from './types'
  const loadPele = createRetryableLoader(() => import('pele/lazy'))
-
+ 
  // Pele colors a diagram through `--pele-*` custom properties. The SVG is shown
 -// as an <img>: its own document, with no scripts and no access to the app's
 +// as an <PrivateImage>: its own document, with no scripts and no access to the app's
  // CSS. So the app's tokens are resolved to concrete colors here and written
  // onto the SVG root. These are the `--dt-*` tokens: Tailwind's `--color-*`
  // names are `@theme inline`, so they never exist as runtime properties.
-@@ -103,7 +105,7 @@
+@@ -103,7 +105,7 @@ function withPalette(svg: string, vars: string): string {
  }
-
+ 
  // Pele leaves typesetting $$TeX$$ labels to the host. KaTeX's MathML output
 -// needs no stylesheet or webfonts, so it draws inside the isolated <img> SVG
 +// needs no stylesheet or webfonts, so it draws inside the isolated <PrivateImage> SVG
  // and in the PNG copy alike (Chromium renders MathML natively), as mermaid's
  // did. Pele sizes each label from the measurement below. It is taken in a
  // shadow root, which the app stylesheet can't reach (it enlarges KaTeX's
-@@ -254,11 +256,11 @@
+@@ -254,11 +256,11 @@ export default function MermaidRenderer({ code, streaming }: RichFenceProps) {
        label="Open diagram"
        onCopy={() => copySvgAsPng(svg)}
        overlay={
@@ -479,16 +646,19 @@
        </div>
      </Zoomable>
    )
+diff --git a/apps/desktop/src/components/assistant-ui/embeds/social-embed.tsx b/apps/desktop/src/components/assistant-ui/embeds/social-embed.tsx
+index 0acbb4bdb3..d3581f631a 100644
 --- a/apps/desktop/src/components/assistant-ui/embeds/social-embed.tsx
 +++ b/apps/desktop/src/components/assistant-ui/embeds/social-embed.tsx
-@@ -1,4 +1,6 @@
+@@ -1,5 +1,7 @@
  'use client'
-+
+ 
 +import { PrivateFrame } from '@/components/ui/private-content'
-
++
  import { useEffect, useMemo, useRef, useState } from 'react'
-
-@@ -102,7 +104,7 @@
+ 
+ import { EMBED_DEFAULT_H } from './embed-size'
+@@ -102,7 +104,7 @@ export default function SocialEmbedRenderer({ descriptor }: { descriptor: EmbedD
    // Canvas behind it. The embed pages resolve to `light`, so the iframe is
    // forced to `light` to match; theme=dark still gives the dark tweet card.
    return (
@@ -497,60 +667,70 @@
        allowFullScreen
        className="block w-full border-0 bg-transparent"
        loading="lazy"
+diff --git a/apps/desktop/src/components/assistant-ui/embeds/spotify-embed.tsx b/apps/desktop/src/components/assistant-ui/embeds/spotify-embed.tsx
+index 3c722f1b3e..406fe9fa96 100644
 --- a/apps/desktop/src/components/assistant-ui/embeds/spotify-embed.tsx
 +++ b/apps/desktop/src/components/assistant-ui/embeds/spotify-embed.tsx
-@@ -1,4 +1,6 @@
+@@ -1,5 +1,7 @@
  'use client'
-+
+ 
 +import { PrivateFrame } from '@/components/ui/private-content'
-
++
  import { type CSSProperties, useMemo } from 'react'
-
-@@ -33,7 +35,7 @@
+ 
+ import type { FrameEmbed } from './providers/types'
+@@ -33,7 +35,7 @@ export default function SpotifyEmbedRenderer({ descriptor }: { descriptor: Frame
    }
-
+ 
    return (
 -    <iframe
 +    <PrivateFrame
        allow={ALLOW}
        className="block w-full border-0 bg-transparent"
        loading="lazy"
+diff --git a/apps/desktop/src/components/assistant-ui/embeds/url-embed.tsx b/apps/desktop/src/components/assistant-ui/embeds/url-embed.tsx
+index a4e5267c7e..3626bb6312 100644
 --- a/apps/desktop/src/components/assistant-ui/embeds/url-embed.tsx
 +++ b/apps/desktop/src/components/assistant-ui/embeds/url-embed.tsx
-@@ -1,4 +1,7 @@
+@@ -1,5 +1,8 @@
  'use client'
-+
+ 
 +import { ExternalFallback, useExternalPolicy } from '@/components/ui/private-content'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
-
++
  import { useStore } from '@nanostores/react'
  import { type CSSProperties, lazy, Suspense, useState } from 'react'
-@@ -45,9 +48,14 @@
+ 
+@@ -45,10 +48,15 @@ function LazyRenderer({ descriptor }: { descriptor: EmbedDescriptor }) {
  }
-
+ 
  export function UrlEmbed({ descriptor }: { descriptor: EmbedDescriptor }) {
 +  const deployment = useExternalPolicy()
    const mode = useStore($embedMode)
    const allowed = useStore($embedAllowed)
    const [loaded, setLoaded] = useState(false)
-+
+ 
 +  if (isBrowserHostedDesktop() && deployment?.mode !== 'browser_native') {
 +    return <ExternalFallback src={descriptor.sourceUrl} reason="Social and interactive players are unavailable in private modes." />
 +  }
-
++
    // Privacy gate: don't reach out to the provider until consented. `off` keeps
    // it a plain link; otherwise the placeholder shows until "Load" (this embed)
+   // or "Always allow" / global `always` permits the fetch. The URL is the plain
+diff --git a/apps/desktop/src/components/assistant-ui/embeds/youtube-embed.tsx b/apps/desktop/src/components/assistant-ui/embeds/youtube-embed.tsx
+index d1c7a80ab5..dca47e225c 100644
 --- a/apps/desktop/src/components/assistant-ui/embeds/youtube-embed.tsx
 +++ b/apps/desktop/src/components/assistant-ui/embeds/youtube-embed.tsx
-@@ -1,4 +1,6 @@
+@@ -1,5 +1,7 @@
  'use client'
-+
+ 
 +import { PrivateFrame } from '@/components/ui/private-content'
-
++
  import { useEffect, useMemo, useState } from 'react'
-
-@@ -72,7 +74,7 @@
-
+ 
+ import type { FrameEmbed } from './providers/types'
+@@ -72,7 +74,7 @@ export default function YouTubeEmbedRenderer({ descriptor }: { descriptor: Frame
+ 
    // Width is capped to the ratio by UrlEmbed, so aspect-video sizes height ≤ cap.
    return (
 -    <iframe
@@ -558,52 +738,26 @@
        allow={YOUTUBE_ALLOW}
        allowFullScreen
        className="block aspect-video w-full border-0 bg-transparent"
---- a/apps/desktop/src/components/assistant-ui/markdown-text.tsx
-+++ b/apps/desktop/src/components/assistant-ui/markdown-text.tsx
-@@ -1,4 +1,6 @@
- 'use client'
-+
-+import { PrivateAudio, PrivateImage, PrivateVideo } from '@/components/ui/private-content'
-
- import { TextMessagePartProvider, useMessagePartText } from '@assistant-ui/react'
- import {
-@@ -188,7 +190,7 @@
-     return (
-       <span className="my-3 block max-w-md rounded-xl border border-(--ui-stroke-tertiary) bg-muted/35 p-3">
-         <span className="mb-2 block truncate text-xs font-medium text-muted-foreground">{name}</span>
--        <audio
-+        <PrivateAudio
-           className="block w-full"
-           controls
-           onError={onError}
-@@ -407,9 +409,9 @@
- }
-
- // Generated/inline media often arrives as image markdown — `![clip](clip.mp4)`.
--// A raw <img> with a video/audio source renders a broken-image icon (the file is
-+// A raw <PrivateImage> with a video/audio source renders a broken-image icon (the file is
- // valid, the browser just can't paint it as an image), so route those sources to
--// MediaAttachment, which picks the right <video>/<audio> element (streaming
-+// MediaAttachment, which picks the right <PrivateVideo>/<PrivateAudio> element (streaming
- // protocol + open-externally fallback) by media kind. Detection is
- // extension-based via mediaKind(); an extension-less/data/blob video URL still
- // resolves to 'file' and falls through to the image path as before.
+diff --git a/apps/desktop/src/components/assistant-ui/thread/agent-delivery.tsx b/apps/desktop/src/components/assistant-ui/thread/agent-delivery.tsx
+index 2996700952..508c107e54 100644
 --- a/apps/desktop/src/components/assistant-ui/thread/agent-delivery.tsx
 +++ b/apps/desktop/src/components/assistant-ui/thread/agent-delivery.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateImage } from '@/components/ui/private-content'
  import { type ToolCallMessagePartProps } from '@assistant-ui/react'
  import { type FC, useEffect, useState } from 'react'
-
-@@ -139,7 +140,7 @@
+ 
+@@ -139,7 +140,7 @@ const AgentGlyph: FC<{ handle: string }> = ({ handle }) => {
    }, [handle])
-
+ 
    return avatar ? (
 -    <img alt="" aria-hidden className="size-4 shrink-0 rounded-full object-cover" src={avatar} />
 +    <PrivateImage alt="" aria-hidden className="size-4 shrink-0 rounded-full object-cover" src={avatar} />
    ) : (
      <span aria-hidden className="text-[0.8125rem] leading-none">
        🤖
+diff --git a/apps/desktop/src/components/assistant-ui/thread/user-message.tsx b/apps/desktop/src/components/assistant-ui/thread/user-message.tsx
+index 37c72d9cdb..1a626d3ef9 100644
 --- a/apps/desktop/src/components/assistant-ui/thread/user-message.tsx
 +++ b/apps/desktop/src/components/assistant-ui/thread/user-message.tsx
 @@ -1,3 +1,4 @@
@@ -611,7 +765,7 @@
  import { ActionBarPrimitive, BranchPickerPrimitive, MessagePrimitive, useAuiState } from '@assistant-ui/react'
  import { useStore } from '@nanostores/react'
  import { type FC, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-@@ -214,7 +215,7 @@
+@@ -231,7 +232,7 @@ const AgentMessageNote: FC<{ text: string }> = ({ text }) => {
      >
        <span className="flex items-center justify-center gap-1.5">
          {avatar ? (
@@ -620,15 +774,17 @@
          ) : (
            <span aria-hidden className="text-[0.8125rem] leading-none">
              🤖
+diff --git a/apps/desktop/src/components/brand-mark.tsx b/apps/desktop/src/components/brand-mark.tsx
+index fb71b33b88..160a01456b 100644
 --- a/apps/desktop/src/components/brand-mark.tsx
 +++ b/apps/desktop/src/components/brand-mark.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateImage } from '@/components/ui/private-content'
  import { cn } from '@/lib/utils'
  import { useTheme } from '@/themes'
-
-@@ -15,7 +16,7 @@
-
+ 
+@@ -15,7 +16,7 @@ export function BrandMark({ className, ...props }: React.ComponentProps<'span'>)
+ 
    return (
      <span className={cn('inline-flex size-14 shrink-0 items-center justify-center', className)} {...props}>
 -      <img alt="" className="size-full object-contain" src={assetPath(dark ? 'nous-girl-dark.png' : 'nous-girl.png')} />
@@ -636,27 +792,30 @@
      </span>
    )
  }
+diff --git a/apps/desktop/src/components/chat/generated-image-result.tsx b/apps/desktop/src/components/chat/generated-image-result.tsx
+index 06f3f8e15f..cd0e283bc3 100644
 --- a/apps/desktop/src/components/chat/generated-image-result.tsx
 +++ b/apps/desktop/src/components/chat/generated-image-result.tsx
-@@ -1,4 +1,8 @@
+@@ -1,5 +1,9 @@
  'use client'
-+
+ 
 +import { isBrowserHostedDesktop } from '@/lib/platform'
 +
 +import { PrivateImage } from '@/components/ui/private-content'
-
++
  import { useStore } from '@nanostores/react'
  import { type FC, useState } from 'react'
-@@ -71,6 +75,8 @@
+ 
+@@ -71,6 +75,8 @@ export const GeneratedImage: FC<{ aspectRatio?: string; result?: unknown }> = ({
      preservePendingFrame: true
    })
-
+ 
 +  const browser = isBrowserHostedDesktop()
 +  const ImageOpener = browser ? 'span' : 'button'
    const { src, loaded, failed } = media
    const [canvasGone, setCanvasGone] = useState<string | null>(null)
    const [lightboxOpen, setLightboxOpen] = useState<string | null>(null)
-@@ -137,13 +143,15 @@
+@@ -137,13 +143,15 @@ export const GeneratedImage: FC<{ aspectRatio?: string; result?: unknown }> = ({
            </div>
          )}
          {src && (
@@ -676,7 +835,7 @@
                alt="Generated image"
                className={cn(
                  'absolute inset-0 size-full object-contain opacity-0 transition-opacity duration-500 ease-out',
-@@ -154,7 +162,7 @@
+@@ -154,7 +162,7 @@ export const GeneratedImage: FC<{ aspectRatio?: string; result?: unknown }> = ({
                onLoad={event => media.onLoad(event.currentTarget)}
                src={src}
              />
@@ -685,14 +844,34 @@
          )}
          {loaded && src && (
            <ImageActionButton className="group-hover/image:opacity-100" copy={copy} onClick={download} saving={saving} />
+diff --git a/apps/desktop/src/components/chat/media-attachment.tsx b/apps/desktop/src/components/chat/media-attachment.tsx
+index 78b5b3152f..5b2f09464a 100644
+--- a/apps/desktop/src/components/chat/media-attachment.tsx
++++ b/apps/desktop/src/components/chat/media-attachment.tsx
+@@ -1,3 +1,4 @@
++import { PrivateAudio } from '@/components/ui/private-content'
+ import { useStore } from '@nanostores/react'
+ import { useState } from 'react'
+ 
+@@ -87,7 +88,7 @@ export function MediaPlaybackAttachment({ path }: { path: string }) {
+     return (
+       <span className="my-3 block max-w-md rounded-xl border border-(--ui-stroke-tertiary) bg-muted/35 p-3">
+         <span className="mb-2 block truncate text-xs font-medium text-muted-foreground">{name}</span>
+-        <audio
++        <PrivateAudio
+           className="block w-full"
+           controls
+           onError={onError}
+diff --git a/apps/desktop/src/components/chat/transcript-video.tsx b/apps/desktop/src/components/chat/transcript-video.tsx
+index 7ba3f76dd1..0004815e9a 100644
 --- a/apps/desktop/src/components/chat/transcript-video.tsx
 +++ b/apps/desktop/src/components/chat/transcript-video.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateVideo } from '@/components/ui/private-content'
  import { useStore } from '@nanostores/react'
  import { type ComponentProps, useCallback, useEffect, useRef } from 'react'
-
-@@ -6,7 +7,7 @@
+ 
+@@ -6,7 +7,7 @@ import { $videoPlaybackSpeed, setVideoPlaybackSpeed } from '@/store/video-playba
  // Playback position per source, remembered across remounts. Transcript rows
  // legitimately unmount while a turn streams (the render-budget slice recycles
  // older rows; the streaming markdown re-parse re-mounts AST leaves), and a
@@ -701,34 +880,37 @@
  // (#123018). Process-memory only: the map deliberately holds a bounded number
  // of recent sources and is dropped on reload.
  const MAX_REMEMBERED_SOURCES = 24
-@@ -33,7 +34,7 @@
+@@ -33,7 +34,7 @@ export function recallVideoPosition(src: string): { paused: boolean; time: numbe
    return rememberedPositions.get(src)
  }
-
+ 
 -// A transcript <video> that remembers the playback rate. The native controls'
 +// A transcript <PrivateVideo> that remembers the playback rate. The native controls'
  // rate menu is the only speed UI; picking a rate there persists it as the
  // device-level preference every later player (and other open windows) starts
  // from. Ported from block/buzz#7336.
-@@ -105,5 +106,5 @@
+@@ -105,5 +106,5 @@ export function TranscriptVideo(props: ComponentProps<'video'>) {
    }, [])
-
+ 
    // iPhone otherwise takes a transcript clip fullscreen when playback starts.
 -  return <video onRateChange={onRateChange} playsInline ref={videoRef} {...props} preload={props.preload ?? 'none'} />
 +  return <PrivateVideo onRateChange={onRateChange} playsInline ref={videoRef} {...props} preload={props.preload ?? 'none'} />
  }
+diff --git a/apps/desktop/src/components/chat/zoomable-image.tsx b/apps/desktop/src/components/chat/zoomable-image.tsx
+index c8506d0f1d..2a22d175e4 100644
 --- a/apps/desktop/src/components/chat/zoomable-image.tsx
 +++ b/apps/desktop/src/components/chat/zoomable-image.tsx
-@@ -1,4 +1,8 @@
+@@ -1,5 +1,9 @@
  'use client'
-+
+ 
 +import { isBrowserHostedDesktop } from '@/lib/platform'
 +
 +import { PrivateImage } from '@/components/ui/private-content'
-
++
  import { useStore } from '@nanostores/react'
- import { type ComponentProps, useEffect, useRef } from 'react'
-@@ -17,7 +21,7 @@
+ import { type ComponentProps, type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
+ 
+@@ -24,7 +28,7 @@ export interface ZoomableImageProps extends ComponentProps<'img'> {
    containerClassName?: string
    slot?: string
    /** Full-resolution source for the lightbox and download. When set, the inline
@@ -737,7 +919,7 @@
     * zoom view and Save action use the original — so a click-to-zoom shows real
     * detail instead of an upscaled thumbnail. Defaults to `src`. */
    zoomSrc?: string
-@@ -45,6 +49,8 @@
+@@ -59,6 +63,8 @@ export function ZoomableImage({
    const copy = t.desktop
    // The lightbox and Save action prefer the full-resolution source; the inline
    // thumbnail (`src`) stays the cheap paint.
@@ -746,9 +928,18 @@
    const fullSrc = zoomSrc || src || ''
    const { download, saving } = useImageDownload(fullSrc)
    // The open flag lives in a store keyed by source identity, not local state:
-@@ -63,18 +69,20 @@
-         className={cn('group/image relative inline-block max-w-full align-top', containerClassName)}
-         data-slot={slot ?? 'aui_zoomable-image'}
+@@ -71,7 +77,7 @@ export function ZoomableImage({
+   const lightboxOpen = openSrc !== null && openSrc === fullSrc
+   const canOpen = Boolean(src)
+   const anchorRef = useRef<HTMLSpanElement>(null)
+-  const thumbnailRef = useRef<HTMLButtonElement>(null)
++  const thumbnailRef = useRef<HTMLElement>(null)
+   // Neighbours are read from the DOM when this image's lightbox opens: an
+   // image inside a gallery container (a plugin's screenshots) steps through
+   // its siblings; any other image has none.
+@@ -97,19 +103,33 @@ export function ZoomableImage({
+         ref={anchorRef}
+         {...(src ? { [LIGHTBOX_SRC_ATTR]: fullSrc } : {})}
        >
 -        <button
 +        <ImageOpener
@@ -759,29 +950,45 @@
            )}
 -          disabled={!canOpen}
 -          onClick={() => canOpen && openTranscriptLightbox(fullSrc)}
+-          ref={thumbnailRef}
 -          type="button"
 +          disabled={browser ? undefined : !canOpen}
 +          onClick={event => canOpen && (!browser || event.target instanceof HTMLImageElement) && openTranscriptLightbox(fullSrc)}
-+          type={browser ? undefined : "button"}
++          ref={thumbnailRef as never}
++          type={browser ? undefined : 'button'}
          >
 -          <img alt={alt ?? ''} className={className} src={src} {...props} />
 -        </button>
-+          <PrivateImage role={browser ? "button" : undefined} tabIndex={browser && canOpen ? 0 : undefined}
++          <PrivateImage
++            role={browser ? 'button' : undefined}
++            tabIndex={browser && canOpen ? 0 : undefined}
 +            aria-label={browser ? copy.openImage : undefined}
-+            onKeyDown={event => { if (browser && canOpen && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); openTranscriptLightbox(fullSrc) } }} alt={alt ?? ''} className={className} src={src} {...props} />
++            onKeyDown={event => {
++              if (browser && canOpen && (event.key === 'Enter' || event.key === ' ')) {
++                event.preventDefault()
++                openTranscriptLightbox(fullSrc)
++              }
++            }}
++            alt={alt ?? ''}
++            className={className}
++            src={src}
++            {...props}
++          />
 +        </ImageOpener>
          {src && (
            <ImageActionButton className="group-hover/image:opacity-100" copy={copy} onClick={download} saving={saving} />
          )}
-@@ -206,7 +214,7 @@
-         showCloseButton={false}
-       >
-         <div className="group/lightbox relative inline-block">
+@@ -285,7 +305,7 @@ export function ImageLightbox({
+           style={{ cursor, touchAction: 'none' }}
+           {...stageProps}
+         >
 -          <img
 +          <PrivateImage
              alt={alt ?? ''}
              className={cn(
-               'block max-h-[calc(100vh-12rem)] max-w-[calc(100vw-12rem)] select-none rounded-lg object-contain shadow-2xl',
+               'block max-h-[calc(100vh-5rem)] max-w-[calc(100vw-2rem)] select-none rounded-lg object-contain shadow-2xl sm:max-h-[calc(100vh-12rem)] sm:max-w-[calc(100vw-12rem)]',
+diff --git a/apps/desktop/src/components/onboarding/providers.tsx b/apps/desktop/src/components/onboarding/providers.tsx
+index 6694ea1534..215f4b1aea 100644
 --- a/apps/desktop/src/components/onboarding/providers.tsx
 +++ b/apps/desktop/src/components/onboarding/providers.tsx
 @@ -1,3 +1,4 @@
@@ -789,7 +996,7 @@
  import { RowButton } from '@/components/ui/row-button'
  import { useI18n } from '@/i18n'
  import { Check, ChevronRight, Terminal } from '@/lib/icons'
-@@ -45,7 +46,7 @@
+@@ -45,7 +46,7 @@ export function FeaturedProviderRow({
        <span aria-hidden className="arc-border arc-reverse arc-nous" />
        <div className="min-w-0">
          <div className="flex items-center gap-2">
@@ -798,15 +1005,17 @@
            <span className="text-[length:var(--conversation-text-font-size)] font-semibold">
              {freeTier ? t.freeTier.providerRowTitle : providerTitle(provider)}
            </span>
+diff --git a/apps/desktop/src/components/pet/pet-thumb.tsx b/apps/desktop/src/components/pet/pet-thumb.tsx
+index 088514c080..eba427bc29 100644
 --- a/apps/desktop/src/components/pet/pet-thumb.tsx
 +++ b/apps/desktop/src/components/pet/pet-thumb.tsx
 @@ -1,3 +1,5 @@
 +import { isBrowserHostedDesktop } from '@/lib/platform'
 +import { PrivateImage } from '@/components/ui/private-content'
  import { useEffect, useRef, useState } from 'react'
-
+ 
  import { PawPrint } from '@/lib/icons'
-@@ -11,7 +13,7 @@
+@@ -11,7 +13,7 @@ export type PetThumbLoader = (slug: string, url?: string) => Promise<string | nu
  /**
   * Idle-frame preview for one pet. The backend crops + caches the frame and
   * returns it as a same-origin data URI (`pet.thumb`), which dodges the renderer
@@ -815,24 +1024,24 @@
   */
  export function PetThumb({
    slug,
-@@ -32,6 +34,7 @@
+@@ -32,6 +34,7 @@ export function PetThumb({
    const height = Math.round((size * 208) / 192)
-
+ 
    useEffect(() => {
 +    if (isBrowserHostedDesktop()) return
      const el = boxRef.current
-
+ 
      if (!el || src) {
-@@ -57,6 +60,8 @@
+@@ -57,6 +60,8 @@ export function PetThumb({
      return () => observer.disconnect()
    }, [slug, url, src, load])
-
+ 
 +  if (isBrowserHostedDesktop() && url) return <PrivateImage src={url} alt={alt} style={{width:size,height}} />
 +
    return (
      <span
        className="grid shrink-0 place-items-center overflow-hidden rounded-md bg-(--ui-bg-tertiary) text-(--ui-text-tertiary)"
-@@ -64,7 +69,7 @@
+@@ -64,7 +69,7 @@ export function PetThumb({
        style={{ height, width: size }}
      >
        {src ? (
@@ -841,14 +1050,34 @@
            alt={alt}
            aria-hidden
            className="pointer-events-none size-full object-contain"
+diff --git a/apps/desktop/src/components/ui/agent-orb.tsx b/apps/desktop/src/components/ui/agent-orb.tsx
+index 4dd141ed65..755adeab61 100644
+--- a/apps/desktop/src/components/ui/agent-orb.tsx
++++ b/apps/desktop/src/components/ui/agent-orb.tsx
+@@ -1,3 +1,4 @@
++import { PrivateImage } from '@/components/ui/private-content'
+ import './agent-orb.css'
+ 
+ import { useStore } from '@nanostores/react'
+@@ -82,7 +83,7 @@ export function AgentOrb({
+       style={style}
+     >
+       {resolved.image ? (
+-        <img alt="" className="portal-agent-orb-photo" src={resolved.image} />
++        <PrivateImage alt="" className="portal-agent-orb-photo" src={resolved.image} />
+       ) : (
+         <>
+           <span
+diff --git a/apps/desktop/src/components/ui/connector-logo.tsx b/apps/desktop/src/components/ui/connector-logo.tsx
+index 8a9506cd50..b2aa7ffbfc 100644
 --- a/apps/desktop/src/components/ui/connector-logo.tsx
 +++ b/apps/desktop/src/components/ui/connector-logo.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateImage } from '@/components/ui/private-content'
  import { brandFor } from '@/lib/mcp-brands'
  import { cn } from '@/lib/utils'
-
-@@ -84,7 +85,7 @@
+ 
+@@ -84,7 +85,7 @@ export function ConnectorLogo({ className, connector }: { className?: string; co
        title={connector.title}
      >
        {icon ? (
@@ -857,14 +1086,16 @@
        ) : site ? (
          <Favicon fallback={monogramFor(label)} url={site} />
        ) : undefined}
+diff --git a/apps/desktop/src/components/ui/favicon.tsx b/apps/desktop/src/components/ui/favicon.tsx
+index f59cd4f7e1..869ac3dc7c 100644
 --- a/apps/desktop/src/components/ui/favicon.tsx
 +++ b/apps/desktop/src/components/ui/favicon.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateImage } from '@/components/ui/private-content'
  import { type ReactNode, useEffect, useState } from 'react'
-
+ 
  import { Loader2 } from '@/lib/icons'
-@@ -78,7 +79,7 @@
+@@ -78,7 +79,7 @@ export function Favicon({
    return (
      <span className={cn('inline-grid size-full place-items-center', className)} title={title}>
        {icon ? (
@@ -873,50 +1104,69 @@
        ) : pending ? (
          <Loader2 aria-hidden className="h-1/2 w-1/2 animate-spin opacity-60" />
        ) : (
+diff --git a/apps/desktop/src/components/ui/preview-document-frame.tsx b/apps/desktop/src/components/ui/preview-document-frame.tsx
+index 7a477ab7a3..45d68a21cb 100644
 --- a/apps/desktop/src/components/ui/preview-document-frame.tsx
 +++ b/apps/desktop/src/components/ui/preview-document-frame.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateFrame } from '@/components/ui/private-content'
  import { type IframeHTMLAttributes, useCallback, useEffect, useRef } from 'react'
-
+ 
  import { browserBootstrap, endpointUrl } from '@/lib/browser-transport'
-@@ -23,9 +24,9 @@
+@@ -23,9 +24,9 @@ export function PreviewDocumentFrame({ srcDoc, sandbox, ...props }: PreviewDocum
    useEffect(send, [send])
-
+ 
    if (!browser) {
 -    return <iframe {...props} sandbox={sandbox} srcDoc={srcDoc} />
 +    return <PrivateFrame {...props} sandbox={sandbox} srcDoc={srcDoc} />
    }
-
+ 
 -  return <iframe {...props} onLoad={send} ref={frame}
 +  return <PrivateFrame {...props} onLoad={send} ref={frame}
      referrerPolicy="no-referrer" sandbox="allow-scripts" src={src} />
  }
+diff --git a/apps/desktop/src/components/ui/sandboxed-frame.tsx b/apps/desktop/src/components/ui/sandboxed-frame.tsx
+index cf28a4f65a..747674e2c7 100644
 --- a/apps/desktop/src/components/ui/sandboxed-frame.tsx
 +++ b/apps/desktop/src/components/ui/sandboxed-frame.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateFrame } from '@/components/ui/private-content'
  import type * as React from 'react'
  import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
-
-@@ -116,7 +117,7 @@
+ 
+@@ -116,7 +117,7 @@ export function SandboxedFrame({ className, onError, onLoad, ref, sandbox, src,
    }
-
+ 
    return (
 -    <iframe
 +    <PrivateFrame
        className={cn('size-full border-0 bg-transparent', className)}
        loading="lazy"
        onError={onError}
-@@ -267,7 +268,7 @@
+@@ -267,7 +268,7 @@ function BrowserGuestFrame({ className, html, onError, onLoad, ref, sandbox, sty
    )
-
+ 
    return (
 -    <iframe
 +    <PrivateFrame
        className={cn('size-full border-0 bg-transparent', className)}
        data-guest-shell=""
        loading="lazy"
+diff --git a/apps/desktop/src/global.d.ts b/apps/desktop/src/global.d.ts
+index e82375709b..77e593f873 100644
+--- a/apps/desktop/src/global.d.ts
++++ b/apps/desktop/src/global.d.ts
+@@ -419,7 +419,7 @@ declare global {
+         /** The chat the clip belongs to: its `/workspace` is that session's sandbox. */
+         sessionId?: string
+       }) => Promise<string>
+-      saveImageFromUrl: (url: string) => Promise<boolean>
++      saveImageFromUrl: (url: string, suggestedName?: string) => Promise<boolean>
+       /** Edit verb against the window's focused element (the custom context
+        *  menu's Cut/Copy/Paste/Select all). */
+       contextMenuEdit?: (command: 'copy' | 'cut' | 'paste' | 'selectAll') => Promise<void>
+diff --git a/apps/desktop/src/hooks/use-media-image.test.tsx b/apps/desktop/src/hooks/use-media-image.test.tsx
+index 7cf0bbce62..ff81dfe28d 100644
 --- a/apps/desktop/src/hooks/use-media-image.test.tsx
 +++ b/apps/desktop/src/hooks/use-media-image.test.tsx
 @@ -1,89 +1,13 @@
@@ -925,7 +1175,7 @@
 -
 +import { afterEach, expect, it, vi } from 'vitest'
  import { useMediaImage } from './use-media-image'
-
+ 
 -// useMediaImage's gateway-proxy retry (#74564): a direct inline https image
 -// that fails to load (client blocked from the CDN) is fetched once through
 -// the gateway's authenticated /api/media/proxy and swapped in as a data URL.
@@ -1018,24 +1268,26 @@
 +  expect(result.current.failed).toBe(true)
 +  expect(api).not.toHaveBeenCalled()
  })
+diff --git a/apps/desktop/src/hooks/use-media-image.ts b/apps/desktop/src/hooks/use-media-image.ts
+index 893da2a478..0405cebddd 100644
 --- a/apps/desktop/src/hooks/use-media-image.ts
 +++ b/apps/desktop/src/hooks/use-media-image.ts
 @@ -1,10 +1,9 @@
  import { useStore } from '@nanostores/react'
 -import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
 +import { type CSSProperties, useEffect, useMemo, useState } from 'react'
-
- import { useSessionView } from '@/app/chat/session-view'
+ 
  import { useComposerScope } from '@/app/chat/composer/scope'
+ import { useSessionView } from '@/app/chat/session-view'
  import {
 -  gatewayImageProxyDataUrl,
    getMediaImageDimensions,
    isInlineMediaSrc,
    isKnownBrokenMediaImage,
-@@ -80,33 +79,6 @@
+@@ -85,33 +84,6 @@ export function useMediaImage(
      setState(inheritsPendingFrame ? { ...next, frameStyle: state.frameStyle } : next)
    }
-
+ 
 -  // One proxy retry per inline https source (#74564): when the direct load
 -  // fails (client blocked from the image CDN), ask the gateway — which
 -  // generated the image and can reach the CDN — to fetch the bytes through
@@ -1065,18 +1317,114 @@
 -
    useEffect(() => {
      let cancelled = false
-
-@@ -143,7 +115,6 @@
+ 
+@@ -148,7 +120,6 @@ export function useMediaImage(
    const onError = () => {
      rememberMediaImageFailure(key)
      setState(current => ({ ...current, failed: true, loaded: false }))
 -    retryThroughGatewayProxy()
    }
-
+ 
    return {
+diff --git a/apps/desktop/src/lib/browser-desktop-bridge-ownership-download.test.ts b/apps/desktop/src/lib/browser-desktop-bridge-ownership-download.test.ts
+index b0bd1143dd..4154d1b4d7 100644
+--- a/apps/desktop/src/lib/browser-desktop-bridge-ownership-download.test.ts
++++ b/apps/desktop/src/lib/browser-desktop-bridge-ownership-download.test.ts
+@@ -1,6 +1,11 @@
+ // @vitest-environment jsdom
+ import { afterEach, expect, it, vi } from 'vitest'
+ 
++// Native browser-download controls; private transport has its own regression file.
++vi.mock('@/components/ui/private-content', () => ({
++  privateImageDownloadSource: async (src: string) => src
++}))
++
+ import { setApiRequestConnection, setApiRequestProfile } from '@/api/client'
+ import { $notifications, clearNotifications } from '@/store/notifications'
+ import { $connection } from '@/store/session'
+@@ -166,6 +171,7 @@ it.each(['headers', 'body'])('times out stalled image %s within one whole-downlo
+   expect(installBrowserDesktopBridge()).toBe(true)
+   let saved: boolean | undefined
+   void win.hermesDesktop.saveImageFromUrl('https://images.example/slow.png').then(result => {saved = result})
++  await vi.advanceTimersByTimeAsync(0) // Resolve private/native routing before observing the stream.
+   const signal = fetchMock.mock.calls[0][1].signal
+   await vi.advanceTimersByTimeAsync(BROWSER_IMAGE_DOWNLOAD_TIMEOUT_MS - 1)
+   expect(saved).toBeUndefined()
+diff --git a/apps/desktop/src/lib/browser-files.ts b/apps/desktop/src/lib/browser-files.ts
+index 29c46f6341..dfb8349f2c 100644
+--- a/apps/desktop/src/lib/browser-files.ts
++++ b/apps/desktop/src/lib/browser-files.ts
+@@ -1,3 +1,5 @@
++import { privateImageDownloadSource } from '@/components/ui/private-content'
++
+ import { fileUrlToNativePath } from '@hermes/shared'
+ 
+ import type { HermesApiRequest } from '@/global'
+@@ -171,9 +173,16 @@ export function createBrowserFilesBridge({
+         )
+       }
+     },
+-    saveImageFromUrl: async (url: string) => {
++    saveImageFromUrl: async (url: string, suggestedName?: string) => {
+       try {
+-        return await downloadUrl(url)
++        const source = await privateImageDownloadSource(url)
++        if (source === null) return false
++        if (source !== url) {
++          const image = await (await fetch(source)).blob()
++          downloadBlob(image, downloadFilename(url, image.type))
++          return true
++        }
++        return await downloadUrl(url, suggestedName)
+       } catch (error) {
+         // Context-menu consumers fire and forget; surface failures here.
+         notifyError(error, translateNow('fileMenu.downloadFailed'))
+diff --git a/apps/desktop/src/lib/browser-image-download.ts b/apps/desktop/src/lib/browser-image-download.ts
+index 760932e97a..8fd934fff3 100644
+--- a/apps/desktop/src/lib/browser-image-download.ts
++++ b/apps/desktop/src/lib/browser-image-download.ts
+@@ -1,9 +1,13 @@
++import { privateImageDownloadSource } from '@/components/ui/private-content'
++
+ // Match the image attachment byte budget without limiting browser-managed files.
+ export const BROWSER_IMAGE_DOWNLOAD_MAX_BYTES = 25 * 1024 * 1024
+ export const BROWSER_IMAGE_DOWNLOAD_TIMEOUT_MS = 30_000
+ 
+ /** Fetch only cross-origin images here; gateway files stay browser-managed. */
+ export async function fetchBrowserImage(url: URL): Promise<Blob> {
++  const source = await privateImageDownloadSource(url.href)
++  if (!source) throw new Error('Image retrieval cancelled.')
+   const controller = new AbortController()
+   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+   let timer: number | undefined
+@@ -15,7 +19,7 @@ export async function fetchBrowserImage(url: URL): Promise<Blob> {
+   })
+ 
+   const download = async () => {
+-    const response = await fetch(url, { credentials: 'omit', mode: 'cors', signal: controller.signal })
++    const response = await fetch(source, { credentials: 'omit', mode: 'cors', signal: controller.signal })
+     controller.signal.throwIfAborted()
+     reader = response.body?.getReader()
+ 
+diff --git a/apps/desktop/src/lib/download.ts b/apps/desktop/src/lib/download.ts
+index a397e00177..da40887036 100644
+--- a/apps/desktop/src/lib/download.ts
++++ b/apps/desktop/src/lib/download.ts
+@@ -4,7 +4,8 @@ const MIME_EXTENSIONS: Record<string, string> = {
+   'image/jpeg': '.jpg',
+   'image/png': '.png',
+   'image/svg+xml': '.svg',
+-  'image/webp': '.webp'
++  'image/webp': '.webp',
++  'image/x-icon': '.ico'
+ }
+ 
+ const KNOWN_IMAGE_EXTENSION_RE = /\.(?:apng|avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i
+diff --git a/apps/desktop/src/lib/media.remote.test.ts b/apps/desktop/src/lib/media.remote.test.ts
+index 023b88f4e8..22ceef00de 100644
 --- a/apps/desktop/src/lib/media.remote.test.ts
 +++ b/apps/desktop/src/lib/media.remote.test.ts
-@@ -5,7 +5,6 @@
+@@ -7,7 +7,6 @@ import { $connection } from '@/store/session'
  import {
    downloadGatewayMediaFile,
    filePathFromMediaPath,
@@ -1084,10 +1432,10 @@
    gatewayMediaDataUrl,
    isInlineMediaSrc,
    mediaExternalUrl,
-@@ -316,56 +315,6 @@
+@@ -318,56 +317,6 @@ describe('gatewayMediaDataUrl', () => {
    })
  })
-
+ 
 -describe('gatewayImageProxyDataUrl (#74564)', () => {
 -  const api = vi.fn(async ({ path }: { path: string }) => {
 -    if (path.startsWith('/api/media/proxy?')) {
@@ -1140,13 +1488,15 @@
 -
  describe('downloadGatewayMediaFile', () => {
    const saveGatewayFile = vi.fn(async () => ({ path: '/Users/me/Downloads/report.md', saved: true }))
-
+ 
+diff --git a/apps/desktop/src/lib/media.ts b/apps/desktop/src/lib/media.ts
+index 3705631da5..1d2503df8a 100644
 --- a/apps/desktop/src/lib/media.ts
 +++ b/apps/desktop/src/lib/media.ts
-@@ -391,30 +391,6 @@
-   return readDesktopFileDataUrl(filePathFromMediaPath(path))
+@@ -527,30 +527,6 @@ export async function gatewayMediaDataUrl(path: string, scope?: DesktopFsSession
+   return readDesktopFileDataUrl(filePathFromMediaPath(path), scope)
  }
-
+ 
 -/** Retry an inline remote image through the gateway's authenticated proxy
 - * (#74564). A client on a restricted network cannot reach the image CDN
 - * directly, but the gateway that GENERATED the image can; ask it to fetch the
@@ -1174,214 +1524,13 @@
  export interface GatewayFileSaveResult {
    canceled?: boolean
    path?: string
---- a/apps/desktop/src/plugins/hermes-bots/avatar.tsx
-+++ b/apps/desktop/src/plugins/hermes-bots/avatar.tsx
-@@ -1,3 +1,4 @@
-+import { PrivateImage } from '@/components/ui/private-content'
- /**
-  * Bot avatars: the shape/color/eyes vocabulary, the deterministic blobatar
-  * faces, the shared face clock that animates them, and `BotFace` — the one
-@@ -996,7 +997,7 @@
- }
-
- /**
-- * Live math face. Photos still use <img>. Shape avatars stay SVG so
-+ * Live math face. Photos still use <PrivateImage>. Shape avatars stay SVG so
-  * the clock can move them (a baked PNG cannot).
-  */
- export function BotFace({ shape, color, image, size = 36, name = 'agent', mood = 'idle' }: BotFaceProps) {
-@@ -1004,7 +1005,7 @@
-
-   if (image) {
-     return (
--      <img
-+      <PrivateImage
-         alt=""
-         aria-hidden
-         src={image}
---- a/apps/desktop/src/plugins/hermes-bots/bot-row.tsx
-+++ b/apps/desktop/src/plugins/hermes-bots/bot-row.tsx
-@@ -1,3 +1,4 @@
-+import { PrivateImage } from '@/components/ui/private-content'
- /**
-  * The two rows the Bots rail lists: one bot, and one group chat.
-  *
-@@ -559,7 +560,7 @@
-     >
-       <div className="relative flex w-[34px] shrink-0 items-center justify-center">
-         {room.image ? (
--          <img
-+          <PrivateImage
-             alt=""
-             className={cn(
-               'size-8 rounded-md object-cover ring-1 ring-(--ui-stroke-tertiary)',
---- a/apps/desktop/src/plugins/hermes-bots/canonical-group-history.tsx
-+++ b/apps/desktop/src/plugins/hermes-bots/canonical-group-history.tsx
-@@ -1,3 +1,4 @@
-+import { PrivateImage } from '@/components/ui/private-content'
- import * as sdk from '@hermes/plugin-sdk'
- import { Codicon, Tip } from '@hermes/plugin-sdk'
- import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
-@@ -169,7 +170,7 @@
-     return () => { cancel(); URL.revokeObjectURL(url); setSrc(''); setNear(false) }
-   }, [connectionId, profile, roomId, eventId, attachmentId, disabled, near, previewable])
-
--  return previewable ? <div ref={box}>{src && <img alt={attachment.name} className="max-h-64 max-w-full rounded object-contain" src={src} />}</div> : null
-+  return previewable ? <div ref={box}>{src && <PrivateImage alt={attachment.name} className="max-h-64 max-w-full rounded object-contain" src={src} />}</div> : null
- }
-
- export function CanonicalGroupHistory({ avatarFor, binding, events, members = [], disabled = false, downloads = true, onReply, pause }: CanonicalGroupHistoryProps) {
---- a/apps/desktop/src/plugins/hermes-bots/group-chat-legacy-parts.tsx
-+++ b/apps/desktop/src/plugins/hermes-bots/group-chat-legacy-parts.tsx
-@@ -1,3 +1,4 @@
-+import { PrivateImage } from '@/components/ui/private-content'
- /**
-  * Presentational pieces of the Desktop-driven (legacy) room view that share the gateway-owned
-  * room's parts, kept out of `group-chat-view.tsx` so that file does not grow.
-@@ -43,7 +44,7 @@
- }) {
-   return <span className="flex min-w-0 items-center gap-2">
-     {image
--      ? <img alt="" className="size-6 shrink-0 rounded-md object-cover ring-1 ring-(--ui-stroke-tertiary)" src={image} />
-+      ? <PrivateImage alt="" className="size-6 shrink-0 rounded-md object-cover ring-1 ring-(--ui-stroke-tertiary)" src={image} />
-       : <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-(--ui-bg-quaternary) text-(--ui-text-tertiary)">
-         <Codicon name="organization" />
-       </span>}
---- a/apps/desktop/src/plugins/hermes-bots/group-chat-parts.tsx
-+++ b/apps/desktop/src/plugins/hermes-bots/group-chat-parts.tsx
-@@ -1,3 +1,4 @@
-+import { PrivateImage } from '@/components/ui/private-content'
- /**
-  * The leaf components a group-chat room composes: the room picture controls,
-  * the mention-aware composer input, and the card a member's pending
-@@ -99,7 +100,7 @@
-     <div className="flex items-center gap-2">
-       <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-(--chrome-action-hover)">
-         {image ? (
--          <img alt="" className="size-full object-cover" src={image} />
-+          <PrivateImage alt="" className="size-full object-cover" src={image} />
-         ) : (
-           <Codicon className="text-(--ui-text-tertiary)" name="organization" />
-         )}
---- a/apps/desktop/src/plugins/hermes-bots/group-chat-view.tsx
-+++ b/apps/desktop/src/plugins/hermes-bots/group-chat-view.tsx
-@@ -1,3 +1,4 @@
-+import { PrivateImage } from '@/components/ui/private-content'
- /**
-  * The group-chat room surface: the merged room view, its settings dialog, the
-  * MAIN-window tab it opens into, and the two room-lifecycle mutations that
-@@ -1384,7 +1385,7 @@
-                 name={img.kind === 'pdf' ? 'file-pdf' : 'file'}
-               />
-             ) : (
--              <img alt="" className="size-6 rounded object-cover" src={img.data} />
-+              <PrivateImage alt="" className="size-6 rounded object-cover" src={img.data} />
-             )}
-             <span className="max-w-32 truncate text-[0.65rem] text-(--ui-text-tertiary)">{img.name || 'image'}</span>
-             <Tip label={b.group.removeAttachment}>
-@@ -1565,7 +1566,7 @@
-                   <span className="max-w-48 truncate">{img.name || 'attached file'}</span>
-                 </div>
-               ) : (
--                <img
-+                <PrivateImage
-                   alt={img.name || 'attached image'}
-                   className="max-h-40 max-w-60 rounded-md border border-(--ui-stroke-secondary) object-contain"
-                   key={`${entryKey}:img:${imgIndex}`}
---- a/apps/desktop/src/plugins/hermes-bots/pet.tsx
-+++ b/apps/desktop/src/plugins/hermes-bots/pet.tsx
-@@ -1,3 +1,5 @@
-+import { isBrowserHostedDesktop } from '@/lib/platform'
-+import { PrivateImage } from '@/components/ui/private-content'
- /**
-  * The Pet tab: browse the petdex gallery and use a companion's first sprite
-  * frame as the bot's profile picture.
-@@ -35,6 +37,7 @@
- }
-
- function petThumbIcon(slug: string, spriteUrl: null | string | undefined): Promise<null | string> {
-+  if (isBrowserHostedDesktop()) return Promise.resolve(null)
-   if (!slug) {
-     return Promise.resolve(null)
-   }
-@@ -74,6 +77,7 @@
- function PetThumb({ slug, spriteUrl, size = 40 }: PetThumbProps) {
-   const [icon, setIcon] = useState<null | string>(null)
-   useEffect(() => {
-+    if (isBrowserHostedDesktop()) return
-     let alive = true
-     petThumbIcon(slug, spriteUrl).then(url => {
-       if (alive) {
-@@ -85,6 +89,8 @@
-       alive = false
-     }
-   }, [slug, spriteUrl])
-+
-+  if (isBrowserHostedDesktop() && spriteUrl) return <PrivateImage src={spriteUrl} alt="Pet image" style={{width:size,height:size,objectFit:'cover',objectPosition:'top left'}} />
-
-   if (!icon) {
-     return (
-@@ -100,7 +106,7 @@
-   }
-
-   return (
--    <img
-+    <PrivateImage
-       alt=""
-       src={icon}
-       style={{
-@@ -143,7 +149,7 @@
-   })
-
-   const [query, setQuery] = useState('')
--  // Windowed rendering: the gallery is 4500+ pets — mounting an <img> per pet
-+  // Windowed rendering: the gallery is 4500+ pets — mounting an <PrivateImage> per pet
-   // froze the dialog. Render `limit` at a time and grow on scroll-to-bottom.
-   const [limit, setLimit] = useState(24)
-   const pets = data?.pets ?? []
---- a/apps/desktop/src/plugins/hermes-bots/screen-hero.tsx
-+++ b/apps/desktop/src/plugins/hermes-bots/screen-hero.tsx
-@@ -1,3 +1,4 @@
-+import { PrivateImage } from '@/components/ui/private-content'
- /**
-  * Screen hero — the big preview of a bot's computer at the top of its pane.
-  *
-@@ -153,7 +154,7 @@
-       type="button"
-     >
-       {dataUrl ? (
--        <img
-+        <PrivateImage
-           alt=""
-           className={
-             stale
---- a/apps/desktop/src/lib/browser-files.ts
-+++ b/apps/desktop/src/lib/browser-files.ts
-@@ -1,3 +1,5 @@
-+import { privateImageDownloadSource } from '@/components/ui/private-content'
-+
- import { fileUrlToNativePath } from '@hermes/shared'
-
- import type { HermesApiRequest } from '@/global'
-@@ -162,6 +164,13 @@
-     },
--    saveImageFromUrl: async (url: string) => {
-+    saveImageFromUrl: async (url: string, suggestedName?: string) => {
-       try {
-+        const source = await privateImageDownloadSource(url)
-+        if (source === null) return false
-+        if (source !== url) {
-+          const image = await (await fetch(source)).blob()
-+          downloadBlob(image, downloadFilename(url, image.type))
-+          return true
-+        }
--        return await downloadUrl(url)
-+        return await downloadUrl(url, suggestedName)
-       } catch (error) {
-         // Context-menu consumers fire and forget; surface failures here.
---- a/apps/desktop/src/lib/private-image-download.test.ts
+diff --git a/apps/desktop/src/lib/private-image-download.test.ts b/apps/desktop/src/lib/private-image-download.test.ts
+new file mode 100644
+index 0000000000..fd9455ddc5
+--- /dev/null
 +++ b/apps/desktop/src/lib/private-image-download.test.ts
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,127 @@
++// @vitest-environment jsdom
 +import { afterEach, expect, it, vi } from 'vitest'
 +
 +import { clearNotifications } from '@/store/notifications'
@@ -1508,97 +1657,200 @@
 +  expect(fetchMock.mock.calls.map(call => String(call[0]))).toEqual(['/api/private-content/policy', SRC])
 +  expect(confirm).not.toHaveBeenCalled()
 +})
---- a/apps/desktop/src/lib/browser-desktop-bridge-ownership-download.test.ts
-+++ b/apps/desktop/src/lib/browser-desktop-bridge-ownership-download.test.ts
-@@ -1,4 +1,9 @@
- import { afterEach, expect, it, vi } from 'vitest'
-+
-+// Native browser-download controls; private transport has its own regression file.
-+vi.mock('@/components/ui/private-content', () => ({
-+  privateImageDownloadSource: async (src: string) => src
-+}))
-
- import { setApiRequestConnection, setApiRequestProfile } from '@/api/client'
- import { $notifications, clearNotifications } from '@/store/notifications'
-@@ -165,6 +170,7 @@
-   expect(installBrowserDesktopBridge()).toBe(true)
-   let saved: boolean | undefined
-   void win.hermesDesktop.saveImageFromUrl('https://images.example/slow.png').then(result => {saved = result})
-+  await vi.advanceTimersByTimeAsync(0) // Resolve private/native routing before observing the stream.
-   const signal = fetchMock.mock.calls[0][1].signal
-   await vi.advanceTimersByTimeAsync(BROWSER_IMAGE_DOWNLOAD_TIMEOUT_MS - 1)
-   expect(saved).toBeUndefined()
---- a/apps/desktop/src/lib/browser-image-download.ts
-+++ b/apps/desktop/src/lib/browser-image-download.ts
-@@ -1,9 +1,13 @@
-+import { privateImageDownloadSource } from '@/components/ui/private-content'
-+
- // Match the image attachment byte budget without limiting browser-managed files.
- export const BROWSER_IMAGE_DOWNLOAD_MAX_BYTES = 25 * 1024 * 1024
- export const BROWSER_IMAGE_DOWNLOAD_TIMEOUT_MS = 30_000
-
- /** Fetch only cross-origin images here; gateway files stay browser-managed. */
- export async function fetchBrowserImage(url: URL): Promise<Blob> {
-+  const source = await privateImageDownloadSource(url.href)
-+  if (!source) throw new Error('Image retrieval cancelled.')
-   const controller = new AbortController()
-   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
-   let timer: number | undefined
-@@ -15,6 +19,6 @@
-   })
-
-   const download = async () => {
--    const response = await fetch(url, { credentials: 'omit', mode: 'cors', signal: controller.signal })
-+    const response = await fetch(source, { credentials: 'omit', mode: 'cors', signal: controller.signal })
-     controller.signal.throwIfAborted()
-     reader = response.body?.getReader()
---- a/apps/desktop/src/app/context-menu/target.ts
-+++ b/apps/desktop/src/app/context-menu/target.ts
-@@ -21,6 +21,7 @@
-   linkUrl: string
-   /** Source URL of the clicked image, when the click landed on one. */
-   imageUrl: string
-+  imageSuggestedName?: string
-   /** True when the click landed on an `<img>` (imageUrl may still be empty
-    *  for a broken image; Copy image works through coordinates either way). */
-   onImage: boolean
-@@ -58,6 +59,7 @@
-     // A placeholder anchor is not a link the menu can act on.
-     linkUrl: linkUrl === '#' ? '' : linkUrl,
-     imageUrl: image instanceof HTMLImageElement ? image.currentSrc || image.src : '',
-+    imageSuggestedName: image instanceof HTMLImageElement ? image.dataset.privateImageFilename : undefined,
-     onImage: Boolean(image),
-     selectionText: window.getSelection()?.toString().trim() ?? ''
-   }
---- a/apps/desktop/src/app/context-menu/app-context-menu.tsx
-+++ b/apps/desktop/src/app/context-menu/app-context-menu.tsx
-@@ -280,7 +280,7 @@
-         icon="save"
-         key="image-save"
-         label={copy.image.saveImageAs}
--        onSelect={() => void window.hermesDesktop?.saveImageFromUrl?.(target.imageUrl)}
-+        onSelect={() => void window.hermesDesktop?.saveImageFromUrl?.(target.imageUrl, target.imageSuggestedName)}
-       />
-     ) : null
-   ].filter(Boolean)
---- a/apps/desktop/src/global.d.ts
-+++ b/apps/desktop/src/global.d.ts
-@@ -365,7 +365,7 @@
-         /** The chat the clip belongs to: its `/workspace` is that session's sandbox. */
-         sessionId?: string
-       }) => Promise<string>
--      saveImageFromUrl: (url: string) => Promise<boolean>
-+      saveImageFromUrl: (url: string, suggestedName?: string) => Promise<boolean>
-       /** Edit verb against the window's focused element (the custom context
-        *  menu's Cut/Copy/Paste/Select all). */
-       contextMenuEdit?: (command: 'copy' | 'cut' | 'paste' | 'selectAll') => Promise<void>
---- a/apps/desktop/src/lib/download.ts
-+++ b/apps/desktop/src/lib/download.ts
-@@ -4,5 +4,6 @@ const MIME_EXTENSIONS: Record<string, string> = {
-   'image/jpeg': '.jpg',
-   'image/png': '.png',
-   'image/svg+xml': '.svg',
--  'image/webp': '.webp'
-+  'image/webp': '.webp',
-+  'image/x-icon': '.ico'
+diff --git a/apps/desktop/src/plugins/hermes-bots/avatar.tsx b/apps/desktop/src/plugins/hermes-bots/avatar.tsx
+index dcf88a515e..f02b22ccf2 100644
+--- a/apps/desktop/src/plugins/hermes-bots/avatar.tsx
++++ b/apps/desktop/src/plugins/hermes-bots/avatar.tsx
+@@ -1,3 +1,4 @@
++import { PrivateImage } from '@/components/ui/private-content'
+ /**
+  * Bot avatars: the shape/color/eyes vocabulary, the deterministic blobatar
+  * faces, the shared face clock that animates them, and `BotFace` — the one
+@@ -1000,7 +1001,7 @@ interface BotFaceProps {
  }
+ 
+ /**
+- * Live math face. Photos still use <img>. Shape avatars stay SVG so
++ * Live math face. Photos still use <PrivateImage>. Shape avatars stay SVG so
+  * the clock can move them (a baked PNG cannot).
+  */
+ export function BotFace({ shape, color, image, size = 36, name = 'agent', mood = 'idle' }: BotFaceProps) {
+@@ -1008,7 +1009,7 @@ export function BotFace({ shape, color, image, size = 36, name = 'agent', mood =
+ 
+   if (image) {
+     return (
+-      <img
++      <PrivateImage
+         alt=""
+         aria-hidden
+         src={image}
+diff --git a/apps/desktop/src/plugins/hermes-bots/bot-row.tsx b/apps/desktop/src/plugins/hermes-bots/bot-row.tsx
+index 76586f52f2..77a66209ad 100644
+--- a/apps/desktop/src/plugins/hermes-bots/bot-row.tsx
++++ b/apps/desktop/src/plugins/hermes-bots/bot-row.tsx
+@@ -1,3 +1,4 @@
++import { PrivateImage } from '@/components/ui/private-content'
+ /**
+  * The two rows the Bots rail lists: one bot, and one group chat.
+  *
+@@ -546,7 +547,7 @@ export function GroupRow({ active, group, members, needsYou, onOpen, onDisband,
+     >
+       <div className="relative flex w-[34px] shrink-0 items-center justify-center">
+         {room.image ? (
+-          <img
++          <PrivateImage
+             alt=""
+             className={cn(
+               'size-8 rounded-md object-cover ring-1 ring-(--ui-stroke-tertiary)',
+diff --git a/apps/desktop/src/plugins/hermes-bots/canonical-group-history.tsx b/apps/desktop/src/plugins/hermes-bots/canonical-group-history.tsx
+index 82ee2318e8..271eb06c13 100644
+--- a/apps/desktop/src/plugins/hermes-bots/canonical-group-history.tsx
++++ b/apps/desktop/src/plugins/hermes-bots/canonical-group-history.tsx
+@@ -1,3 +1,4 @@
++import { PrivateImage } from '@/components/ui/private-content'
+ import * as sdk from '@hermes/plugin-sdk'
+ import { Codicon, Tip, type ToolRecord } from '@hermes/plugin-sdk'
+ import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+@@ -201,7 +202,7 @@ function ImagePreview({ binding, eventId, attachment, disabled }: {
+     return () => { cancel(); URL.revokeObjectURL(url); setSrc(''); setNear(false) }
+   }, [connectionId, profile, roomId, eventId, attachmentId, disabled, near, previewable])
+ 
+-  return previewable ? <div ref={box}>{src && <img alt={attachment.name} className="max-h-64 max-w-full rounded object-contain" src={src} />}</div> : null
++  return previewable ? <div ref={box}>{src && <PrivateImage alt={attachment.name} className="max-h-64 max-w-full rounded object-contain" src={src} />}</div> : null
+ }
+ 
+ export function CanonicalGroupHistory({ avatarFor, binding, events, members = [], disabled = false, downloads = true, onReply, pause }: CanonicalGroupHistoryProps) {
+diff --git a/apps/desktop/src/plugins/hermes-bots/group-chat-legacy-parts.tsx b/apps/desktop/src/plugins/hermes-bots/group-chat-legacy-parts.tsx
+index 3ac4018a9d..9caaf6dd38 100644
+--- a/apps/desktop/src/plugins/hermes-bots/group-chat-legacy-parts.tsx
++++ b/apps/desktop/src/plugins/hermes-bots/group-chat-legacy-parts.tsx
+@@ -1,3 +1,4 @@
++import { PrivateImage } from '@/components/ui/private-content'
+ /**
+  * Presentational pieces of the Desktop-driven (legacy) room view that share the gateway-owned
+  * room's parts, kept out of `group-chat-view.tsx` so that file does not grow.
+@@ -43,7 +44,7 @@ export function LegacyRoomTitle({ availabilityLabel, countLabel, group, image, m
+ }) {
+   return <span className="flex min-w-0 items-center gap-2">
+     {image
+-      ? <img alt="" className="size-6 shrink-0 rounded-md object-cover ring-1 ring-(--ui-stroke-tertiary)" src={image} />
++      ? <PrivateImage alt="" className="size-6 shrink-0 rounded-md object-cover ring-1 ring-(--ui-stroke-tertiary)" src={image} />
+       : <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-(--ui-bg-quaternary) text-(--ui-text-tertiary)">
+         <Codicon name="organization" />
+       </span>}
+diff --git a/apps/desktop/src/plugins/hermes-bots/group-chat-parts.tsx b/apps/desktop/src/plugins/hermes-bots/group-chat-parts.tsx
+index a52671e458..5786eb1f77 100644
+--- a/apps/desktop/src/plugins/hermes-bots/group-chat-parts.tsx
++++ b/apps/desktop/src/plugins/hermes-bots/group-chat-parts.tsx
+@@ -1,3 +1,4 @@
++import { PrivateImage } from '@/components/ui/private-content'
+ /**
+  * The leaf components a group-chat room composes: the room picture controls,
+  * the mention-aware composer input, and the card a member's pending
+@@ -99,7 +100,7 @@ export function GroupImageControls({ image, onImage, seedName, seedMembers }: Gr
+     <div className="flex items-center gap-2">
+       <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-(--chrome-action-hover)">
+         {image ? (
+-          <img alt="" className="size-full object-cover" src={image} />
++          <PrivateImage alt="" className="size-full object-cover" src={image} />
+         ) : (
+           <Codicon className="text-(--ui-text-tertiary)" name="organization" />
+         )}
+diff --git a/apps/desktop/src/plugins/hermes-bots/group-chat-view.tsx b/apps/desktop/src/plugins/hermes-bots/group-chat-view.tsx
+index 3f23c06c7c..59232a9803 100644
+--- a/apps/desktop/src/plugins/hermes-bots/group-chat-view.tsx
++++ b/apps/desktop/src/plugins/hermes-bots/group-chat-view.tsx
+@@ -1,3 +1,4 @@
++import { PrivateImage } from '@/components/ui/private-content'
+ /**
+  * The group-chat room surface: the merged room view, its settings dialog, the
+  * MAIN-window tab it opens into, and the two room-lifecycle mutations that
+@@ -1367,7 +1368,7 @@ function LegacyGroupChatWorkspace({ group, members, onBack, visible = true }: Gr
+                 name={img.kind === 'pdf' ? 'file-pdf' : 'file'}
+               />
+             ) : (
+-              <img alt="" className="size-6 rounded object-cover" src={img.data} />
++              <PrivateImage alt="" className="size-6 rounded object-cover" src={img.data} />
+             )}
+             <span className="max-w-32 truncate text-[0.65rem] text-(--ui-text-tertiary)">{img.name || 'image'}</span>
+             <Tip label={b.group.removeAttachment}>
+@@ -1548,7 +1549,7 @@ function LegacyGroupChatWorkspace({ group, members, onBack, visible = true }: Gr
+                   <span className="max-w-48 truncate">{img.name || 'attached file'}</span>
+                 </div>
+               ) : (
+-                <img
++                <PrivateImage
+                   alt={img.name || 'attached image'}
+                   className="max-h-40 max-w-60 rounded-md border border-(--ui-stroke-secondary) object-contain"
+                   key={`${entryKey}:img:${imgIndex}`}
+diff --git a/apps/desktop/src/plugins/hermes-bots/pet.tsx b/apps/desktop/src/plugins/hermes-bots/pet.tsx
+index 817b4662ba..31302721f0 100644
+--- a/apps/desktop/src/plugins/hermes-bots/pet.tsx
++++ b/apps/desktop/src/plugins/hermes-bots/pet.tsx
+@@ -1,3 +1,5 @@
++import { isBrowserHostedDesktop } from '@/lib/platform'
++import { PrivateImage } from '@/components/ui/private-content'
+ /**
+  * The Pet tab: browse the petdex gallery and use a companion's first sprite
+  * frame as the bot's profile picture.
+@@ -35,6 +37,7 @@ interface PetThumbResult {
+ }
+ 
+ function petThumbIcon(slug: string, spriteUrl: null | string | undefined): Promise<null | string> {
++  if (isBrowserHostedDesktop()) return Promise.resolve(null)
+   if (!slug) {
+     return Promise.resolve(null)
+   }
+@@ -74,6 +77,7 @@ interface PetThumbProps {
+ function PetThumb({ slug, spriteUrl, size = 40 }: PetThumbProps) {
+   const [icon, setIcon] = useState<null | string>(null)
+   useEffect(() => {
++    if (isBrowserHostedDesktop()) return
+     let alive = true
+     petThumbIcon(slug, spriteUrl).then(url => {
+       if (alive) {
+@@ -86,6 +90,8 @@ function PetThumb({ slug, spriteUrl, size = 40 }: PetThumbProps) {
+     }
+   }, [slug, spriteUrl])
+ 
++  if (isBrowserHostedDesktop() && spriteUrl) return <PrivateImage src={spriteUrl} alt="Pet image" style={{width:size,height:size,objectFit:'cover',objectPosition:'top left'}} />
++
+   if (!icon) {
+     return (
+       <div
+@@ -100,7 +106,7 @@ function PetThumb({ slug, spriteUrl, size = 40 }: PetThumbProps) {
+   }
+ 
+   return (
+-    <img
++    <PrivateImage
+       alt=""
+       src={icon}
+       style={{
+@@ -143,7 +149,7 @@ export function PetTab({ image, onImage }: PetTabProps) {
+   })
+ 
+   const [query, setQuery] = useState('')
+-  // Windowed rendering: the gallery is 4500+ pets — mounting an <img> per pet
++  // Windowed rendering: the gallery is 4500+ pets — mounting an <PrivateImage> per pet
+   // froze the dialog. Render `limit` at a time and grow on scroll-to-bottom.
+   const [limit, setLimit] = useState(24)
+   const pets = data?.pets ?? []
+diff --git a/apps/desktop/src/plugins/hermes-bots/screen-hero.tsx b/apps/desktop/src/plugins/hermes-bots/screen-hero.tsx
+index 01a9c879fe..e410c303e3 100644
+--- a/apps/desktop/src/plugins/hermes-bots/screen-hero.tsx
++++ b/apps/desktop/src/plugins/hermes-bots/screen-hero.tsx
+@@ -1,3 +1,4 @@
++import { PrivateImage } from '@/components/ui/private-content'
+ /**
+  * Screen hero — the big preview of a bot's computer at the top of its pane.
+  *
+@@ -164,7 +165,7 @@ function ScreenHeroContent({ bot, meta }: { bot: RosterRow; meta?: BotMeta | nul
+       type="button"
+     >
+       {dataUrl ? (
+-        <img
++        <PrivateImage
+           alt=""
+           className={
+             stale

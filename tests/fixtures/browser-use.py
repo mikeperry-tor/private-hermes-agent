@@ -42,7 +42,7 @@ assert registered.get('output','').strip() == 'registry-remote', registered
 # Interleave last-owner cleanup with a real attachment to the same Chromium,
 # after DevTools discovery and before the successor's cache record is published.
 from unittest.mock import Mock, patch
-from tools import browser_session, browser_session_lifecycle, browser_session_sandbox
+from browser import session as browser_session, session_lifecycle as browser_session_lifecycle, session_sandbox as browser_session_sandbox
 from tools import browser_url_policy
 from tools.bot_desktop import sandbox_host
 

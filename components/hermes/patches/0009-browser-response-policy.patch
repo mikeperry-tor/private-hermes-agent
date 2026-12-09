@@ -1,55 +1,8 @@
---- a/hermes_cli/web_server.py
-+++ b/hermes_cli/web_server.py
-@@ -591,6 +591,8 @@
- # Without this, an OPTIONS preflight from a cross-origin SPA hits the auth
- # middlewares before CORS can answer, producing 401 instead of 204 + headers.
- app.add_middleware(_LocalOriginCORSMiddleware, allow_methods=["*"], allow_headers=["*"])
-+from hermes_cli.private_browser_policy import PrivateContentMiddleware
-+app.add_middleware(PrivateContentMiddleware)
-
-
- # Authenticated-route self-test: one in-process request per minute against a
---- a/hermes_cli/webapp_page_policy.py
-+++ b/hermes_cli/webapp_page_policy.py
-@@ -55,4 +55,4 @@
-         "form-action 'none'",
-         "frame-ancestors 'none'",
-     ))
--    return {**headers, "Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff"}
-+    return {**headers, "X-Private-Hermes-Trusted-Page": "1", "Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff"}
---- a/hermes_cli/webapp_previews.py
-+++ b/hermes_cli/webapp_previews.py
-@@ -4,6 +4,7 @@
- from fastapi.responses import HTMLResponse, Response
-
- from hermes_cli.web_server_surface import route_on
-+from hermes_cli.private_browser_policy import private_preview
-
- # Previews keep the freedom they have under no policy at all (any http(s) library, image,
- # fetch, worker or embed); their isolation is the opaque sandbox, not a source list.
-@@ -115,6 +116,9 @@
-
-     @application.get("/assets/webapp-preview.html", dependencies=dependencies)
-     async def preview_document():
-+        inert = private_preview()
-+        if inert is not None:
-+            return inert
-         return HTMLResponse(PREVIEW_HTML, headers={
-             "Content-Security-Policy": PREVIEW_POLICY,
-             "Cache-Control": "no-store",
-@@ -124,6 +128,9 @@
-
-     @application.get("/assets/webapp-guest.html", dependencies=dependencies)
-     async def guest_document():
-+        inert = private_preview()
-+        if inert is not None:
-+            return inert
-         return HTMLResponse(PREVIEW_HTML, headers={
-             "Content-Security-Policy": GUEST_POLICY,
-             "Cache-Control": "no-store",
+diff --git a/hermes_cli/dashboard_auth/login_page.py b/hermes_cli/dashboard_auth/login_page.py
+index 980fff661f..625bc4ee57 100644
 --- a/hermes_cli/dashboard_auth/login_page.py
 +++ b/hermes_cli/dashboard_auth/login_page.py
-@@ -24,9 +24,6 @@
+@@ -24,9 +24,6 @@ _LOGIN_HTML_TEMPLATE = """\
  <meta charset="utf-8">
  <meta name="viewport" content="width=device-width, initial-scale=1">
  <title>Sign in — Hermes Agent</title>
@@ -59,7 +12,7 @@
  <style>
    :root {{
      --background-base: #170d02;
-@@ -284,9 +281,6 @@
+@@ -284,9 +281,6 @@ _NOTICE_HTML_TEMPLATE = """\
  <meta charset="utf-8">
  <meta name="viewport" content="width=device-width, initial-scale=1">
  <title>{title}</title>
@@ -69,21 +22,25 @@
  <style>
    :root {
      --background-base: #170d02;
+diff --git a/hermes_cli/dashboard_auth/middleware.py b/hermes_cli/dashboard_auth/middleware.py
+index b4e751cc92..c4da5baca0 100644
 --- a/hermes_cli/dashboard_auth/middleware.py
 +++ b/hermes_cli/dashboard_auth/middleware.py
-@@ -60,7 +60,8 @@
+@@ -62,7 +62,8 @@ def _path_is_public(path: str) -> bool:
      matched exactly so ``/api/status`` never exposes ``/api/status/extension``;
      :data:`_GATE_PUBLIC_PREFIXES` prefix-matched."""
-     return path in PUBLIC_API_PATHS or path in _GATE_PUBLIC_ICONS or any(
+     return path in PUBLIC_API_PATHS or path in _GATE_PUBLIC_FILES or any(
 -        path == p or path.startswith(p) for p in _GATE_PUBLIC_PREFIXES)
 +        path.startswith(p) if p.endswith("/") else path == p
 +        for p in _GATE_PUBLIC_PREFIXES)
  
  
  def _safe_next_target(request: Request) -> str:
+diff --git a/hermes_cli/dashboard_auth/public_paths.py b/hermes_cli/dashboard_auth/public_paths.py
+index a4793ab7e8..233fc94714 100644
 --- a/hermes_cli/dashboard_auth/public_paths.py
 +++ b/hermes_cli/dashboard_auth/public_paths.py
-@@ -13,14 +13,6 @@
+@@ -13,14 +13,6 @@ PUBLIC_API_PATHS: frozenset[str] = frozenset({
      # Portal wildcard liveness probe (``docs/agent-dashboard-public-url-contract.md``,
      # NAS side): version, gateway state, session count, auth-gate shape. No secrets.
      "/api/status",
@@ -98,3 +55,84 @@
      # Chronos managed-cron fire webhook (NAS -> agent). NOT cookie-gated: it
      # carries its own short-lived NAS-minted JWT (purpose=cron_fire), which the
      # handler verifies — the JWT, not this allowlist, is the security boundary.
+diff --git a/hermes_cli/session_export_html.py b/hermes_cli/session_export_html.py
+index df5af43039..ec9b7e5b15 100644
+--- a/hermes_cli/session_export_html.py
++++ b/hermes_cli/session_export_html.py
+@@ -25,9 +25,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
+     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{script_nonce}'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'">
+     <title>{page_title}</title>
+-    <link rel="preconnect" href="https://fonts.googleapis.com">
+-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+     <style>
+         :root {{
+             --bg-color: #F8FAFC;
+diff --git a/hermes_cli/web_routers/webapp.py b/hermes_cli/web_routers/webapp.py
+index 888d082ba1..3e3553c6cf 100644
+--- a/hermes_cli/web_routers/webapp.py
++++ b/hermes_cli/web_routers/webapp.py
+@@ -465,6 +465,7 @@ def _handoff_page(request: Request, title: str, status: str, script: str) -> HTM
+         f'<title>{title}</title><p id="status">{status}</p>'
+         f'<script nonce="{nonce}">{script}</script>',
+         headers={
++            "X-Private-Hermes-Trusted-Page": "1",
+             "Cache-Control": "no-store",
+             "Referrer-Policy": "no-referrer",
+             "Content-Security-Policy": f"default-src 'none'; script-src 'nonce-{nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
+index 79c6f6b5b3..5e2259c283 100644
+--- a/hermes_cli/web_server.py
++++ b/hermes_cli/web_server.py
+@@ -604,6 +604,8 @@ class _LocalOriginCORSMiddleware(CORSMiddleware):
+ # Without this, an OPTIONS preflight from a cross-origin SPA hits the auth
+ # middlewares before CORS can answer, producing 401 instead of 204 + headers.
+ app.add_middleware(_LocalOriginCORSMiddleware, allow_methods=["*"], allow_headers=["*"])
++from hermes_cli.private_browser_policy import PrivateContentMiddleware
++app.add_middleware(PrivateContentMiddleware)
+ 
+ 
+ # Authenticated-route self-test: one in-process request per minute against a
+diff --git a/hermes_cli/webapp_page_policy.py b/hermes_cli/webapp_page_policy.py
+index e259c75ac4..30e5e07cac 100644
+--- a/hermes_cli/webapp_page_policy.py
++++ b/hermes_cli/webapp_page_policy.py
+@@ -55,4 +55,4 @@ def page_headers(request: Request, html: str, headers: dict) -> dict:
+         "form-action 'none'",
+         "frame-ancestors 'none'",
+     ))
+-    return {**headers, "Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff"}
++    return {**headers, "X-Private-Hermes-Trusted-Page": "1", "Content-Security-Policy": policy, "X-Content-Type-Options": "nosniff"}
+diff --git a/hermes_cli/webapp_previews.py b/hermes_cli/webapp_previews.py
+index 16ae3a97a2..14f94e9f8a 100644
+--- a/hermes_cli/webapp_previews.py
++++ b/hermes_cli/webapp_previews.py
+@@ -4,6 +4,7 @@ from fastapi import Depends, FastAPI
+ from fastapi.responses import HTMLResponse, Response
+ 
+ from hermes_cli.web_server_surface import route_on
++from hermes_cli.private_browser_policy import private_preview
+ 
+ # Previews keep the freedom they have under no policy at all (any http(s) library, image,
+ # fetch, worker or embed); their isolation is the opaque sandbox, not a source list.
+@@ -115,6 +116,9 @@ def mount_preview_assets(application: FastAPI) -> None:
+ 
+     @application.get("/assets/webapp-preview.html", dependencies=dependencies)
+     async def preview_document():
++        inert = private_preview()
++        if inert is not None:
++            return inert
+         return HTMLResponse(PREVIEW_HTML, headers={
+             "Content-Security-Policy": PREVIEW_POLICY,
+             "Cache-Control": "no-store",
+@@ -124,6 +128,9 @@ def mount_preview_assets(application: FastAPI) -> None:
+ 
+     @application.get("/assets/webapp-guest.html", dependencies=dependencies)
+     async def guest_document():
++        inert = private_preview()
++        if inert is not None:
++            return inert
+         return HTMLResponse(PREVIEW_HTML, headers={
+             "Content-Security-Policy": GUEST_POLICY,
+             "Cache-Control": "no-store",

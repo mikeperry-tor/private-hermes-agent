@@ -1,5 +1,5 @@
-# Official v0.23.5, source a428f5344f777ccafe389c79d5b09384abef1437.
-FROM nousresearch/hermes-agent@sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854 AS upstream
+# Official v1.0.0, source 2e0157dd930767521e3f9ed1a7f61a7b59a0576d.
+FROM nousresearch/hermes-agent@sha256:0e964bd756f03328d591d12e5457259fdc494f014defc800dfe36798f9d392a8 AS upstream
 
 FROM upstream AS webapp-build
 COPY components/hermes/verify-build.mjs /tmp/verify-build.mjs
@@ -31,12 +31,16 @@ COPY --from=webapp-build /opt/hermes/hermes_bootstrap.py /opt/hermes/hermes_boot
 COPY --from=webapp-build /opt/hermes/hermes_cli/ /opt/hermes/hermes_cli/
 COPY --from=webapp-build /opt/hermes/docker/entrypoint-dispatch.sh /opt/hermes/docker/entrypoint-dispatch.sh
 COPY --from=webapp-build /opt/hermes/agent/ /opt/hermes/agent/
+COPY --from=webapp-build /opt/hermes/approval/ /opt/hermes/approval/
+COPY --from=webapp-build /opt/hermes/bots/ /opt/hermes/bots/
+COPY --from=webapp-build /opt/hermes/browser/ /opt/hermes/browser/
 COPY --from=webapp-build /opt/hermes/cron/ /opt/hermes/cron/
 COPY --from=webapp-build /opt/hermes/gateway/ /opt/hermes/gateway/
 COPY --from=webapp-build /opt/hermes/persistence/ /opt/hermes/persistence/
 COPY --from=webapp-build /opt/hermes/plugins/computer_use/ /opt/hermes/plugins/computer_use/
 COPY --from=webapp-build /opt/hermes/plugins/kanban/ /opt/hermes/plugins/kanban/
 COPY --from=webapp-build /opt/hermes/session_rules/ /opt/hermes/session_rules/
+COPY --from=webapp-build /opt/hermes/terminal_backends/ /opt/hermes/terminal_backends/
 COPY --from=webapp-build /opt/hermes/tools/ /opt/hermes/tools/
 COPY --from=webapp-build /opt/hermes/tui_gateway/ /opt/hermes/tui_gateway/
 COPY --from=webapp-build /opt/hermes/cli.py /opt/hermes/model_tools.py /opt/hermes/run_agent.py /opt/hermes/toolsets.py /opt/hermes/

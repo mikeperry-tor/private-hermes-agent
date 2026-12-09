@@ -6,6 +6,7 @@ import struct
 import zlib
 
 from playwright.sync_api import sync_playwright
+from browser_readiness import wait_for_chat_ready
 
 password, mode = Path(sys.argv[1]).read_text(), sys.argv[2]
 def chunk(kind, data):
@@ -64,16 +65,7 @@ with sync_playwright() as p:
                 # interacting with the transcript. Its connecting/onboarding
                 # overlay deliberately intercepts input even while REST history
                 # and images are already rendered underneath.
-                page.get_by_text('ready', exact=True).first.wait_for(timeout=30000)
-                page.wait_for_function('''() => {
-                    const overlay = document.querySelector('[data-glass-opaque][class*="z-(--z-connecting)"]');
-                    return !overlay || getComputedStyle(overlay).pointerEvents === 'none' ||
-                        [...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Continue without setup');
-                }''')
-                skip = page.get_by_role('button', name='Continue without setup', exact=True)
-                if skip.is_visible():
-                    skip.click()
-                page.locator('[data-glass-opaque][class*="z-(--z-connecting)"]').wait_for(state='hidden')
+                wait_for_chat_ready(page, timeout_ms=30000)
                 page.evaluate('location.hash = "/private-content-qualification"')
                 page.get_by_text('Private content qualification message.', exact=False).wait_for(timeout=30000)
                 page.wait_for_function('() => Boolean(window.hermesDesktop?.saveImageFromUrl)')

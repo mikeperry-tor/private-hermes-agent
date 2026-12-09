@@ -9,7 +9,7 @@ from deployment import engine_command  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = 'private-hermes-webapp-build:qualification'
 # The runtime image omits this file, imported by an upstream TypeScript test.
-# Copied verbatim from source a428f5344f777ccafe389c79d5b09384abef1437 (v0.23.5):
+# Copied verbatim from source 2e0157dd930767521e3f9ed1a7f61a7b59a0576d (v1.0.0):
 # tests/fixtures/session-resume-active-turn.json. Not used by runtime services.
 FIXTURE = ROOT / 'tests/fixtures/session-resume-active-turn.json'
 WORKSPACE = '/opt/hermes/.build/webapp-workspace/apps/desktop'
@@ -23,18 +23,26 @@ def main():
     run(*engine_command(), 'build', '--target', 'webapp-build', '-f', 'components/hermes/Dockerfile', '-t', IMAGE, '.')
     # The full native TypeScript tree exhausted Node's default 2 GiB heap on
     # this target. This compiler-only setting does not limit runtime containers.
+    # Link schemas and worker-slot declarations already in /opt/hermes, and
+    # exclude wing.test.tsx whose target app (apps/bootstrap-installer) is
+    # omitted from the official upstream container image.
     run(*engine_command(), 'run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
         '--mount', f'type=bind,source={FIXTURE},target=/run/public-fixture.json,readonly',
         '--entrypoint', '/bin/sh', '--workdir', WORKSPACE, IMAGE, '-c',
-        'mkdir -p ../../tests/fixtures && '
+        'mkdir -p ../../tests/fixtures ../../hermes_cli/observability ../../scripts && '
         'cp /run/public-fixture.json ../../tests/fixtures/session-resume-active-turn.json && '
-        'exec node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p tsconfig.json --noEmit')
+        'ln -sfn /opt/hermes/hermes_cli/observability/schemas ../../hermes_cli/observability/schemas && '
+        'ln -sfn /opt/hermes/scripts/vitest-worker-slots.mjs ../../scripts/vitest-worker-slots.mjs && '
+        'ln -sfn /opt/hermes/scripts/vitest-worker-slots.d.mts ../../scripts/vitest-worker-slots.d.mts && '
+        'printf \'{"extends":"./tsconfig.json","exclude":["e2e","electron","playwright.config.ts","src/components/chat/wing.test.tsx"]}\\n\' > tsconfig.qualification.json && '
+        'exec node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p tsconfig.qualification.json --noEmit')
     run(*engine_command(), 'run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
         '--mount', f'type=bind,source={FIXTURE},target=/run/public-fixture.json,readonly',
         '--entrypoint', '/bin/sh', '--workdir', WORKSPACE, IMAGE, '-c',
-        'mkdir -p ../../tests/fixtures && '
+        'mkdir -p ../../tests/fixtures ../../scripts && '
         'cp /run/public-fixture.json ../../tests/fixtures/session-resume-active-turn.json && '
-        'exec node node_modules/vitest/vitest.mjs run --project ui "$@"', 'vitest',
+        'ln -sfn /opt/hermes/scripts/vitest-worker-slots.mjs ../../scripts/vitest-worker-slots.mjs && '
+        'exec node node_modules/vitest/vitest.mjs run --project ui --project ui-node "$@"', 'vitest',
         'src/lib/private-image-download.test.ts', 'src/lib/browser-image-copy.test.ts',
         'src/lib/browser-desktop-bridge-ownership-download.test.ts',
         'src/lib/browser-session-workspace-files.test.tsx',

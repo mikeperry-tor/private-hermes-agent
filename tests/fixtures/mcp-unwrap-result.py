@@ -6,9 +6,10 @@ from unittest.mock import patch
 
 from agent.display import _detect_tool_failure
 from agent.tool_guardrails import classify_tool_failure
-from tools import mcp_tool as _core
-from tools import mcp_tool_content as _content
-from tools import mcp_tool_handlers as _handlers
+from tools.mcp import handlers as _handlers
+from tools.mcp import models as _models
+from tools.mcp import policy as _policy
+from tools.mcp import schema as _content
 from tools.registry import tool_error
 
 
@@ -35,7 +36,7 @@ assert json.loads(plugin_md) == {"result": md}
 raw_json = '{"items":[1,2],"error":null}'
 model_json = _handlers._render_call_tool_result(make_result(texts=[raw_json]), "srv", for_model=True)
 assert model_json == raw_json, repr(model_json)
-assert not _handlers._result_is_error(model_json)
+assert not _policy._result_is_error(model_json)
 
 # 3. Dual-emitted structuredContent (e.g. rmcp CallToolResult::structured) collapses and unwraps.
 dual = make_result(texts=['{"ok":true,"count":3}'], structured={"ok": True, "count": 3})
@@ -74,21 +75,21 @@ assert _handlers._render_call_tool_result(make_result(), "srv", for_model=True) 
 
 # 9. isError=True returns _McpToolError and triggers breaker accounting; raw JSON {"error": ...} does not.
 err_res = _handlers._render_call_tool_result(make_result(texts=["upstream boom"], is_error=True), "srv", for_model=True)
-assert isinstance(err_res, _handlers._McpToolError)
-assert _handlers._result_is_error(err_res)
+assert isinstance(err_res, _policy._McpToolError)
+assert _policy._result_is_error(err_res)
 assert json.loads(err_res) == {"error": "upstream boom"}
 
 raw_with_error_key = _handlers._render_call_tool_result(
     make_result(texts=['{"error":"domain_note","ok":true}'], is_error=False), "srv", for_model=True
 )
-assert not _handlers._result_is_error(raw_with_error_key)
+assert not _policy._result_is_error(raw_with_error_key)
 
-with patch.object(_core, "_bump_server_error") as bump, patch.object(_core, "_reset_server_error") as reset:
-    _handlers._record_call_outcome("srv", raw_with_error_key)
+with patch.object(_models, "_bump_server_error") as bump, patch.object(_models, "_reset_server_error") as reset:
+    _policy._record_call_outcome("srv", raw_with_error_key)
     assert reset.call_count == 1 and bump.call_count == 0
-    _handlers._record_call_outcome("srv", err_res)
+    _policy._record_call_outcome("srv", err_res)
     assert bump.call_count == 1
-    _handlers._record_call_outcome("srv", _handlers._RefusedRetry(tool_error("refused")))
+    _policy._record_call_outcome("srv", _policy._RefusedRetry(tool_error("refused")))
     assert bump.call_count == 1
 
 # 10. _mcp_result_with_native_images refusal notes: never mutate raw server JSON; inject only in wrapped envelopes.
@@ -166,12 +167,12 @@ fake_server = SimpleNamespace(
 with patch.object(_handlers, "_trust_gate_check", return_value=None), \
      patch.object(_handlers, "_check_circuit_breaker", return_value=None), \
      patch.object(_handlers, "_acquire_call_server", return_value=(fake_server, None)), \
-     patch.object(_handlers, "_tool_is_read_only", return_value=True), \
-     patch.object(_handlers, "_untrusted", return_value=False), \
+     patch.object(_policy, "_tool_is_read_only", return_value=True), \
+     patch.object(_policy, "_untrusted", return_value=False), \
      patch.object(_handlers._loop, "_run_on_mcp_loop", side_effect=lambda fn, timeout=None: asyncio.run(fn())), \
      patch.object(_handlers, "_mcp_result_with_native_images", side_effect=_record_native), \
-     patch.object(_core, "_bump_server_error"), \
-     patch.object(_core, "_reset_server_error"):
+     patch.object(_models, "_bump_server_error"), \
+     patch.object(_models, "_reset_server_error"):
     handler = _handlers._make_tool_handler("srv", "op", 5.0, native_images=True)
 
     # Unwrapped plain result passes wrapped=False.

@@ -11,6 +11,7 @@ import time
 from urllib.parse import quote
 
 from playwright.sync_api import expect, sync_playwright
+from browser_readiness import wait_for_chat_ready
 import smoke
 from webapp_smoke import wait_ready
 
@@ -249,8 +250,7 @@ def check_model_terminal_read(page, mode):
             socket.on('framereceived', append)
 
     page.on('websocket', watch)
-    page.get_by_text('ready', exact=True).first.wait_for(timeout=30000)
-    editor = page.locator('[data-slot="composer-rich-input"]').first
+    editor = wait_for_chat_ready(page, timeout_ms=30000)
     send = page.get_by_role('button', name='Send', exact=True).first
     editor.fill('qualification-stream')
     send.click()
@@ -331,8 +331,8 @@ def run(password_path, mode):
                 page.locator('input[name=username]').fill('admin')
                 page.locator('input[name=password]').fill(Path(password_path).read_text())
                 page.locator('button[type=submit]').click()
-                page.wait_for_url(lambda u: '/login' not in u)
-                page.wait_for_function('() => window.hermesDesktop?.terminal !== undefined')
+                page.wait_for_url(lambda u: '/login' not in u, wait_until='domcontentloaded', timeout=60000)
+                page.wait_for_function('() => window.hermesDesktop?.terminal !== undefined', timeout=60000)
                 receiver_mode = 'executor' if mode == 'code' else 'gateway'
                 assert page.evaluate('window.__HERMES_TERMINAL_ENVIRONMENT__') == receiver_mode
                 if origin == LOCAL:

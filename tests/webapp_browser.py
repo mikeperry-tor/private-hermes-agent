@@ -1,8 +1,10 @@
 """Real browser login/origin/cookie/WebSocket checks against disposable ingress."""
 import json
 import sys
+import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from browser_readiness import wait_for_chat_ready
 
 password = Path(sys.argv[1]).read_text()
 LOCAL = 'http://127.0.0.1:19120'
@@ -93,10 +95,13 @@ with sync_playwright() as playwright:
             assert all(c['secure']==origin.startswith('https:') for c in sessions)
             assert all(c['name'].startswith('__Host-')==origin.startswith('https:') for c in sessions)
             # Qualify chat once per ingress instead of before every content case.
-            page.get_by_text('ready', exact=True).first.wait_for(timeout=30000)
-            editor = page.locator('[data-slot="composer-rich-input"]').first
+            editor = wait_for_chat_ready(page, timeout_ms=30000)
+            deadline = time.monotonic() + 30.0
+            while time.monotonic() < deadline and not any('gateway.ready' in str(f) for f in chat_frames):
+                page.wait_for_timeout(150)
+            assert any('gateway.ready' in str(f) for f in chat_frames), f'{origin}: gateway.ready not received'
             editor.fill('qualification-stream')
-            editor.press('Enter')
+            page.get_by_role('button', name='Send', exact=True).first.click(timeout=30000)
             page.get_by_text('PRIVATE-CHAT-STREAM-OK', exact=False).wait_for(timeout=30000)
             assert any('PRIVATE-CHAT-' in str(frame) for frame in chat_frames), 'No live chat text arrived over WebSocket'
             other = 'https://other.example.ts.net' if origin.startswith('https:') else 'http://127.0.0.1:19121'

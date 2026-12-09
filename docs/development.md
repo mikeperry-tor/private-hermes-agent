@@ -344,40 +344,41 @@ Debian 13 ARM64 rootless Podman 5.4.2 (Compose 5.7.1) includes:
 
 ## Packaged Hermes qualification
 
-The derived Hermes image builds from official Hermes v0.23.5
-(`a428f5344f777ccafe389c79d5b09384abef1437`, multiarch index
-`sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854`). The
+The derived Hermes image builds from official Hermes v1.0.0
+(`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`, multiarch index
+`sha256:0e964bd756f03328d591d12e5457259fdc494f014defc800dfe36798f9d392a8`). The
 build verifies the ARM64 source stamp and renderer receipt against official
-source hash `e8a66082388923bfa5b6e0d8b305790ada6bf65ac6e793abb36782a42dfd241b`
+source hash `72372e272567b35899fa2ad30b02b728512c3d0681d23ac46533e050d3f544fe`
 before applying the [downstream patches](updates-and-plugins.md#downstream-responsibility-inventory).
 The packaged candidate patch (`0001-upstream-candidates.patch`, SHA-256
-`399f55e50ad47cb58118b29087ea714b6d0df9508df8cc26371a26499848cf90`) is exported
-from `stack-patches/v0.23.5/combined` (`5e66fe39362f244cbb07882da78494d912e6e816`). Downstream patches `0002`
-through `0004`, `0008`, and `0010` through `0013` apply unchanged;
-`0009-browser-response-policy.patch` also removes upstream's Google Fonts
-preconnect and stylesheet tags from `hermes_cli/dashboard_auth/login_page.py`,
-anchors non-prefix routes in `hermes_cli/dashboard_auth/middleware.py`, and
-requires authentication for metadata routes in
-`hermes_cli/dashboard_auth/public_paths.py`.
+`a2f4e5bb75c1c7f887ef27ff1db5c9f0962fc35495f4ff35b8e693c59ee89ab7`) is exported
+from `stack-patches/v1.0.0/combined` (`8785b73a14bc0c4c3471e1f4e6177f09c5d5468e`).
+Downstream patches `0002` through `0004` and `0008` through `0013` are rebased
+onto `v1.0.0` (targeting `terminal_backends/`, `bots/desktop/`, `browser/`, and
+`tools/mcp/`); `0008` also gates `/api/git/github-pr` and `/api/linear/issue`
+link previews in private content modes, `0009` adds
+`X-Private-Hermes-Trusted-Page` to `/webapp/launch` and `/webapp/window` and
+strips Google Fonts from exported session HTML, `browser_policy.py` adds
+`/webapp/gateway-connections/oauth/callback` to `native_auth_page`, and `0010`
+gates the five new media components in `apps/desktop/src/`.
 See [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
 for the local topic and replay record.
 
-The table records the v0.23.5 qualification matrix across macOS Docker Desktop
+The table records the v1.0.0 qualification matrix across macOS Docker Desktop
 ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 
 | Check or contract | Docker Desktop ARM64 | Native Linux Docker ARM64 | Rootless Podman ARM64 |
 | --- | --- | --- | --- |
-| `make check` (298 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
+| `make check` (299 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
 | Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
-| `make hermes-ui-test` (TypeScript and 305 Vitest renderer tests across 17 files) | Passed | Covered by shared build | Covered by shared build |
+| `make hermes-ui-test` (TypeScript and 383 Vitest renderer tests across 17 files) | Passed | Covered by shared build | Covered by shared build |
 | `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |
 | `make webapp-test` (4 content modes across Chromium, Firefox, WebKit, Code and Agent terminals, stale-document restart, logout, and off, DNS canary, 12-endpoint MCP) | Passed | Passed | Passed |
 | `make computer-use-test` (SSH desktop CUA, takeover leases, Chromium sandbox, idle stop, variant switching) | Passed | Passed | Passed |
 | `make browser-use-test` (executor browser harness, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Passed | Passed |
 | `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Passed | Passed | Passed |
-| `make storage-test`, `make images-test`, `make plugins-test` | Passed | Passed | Passed |
-| `tests/bind_mount_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py`, `capability_bootstrap.py`, `project_mount_smoke.py` | Passed | Passed | Passed |
-| `tests/project_mount_lifecycle.py --variant lean --prior-ref a35b41c` (populated v0.23.4 to v0.23.5 upgrade, classic, TUI, and WebApp browser) | Passed | Passed | Passed |
+| `make storage-test` (including schema 54 to 57 migration), `make images-test`, `make plugins-test`, `make x402_treazury-test` | Passed | Passed | Passed |
+| `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Passed | Passed | Passed |
 | `make podman-paths-test` (39 allowed and forbidden path checks on live stack) | n/a | n/a | Passed |
 
 Simulated TLS covers authenticated HTTPS checks, Tor routing is verified
@@ -568,9 +569,9 @@ and [hermes-upstream-prep.md](plans/hermes-upstream-prep.md).
 Candidate tests run inside temporary Docker Desktop Linux ARM64 containers
 with isolated homes, `--init`, no engine socket, and no private mounts (using
 `scripts/check` and containerized Python and Node toolchains). The active
-release replay targets Hermes v0.23.5 (`a428f5344f777ccafe389c79d5b09384abef1437`,
-`stack-patches/v0.23.5/combined` at `5e66fe39362f244cbb07882da78494d912e6e816`),
-with the 11 wave branches currently rebased onto `v0.23.5` ahead of Stage 2
+release replay targets Hermes v1.0.0 (`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`,
+`stack-patches/v1.0.0/combined` at `8785b73a14bc0c4c3471e1f4e6177f09c5d5468e`),
+with the 11 wave branches currently rebased onto `v1.0.0` ahead of Stage 2
 (the table below retains the prior `origin/main` `04be1bc06` submission
 baseline until Stage 2 hops onto `origin/main`).
 The [submission plan](plans/hermes-upstream-prep.md#1-branches-to-submit) records
@@ -613,6 +614,7 @@ the local submission branches and bases for all upstream candidate topics.
   OS clipboard integration, and financial operations are outside candidate
   evidence.
 - Detailed wave verification logs are stored locally in ignored
-  `upstream_work/wave-rebase-evidence/v0.23.5/` (with prior `origin/main`
-  `04be1bc06` logs in `upstream_work/wave-rebase-evidence/main/` and earlier
-  `v0.23.4` logs in `upstream_work/wave-rebase-evidence/`).
+  `upstream_work/wave-rebase-evidence/v1.0.0/` (with prior `v0.23.5` logs in
+  `upstream_work/wave-rebase-evidence/v0.23.5/`, `origin/main` `04be1bc06` logs
+  in `upstream_work/wave-rebase-evidence/main/`, and earlier `v0.23.4` logs in
+  `upstream_work/wave-rebase-evidence/`).

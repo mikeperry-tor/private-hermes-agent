@@ -104,6 +104,7 @@ def check():
             for bypass in (False, True):
                 policy = SimpleNamespace(
                     cwd=cwd, ignore_user_config=bypass, base_url='', provider='',
+                    terminal_json='{}',
                     config=lambda _authority: {'model': {'context_length': common['context_length']}},
                     current_model=lambda _authority: 'fixture',
                 )
@@ -127,7 +128,10 @@ def main():
 
     fixture = Path(__file__).resolve()
     with tempfile.TemporaryDirectory(prefix='context-managed-') as managed:
-        (Path(managed) / 'config.yaml').write_text('context_references:\n  fetch_urls: false\n')
+        Path(managed).chmod(0o755)
+        cfg = Path(managed) / 'config.yaml'
+        cfg.write_text('context_references:\n  fetch_urls: false\n')
+        cfg.chmod(0o644)
         subprocess.run([
             *engine_command(), 'run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
             '-e', 'HERMES_HOME=/tmp/context-reference-home', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',

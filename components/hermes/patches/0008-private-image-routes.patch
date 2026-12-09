@@ -1,10 +1,11 @@
+diff --git a/hermes_cli/web_routers/files.py b/hermes_cli/web_routers/files.py
+index b5ba12c18d..05e029e8ca 100644
 --- a/hermes_cli/web_routers/files.py
 +++ b/hermes_cli/web_routers/files.py
-@@ -552,89 +552,6 @@
-     encoded = await asyncio.to_thread(_read_base64_file, target)
+@@ -644,90 +644,6 @@ async def get_media(path: str):
      return {"data_url": f"data:{_MEDIA_CONTENT_TYPES[target.suffix.lower()]};base64,{encoded}"}
-
--
+ 
+ 
 -# Remote image URLs an authenticated proxy may fetch for a client that cannot
 -# reach the CDN itself (#74564: a Desktop on a restricted network renders an
 -# agent-generated FAL image inline; the direct link is blocked, but the GATEWAY
@@ -87,18 +88,58 @@
 -
 -    encoded = base64.b64encode(data).decode("ascii")
 -    return {"data_url": f"data:{content_type};base64,{encoded}"}
-
-
+-
+-
  def _decode_data_url(data_url: str) -> tuple[bytes, str]:
+     from hermes_cli.web_server import _MANAGED_FILE_MAX_BYTES
+     text = (data_url or "").strip()
+diff --git a/hermes_cli/web_routers/git.py b/hermes_cli/web_routers/git.py
+index 6cf0fe3a35..6aeb84228f 100644
+--- a/hermes_cli/web_routers/git.py
++++ b/hermes_cli/web_routers/git.py
+@@ -185,6 +185,13 @@ async def github_pr_preview_route(
+     the PR does not exist or the credentials cannot see it, 429 when GitHub rate-limits or the
+     preview budget is spent (with no earlier preview to answer from), 502 when GitHub cannot answer.
+     """
++    from hermes_cli.private_external_content import deployment_mode
++
++    if deployment_mode() != "browser_native":
++        raise HTTPException(
++            status_code=403,
++            detail="External link previews are disabled by deployment policy.",
++        )
+     try:
+         _github_pr_preview.validate_pr_ref(owner, repo, number)
+         async with _github_pr_semaphore():
+diff --git a/hermes_cli/web_routers/linear.py b/hermes_cli/web_routers/linear.py
+index ad2a583651..1309d592e4 100644
+--- a/hermes_cli/web_routers/linear.py
++++ b/hermes_cli/web_routers/linear.py
+@@ -40,6 +40,13 @@ async def linear_issue_preview_route(workspace: str = "", identifier: str = "",
+     or Linear is not connected, 429 when Linear rate-limits or the preview budget is spent (with no
+     earlier preview to answer from), 502 when Linear cannot answer.
+     """
++    from hermes_cli.private_external_content import deployment_mode
++
++    if deployment_mode() != "browser_native":
++        raise HTTPException(
++            status_code=403,
++            detail="External link previews are disabled by deployment policy.",
++        )
+     try:
+         _linear_issue_preview.validate_issue_ref(workspace, identifier)
+         async with _linear_issue_semaphore():
+diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
+index d3dee137a6..79c6f6b5b3 100644
 --- a/hermes_cli/web_server.py
 +++ b/hermes_cli/web_server.py
-@@ -823,6 +823,9 @@
- import hermes_cli.web_routers.uploads as _upload_routes
+@@ -839,6 +839,9 @@ import hermes_cli.web_routers.uploads as _upload_routes
  from fastapi import Depends as _Depends
  from hermes_cli.web_server_surface import route_on as _route_on
-+
+ 
 +from hermes_cli.private_external_content import mount_content_routes
 +mount_content_routes(app)
-
++
  app.include_router(_files_routes.router)
  # The Webapp's routes exist only on the surfaces whose policy names them (404 elsewhere).
+ app.include_router(_upload_routes.router, dependencies=[_Depends(_route_on("browser_files"))])

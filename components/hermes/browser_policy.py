@@ -94,6 +94,7 @@ class PrivateContentMiddleware:
                     path == '/login'
                     or path.startswith('/auth/')
                     or path.startswith('/api/mcp/oauth/callback/')
+                    or path == '/webapp/gateway-connections/oauth/callback'
                 )
                 preview_page = path in ('/assets/webapp-preview.html', '/assets/webapp-guest.html')
                 native_auth = native_auth_page or preview_page

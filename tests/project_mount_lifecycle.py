@@ -49,6 +49,7 @@ def extract_revision(checkout, revision):
 def webapp_project(origin, password, nonce):
     from code_terminal_browser import close_shell, command, metadata, open_shell
     from playwright.sync_api import sync_playwright
+    from browser_readiness import wait_for_chat_ready
 
     for _ in range(120):
         try:
@@ -73,12 +74,11 @@ def webapp_project(origin, password, nonce):
             assert meta['cwd'] == TARGET
             assert 'webapp project' in command(page, "printf 'webapp project\\n' > webapp.txt; cat webapp.txt")
             close_shell(page, meta)
-            page.get_by_text('ready', exact=True).first.wait_for(timeout=30000)
-            composer = page.locator('[data-slot="composer-rich-input"]').first
+            composer = wait_for_chat_ready(page, timeout_ms=30000)
 
             def submit(probe):
                 composer.fill(f'qualification-project-{probe} web {nonce}')
-                composer.press('Enter')
+                page.get_by_role('button', name='Send', exact=True).first.click(timeout=30000)
 
             submit('edit')
             page.get_by_text(f'PRIVATE-PROJECT-EDIT-OK-web-{nonce}', exact=False).wait_for(timeout=75000)

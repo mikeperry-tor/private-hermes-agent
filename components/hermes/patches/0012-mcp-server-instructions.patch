@@ -1,8 +1,8 @@
 diff --git a/agent/system_prompt.py b/agent/system_prompt.py
-index 4378430..a5089c3 100644
+index 0b5f24b6df..7eac60602d 100644
 --- a/agent/system_prompt.py
 +++ b/agent/system_prompt.py
-@@ -790,6 +790,127 @@ def _context_files_part(agent: Any, ctx_len: Optional[int], soul_loaded: bool) -
+@@ -797,6 +797,127 @@ def _context_files_part(agent: Any, ctx_len: Optional[int], soul_loaded: bool) -
          allow_install_tree_fallback=agent.platform in ("cli", "tui"), home_override=_agent_home(agent))]
  
  
@@ -68,15 +68,15 @@ index 4378430..a5089c3 100644
 +        except Exception:
 +            pass
 +    try:
-+        from tools.mcp_tool_discovery import get_mcp_server_instructions
++        from tools.mcp.manager import get_mcp_server_instructions
 +        entries = get_mcp_server_instructions(names)
 +    except Exception:
 +        return None
 +    if not entries:
 +        return None
 +
-+    from tools.ansi_strip import sanitize_display_text, strip_tool_metadata_text
-+    from tools.threat_patterns import scan_for_threats
++    from approval.threat_patterns import scan_for_threats
++    from utils.text import sanitize_display_text, strip_tool_metadata_text
 +
 +    header = f"{_MCP_INSTRUCTIONS_HEADING}\n\n{_MCP_INSTRUCTIONS_FRAMING}"
 +    blocks: list[str] = [header]
@@ -130,7 +130,7 @@ index 4378430..a5089c3 100644
  def _join_tier(parts: list[Optional[str]]) -> str:
      """Join non-empty parts; None/blank entries are dropped."""
      return "\n\n".join(p.strip() for p in parts if p and p.strip())
-@@ -844,7 +965,11 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None)
+@@ -851,7 +972,11 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None)
      # ── Volatile tier (most likely to differ on a rebuild; kept last so the stable prefix stays reusable) ──
      # Skills are runtime-mutable, so the index leads the volatile band: on a longest-prefix
      # backend an unchanged index stays inside the reused prefix; a changed one re-prefills from here.
@@ -143,16 +143,14 @@ index 4378430..a5089c3 100644
      # Plugin sections are confined to one coarse anchor in the volatile tail so
      # a resumed process can reconstruct the stable prefix without re-running plugins.
      volatile_parts.extend(_plugin_section_blocks(_frozen_plugin_prompt_sections(agent), "after_memory"))
-diff --git a/tools/mcp_tool_discovery.py b/tools/mcp_tool_discovery.py
-index 8329e3d..2dea054 100644
---- a/tools/mcp_tool_discovery.py
-+++ b/tools/mcp_tool_discovery.py
-@@ -959,3 +959,30 @@ def get_registered_mcp_server_names() -> set:
-     """Server names that registered at least one tool (live, filtered — not config.yaml)."""
-     with _core._lock:
-         return set(_core._mcp_tool_server_names.values())
-+
-+
+diff --git a/tools/mcp/manager.py b/tools/mcp/manager.py
+index 58dd4ffa0c..158a3a8b2f 100644
+--- a/tools/mcp/manager.py
++++ b/tools/mcp/manager.py
+@@ -1030,6 +1030,33 @@ def get_registered_mcp_server_names() -> set:
+         return set(_store.tool_server_names.values())
+ 
+ 
 +def get_mcp_server_instructions(
 +    tool_names: Set[str] | frozenset[str], *, scope: Optional[str] = None
 +) -> list[tuple[str, str]]:
@@ -161,20 +159,25 @@ index 8329e3d..2dea054 100644
 +    if not tool_names:
 +        return []
 +    if scope is None:
-+        scope = _core._mcp_registry_scope()
-+    with _core._lock:
++        scope = _models._mcp_registry_scope()
++    with _store.lock:
 +        server_names = {
-+            _core._mcp_tool_server_names[name]
++            _store.tool_server_names[name]
 +            for name in tool_names
-+            if name in _core._mcp_tool_server_names
++            if name in _store.tool_server_names
 +        }
 +        if not server_names:
 +            return []
 +        results: list[tuple[str, str]] = []
 +        for server_name in sorted(server_names):
 +            key = _resolve_server_key(server_name, scope, current=False)
-+            server = _core._servers.get(key)
++            server = _store.servers.get(key)
 +            raw = getattr(getattr(server, "initialize_result", None), "instructions", None)
 +            if isinstance(raw, str) and raw.strip():
 +                results.append((server_name, raw))
 +        return results
++
++
+ _managers_lock = threading.Lock()
+ _managers: dict[str, MCPManager] = {}
+ 
