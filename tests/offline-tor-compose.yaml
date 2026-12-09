@@ -9,3 +9,4 @@ services:
         bind: {create_host_path: false}
     healthcheck:
       test: [CMD, test, -S, /run/tor-control/control.sock]
+      interval: 2s

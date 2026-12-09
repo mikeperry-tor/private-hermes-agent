@@ -40,13 +40,13 @@ def render_proxy(values):
 
 
 def wait_ready():
-    for attempt in range(120):
+    for attempt in range(480):
         try:
             if http('/login')[0] == 200:
                 return
         except OSError:
             pass
-        time.sleep(1)
+        time.sleep(0.25)
     raise RuntimeError('Native gateway webapp did not become ready')
 
 
@@ -238,22 +238,9 @@ else: raise AssertionError('Funnel reached localhost frontend')
             auth = {'password_hash': hash_password(password), 'secret': secrets.token_urlsafe(48)}
             (folder / 'auth.json').write_text(json.dumps(auth))
             (folder / 'password').write_text(password)
-            smoke.compose('run', '--rm', 'setup')
-            smoke.compose('restart', 'hermes')
-            wait_ready()
-            browser_checks(folder / 'password', 'rotation')
-            smoke.python('hermes', "from pathlib import Path; assert not Path('/tmp/webapp-browser-proof').exists()")
-            smoke.python('executor', "from pathlib import Path; assert Path('/tmp/webapp-browser-proof').read_text().strip()=='browser-terminal'; assert Path('/workspace/webapp-browser-file.txt').read_text()=='browser file proof'")
-            smoke.python('executor', """import pathlib,socket
-for path in ('/run/webapp/auth.json','/opt/data/config.yaml','/run/tailscale/tailscaled.sock'):
- assert not pathlib.Path(path).exists(),path
-for host,port in (('10.203.85.2',9120),('10.203.85.3',8080),('10.203.85.3',19120),('10.203.87.3',8443)):
- try: socket.create_connection((host,port),timeout=.5)
- except OSError: pass
- else: raise AssertionError('Executor reached private ingress')
-""")
-            print('PASS: default browser terminal and file API use SSH; executor cannot reach private ingress or credentials', flush=True)
-            # Seed real native history and SSH files; no inference is invoked.
+            # Seed real native history, privacy-assets plugin, and SSH media files
+            # before the password-rotation restart so the plugin loads without an
+            # extra recreate before the tor_proxied content-mode checks.
             content_fixture = (ROOT / 'tests/fixtures/content-session.py').read_text()
             smoke.python('hermes', content_fixture)
             smoke.python('executor', """import base64,wave
@@ -269,12 +256,28 @@ subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-f','lavfi','-i','c
 print(base64.b64encode(p.read_bytes()).decode())
 """).stdout.strip()
             smoke.python('executor', "from pathlib import Path; import base64; Path('/workspace/private-content-local.mp4').write_bytes(base64.b64decode(" + repr(video) + "))")
+            smoke.compose('run', '--rm', 'setup')
+            smoke.compose('restart', 'hermes')
+            wait_ready()
+            browser_checks(folder / 'password', 'rotation')
+            smoke.python('hermes', "from pathlib import Path; assert not Path('/tmp/webapp-browser-proof').exists()")
+            smoke.python('executor', "from pathlib import Path; assert Path('/tmp/webapp-browser-proof').read_text().strip()=='browser-terminal'; assert Path('/workspace/webapp-browser-file.txt').read_text()=='browser file proof'")
+            smoke.python('executor', """import pathlib,socket
+for path in ('/run/webapp/auth.json','/opt/data/config.yaml','/run/tailscale/tailscaled.sock'):
+ assert not pathlib.Path(path).exists(),path
+for host,port in (('10.203.85.2',9120),('10.203.85.3',8080),('10.203.85.3',19120),('10.203.87.3',8443)):
+ try: socket.create_connection((host,port),timeout=.5)
+ except OSError: pass
+ else: raise AssertionError('Executor reached private ingress')
+""")
+            print('PASS: default browser terminal and file API use SSH; executor cannot reach private ingress or credentials', flush=True)
             for content_mode in ('tor_proxied', 'ask', 'off', 'browser_native'):
                 os.environ['WEBAPP_EXTERNAL_CONTENT'] = content_mode
                 values['external_content'] = content_mode
-                (folder / 'proxy.cfg').write_text(render_proxy(values))
-                smoke.compose('up', '-d', '--no-deps', '--force-recreate', 'hermes', 'webapp-proxy')
-                wait_ready()
+                if content_mode != 'tor_proxied':
+                    (folder / 'proxy.cfg').write_text(render_proxy(values))
+                    smoke.compose('up', '-d', '--no-deps', '--force-recreate', 'hermes', 'webapp-proxy')
+                    wait_ready()
                 subprocess.run([os.environ.get('WEBAPP_BROWSER_PYTHON', sys.executable),
                                 str(ROOT / 'tests/private_content_browser.py'), str(folder / 'password'),
                                 content_mode], check=True)
@@ -325,37 +328,37 @@ print(base64.b64encode(p.read_bytes()).decode())
             (folder / 'proxy.cfg').write_text(correct_proxy.replace(
                 'X-Private-Hermes-Content-Mode tor_proxied', 'X-Private-Hermes-Content-Mode off'))
             smoke.compose('restart', 'webapp-proxy')
-            for attempt in range(120):
+            for attempt in range(480):
                 try:
                     if http('/login')[0] == 503:
                         break
                 except OSError:
                     pass
-                time.sleep(1)
+                time.sleep(0.25)
             else:
                 raise RuntimeError('Gateway did not refuse mismatched ingress policy')
             (folder / 'proxy.cfg').write_text(correct_proxy.replace(
                 'http-request set-header X-Private-Hermes-Content-Mode tor_proxied',
                 'http-request del-header X-Private-Hermes-Content-Mode'))
             smoke.compose('restart','webapp-proxy')
-            for attempt in range(120):
+            for attempt in range(480):
                 try:
                     if http('/login')[0] == 503:
                         break
                 except OSError:
                     pass
-                time.sleep(1)
+                time.sleep(0.25)
             else:
                 raise RuntimeError('Gateway did not refuse missing ingress policy')
             (folder / 'proxy.cfg').write_text(correct_proxy.replace(
                 '# WEBAPP_EXTERNAL_CONTENT=tor_proxied', '# WEBAPP_EXTERNAL_CONTENT=off', 1))
             smoke.compose('restart', 'webapp-proxy')
             identifier = smoke.compose('ps','-q','--all','webapp-proxy').stdout.strip()
-            for attempt in range(120):
+            for attempt in range(480):
                 state = json.loads(subprocess.check_output([*engine_command(),'inspect','--format','{{json .State}}',identifier],text=True))
                 if state['ExitCode'] != 0:
                     break
-                time.sleep(1)
+                time.sleep(0.25)
             else:
                 raise RuntimeError('Proxy did not visibly refuse stale generated policy')
             assert 'External-content policy mismatch' in smoke.compose('logs','webapp-proxy').stdout

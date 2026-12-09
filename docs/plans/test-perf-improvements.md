@@ -79,9 +79,9 @@ place as phases complete.
 | --- | --- | --- | --- | --- | --- |
 | Baseline measurements | Docker and Rootless Podman timings on `debvml` | `eecbea8` | Docker (~39m) and Rootless Podman (~69m) complete | N/A | Done |
 | Pre-implementation design review | Challenge Phases 1-5 and verify same-engine reuse safety | `16cd2af` | Read-only source audit | Passed with revisions | Done |
-| Phase 1: Same-engine test image sharing and build-once batching | `compose.yaml`, `compose.funnel.yaml`, `tests/*compose.yaml`, `Makefile`, `scripts/deployment.py`, `tests/smoke.py`, `tests/onion_smoke.py`, `tests/x402_treazury_smoke.py` | `d071207` | Docker Desktop: `make check` (299 tests), `make test-build`, `make images-test`, `tests/hermes_build.py` (Podman pending) | Pending intermediate review | In progress |
-| Phase 2: Offline Tor (`DisableNetwork 1`) for non-live suites | `tests/offline-tor-compose.yaml`, `tests/smoke.py`, `tests/browser_use_smoke.py`, `tests/webapp_smoke.py` (non-live) | Pending | Docker Desktop: `make check`, `make browser-use-test` (2m 39s) passed; `plugins-test` confirmed to require live Tor (`uv lock` fetches `misaki.git`) (Podman pending) | Pending intermediate review | In progress |
-| Phase 3: `webapp-test` polling and redundant-recreate cleanup | `tests/webapp_smoke.py` | Pending | `make webapp-test` | Pending | Pending |
+| Phase 1: Same-engine test image sharing and build-once batching | `compose.yaml`, `compose.funnel.yaml`, `tests/*compose.yaml`, `Makefile`, `scripts/deployment.py`, `tests/smoke.py`, `tests/onion_smoke.py`, `tests/x402_treazury_smoke.py` | `d071207` | Docker Desktop: `make check` (299 tests), `make test-build`, `make images-test`, `tests/hermes_build.py` (Podman pending) | Passed intermediate review | In progress |
+| Phase 2: Offline Tor (`DisableNetwork 1`) for non-live suites | `tests/offline-tor-compose.yaml`, `tests/smoke.py`, `tests/browser_use_smoke.py`, `tests/webapp_smoke.py` (non-live) | `19a1b9c` | Docker Desktop: `make check`, `make browser-use-test` (2m 39s) passed; `plugins-test` confirmed to require live Tor (`uv lock` fetches `misaki.git`) (Podman pending) | Passed intermediate review | In progress |
+| Phase 3: `webapp-test` polling and redundant-recreate cleanup | `tests/webapp_smoke.py` | Pending | `make webapp-test` | Pending | In progress |
 | Phase 4: Parameterized `NETWORK_PREFIX` and bounded parallel runner | `Makefile`, port-free suites (`smoke.py`, `browser_use_smoke.py`, `storage_smoke.py`, `plugins_smoke.py`, `x402_treazury_smoke.py`, `images-compose.yaml`, `images_check.py`), `tests/run_qualification.py` | Pending | 3-slot parallel run (`10.203`, `10.205`, `10.206`) with zero collisions | Pending | Pending |
 | Phase 5: `project_mount_lifecycle.py` current-ref reuse | `tests/project_mount_lifecycle.py` | Pending | `--variant lean --prior-ref` | Pending | Pending |
 | Final combined review and cleanup | Net diff over base, guide updates, plan removal | Pending | Full cross-engine timing comparison | Pending | Pending |
@@ -268,9 +268,10 @@ serially even on multi-core hosts with abundant RAM.
   fixed slots on valid disjoint prefixes `10.203`, `10.205`, and `10.206`
   (never `10.204`, which is reserved for GRE inner addresses): Slot A for
   `webapp-test` and `onion-test`, Slot B for live-Tor and desktop suites
-  (`test`, `computer-use-test`, `browser-use-test`, `x402_treazury-test`), and
-  Slot C for offline suites (`plugins-test`, `storage-test`, `images-test`),
-  running after `make test-build` with `SKIP_CHECK=1 SKIP_BUILD=1`.
+  (`test`, `computer-use-test`, `browser-use-test`, `x402_treazury-test`,
+  `plugins-test`), and Slot C for offline suites (`storage-test`,
+  `images-test`), running after `make test-build` with
+  `SKIP_CHECK=1 SKIP_BUILD=1`.
 
 **Expected savings:** ~40-55% reduction in remaining wall-clock time on
 multi-core hosts (for example, overlapping `webapp-test`, `test` /
