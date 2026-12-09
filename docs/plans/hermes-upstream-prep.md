@@ -10,37 +10,36 @@ Prepare the Private Hermes upstream candidate topics in
 upgrades.
 
 - **Plan path:** `docs/plans/hermes-upstream-prep.md`
-- **Wrapper branch and starting commit:** `hermes-v0.23.5` at `a35b41c`
-- **Current status:** Stage 1 and the Private Hermes `v0.23.5` stack upgrade
-  are complete (`v0.23.5` wave branches `W1-1` through `W3-3` and
-  `stack-patches/v0.23.5/combined` at `5e66fe393` verified and independently
-  reviewed; Private Hermes `v0.23.5` stack upgrade passed full cross-engine
-  qualification on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux
-  Docker, and Debian 13 ARM64 rootless Podman; ready for Phase 3). All 11 prior
-  `04be1bc06` heads are preserved under `backup/04be1bc06/*`, alongside
-  `backup/88a1c1f4b/*`, `backup/v0.23.4/*`, `stack-patches/v0.23.4/combined`
+- **Wrapper branch and starting commit:** `hermes-v1.0` at `fdd0046`
+- **Current status:** Stage 1 Phase 0 is complete for `v0.23.5 -> v1.0.0`
+  (`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`, 8,743 commits; `v0.23.6` at
+  `a6d60eda2` is skipped as a packaged release and kept available as a
+  temporary git stepping stone for shim-heavy waves). Paused at the Phase 0
+  gate before rebasing any wave branches. All 11 `v0.23.5` heads are preserved
+  under `backup/v0.23.5/*`, alongside `backup/04be1bc06/*`,
+  `backup/88a1c1f4b/*`, `backup/v0.23.4/*`, `stack-patches/v0.23.5/combined`
+  (`5e66fe393`), `stack-patches/v0.23.4/combined`
   (`1cdcf6a54338c0f02b2a09f280a688ff20ad5ad7`), and the `v0.23.3` release
   replay (`1d3dec980055f3bbffaa15e5eabf7a998520d962`).
-- **Two-stage `v0.23.5` strategy:** Follow
+- **Two-stage `v1.0.0` strategy:** Follow
   [Rebuild the candidate patch for a new release](../update-workflow.md#rebuild-the-candidate-patch-for-a-new-release)
   and
   [planned pauses and multi-stage transitions](../planning-workflow.md#planned-pauses-and-multi-stage-transitions):
-  - **Stage 1 (`04be1bc06 -> v0.23.5` `a428f5344f777ccafe389c79d5b09384abef1437`,
-    554 commits, 540 files):** Rebase the 11 already-clean wave branches onto
-    `v0.23.5`, build and review `stack-patches/v0.23.5/combined`, then pause
-    this plan to execute the separate Private Hermes `v0.23.5` stack upgrade
-    and live cross-engine qualification under
+  - **Stage 1 (`v0.23.5` `a428f5344` -> `v1.0.0` `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`,
+    8,743 commits):** Rebase the 11 active wave branches onto `v1.0.0` (using
+    `v0.23.6` `a6d60eda2` only as a temporary git stepping stone for individual
+    branches hit heavily by `v0.23.6`'s shim-backed package reorganization),
+    build and review `stack-patches/v1.0.0/combined`, then pause this plan to
+    execute the Private Hermes `v1.0.0` stack upgrade, full-scope security and
+    privacy audits, and cross-engine qualification under
     [docs/update-workflow.md](../update-workflow.md).
-  - **Stage 2 (`v0.23.5 -> origin/main`, currently `e440767da0`, 1,159 commits,
-    2,944 files):** After `v0.23.5` passes live qualification, verify wave sync,
-    hop `W1-1` through `W3-3` onto latest `origin/main` across upstream's
-    post-`v0.23.5` package moves (`browser/`, `speech/`, `tools/mcp/`,
-    `agent/subagents/`, `tools/results.py`, `tools/context.py`,
-    `utils/url_safety.py`, and slash-command retirements), and fold any
-    accumulated small fixup commits into their owning logical commits so each
-    branch stays clean for upstream review. If upstream PR submission is not
-    immediate, Stage 2 can wait until right before opening PRs so rapid `main`
-    churn is absorbed once.
+  - **Stage 2 (`v1.0.0` `2e0157dd9` -> `origin/main`, currently `0b92776a3d`,
+    593 commits):** Hold Stage 2 until Stage 1 packaging, full-scope security
+    and privacy audits, and cross-engine qualification complete and the
+    operator confirms Stage 2 timing. Then verify wave sync, hop `W1-1` through
+    `W3-3` onto latest `origin/main`, and fold any accumulated small fixup
+    commits into their owning logical commits so each branch stays clean for
+    upstream review.
 - **Wave structure:** 3 waves (11 active PRs and 1 deferred design) using
   wave-numbered drafts (`W1-*.md`, `W2-*.md`, `W3-*.md`, `deferred-*.md`). Each
   security and isolation boundary stays whole in a single PR with clean,
@@ -51,9 +50,9 @@ upgrades.
   for Python, `scripts/check`, and contract-generation runs and `/src:ro` for
   Desktop and `ui-tui` runs) using
   [Offline Docker verification for upstream branches](../update-workflow.md#offline-docker-verification-for-upstream-branches).
-  Packaged Private Hermes cross-engine runtime qualification on Docker Desktop,
-  native Linux Docker, and rootless Podman runs in the separate `v0.23.5`
-  upgrade plan during the Pause between Stage 1 and Stage 2.
+  Packaged Private Hermes cross-engine runtime qualification on macOS Docker
+  Desktop ARM64, native Linux Docker (`ssh debvml`), and rootless Podman
+  (`ssh debvml`) runs during the Pause between Stage 1 and Stage 2.
 - **Hard constraints:**
   - Never weaken isolation boundaries, fail-closed checks, or existing wrapper
     security contracts (`AGENTS.md`).
@@ -94,37 +93,80 @@ Update this table in place as each phase and branch completes.
 
 | Phase or item | Target branch | Target base | Commit or ref | Validation (`scripts/check` and Docker tests) | Draft | Review | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Phase 0: Pre-flight, `backup/04be1bc06/*`, and overlap scan | `v0.23.5` (`a428f5344`) | `v0.23.5` (`a428f5344`) | `a428f5344` (`04be1bc06 -> a428f5344 -> origin/main`) | 11 `backup/04be1bc06/*` refs saved; 0 build-input changes (`pyproject.toml`, `uv.lock`, `package.json` TS `6.0.3`, `pnpm-lock.yaml`); 0 topics superseded in `04be1bc06..a428f5344`; offline Docker test images verified present | n/a | n/a | Done |
-| `W1-1` Managed config | `fix/managed-config` | `a428f5344` (`v0.23.5`) | `7b8efdc04` (2 commits) | `scripts/check` 22/22 ok (0 blocking, 1 advisory); 60/61 Python files, 657 passed, 4 skipped (`v0.23.5/W1-1.log`; 1 container-only mode check in `test_config_edit_seed.py`) | `W1-1-managed-config.md` | Clean | Done |
-| `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `a428f5344` (`v0.23.5`) | `da4f1b9f5` (7 commits) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 15 Python files, 144 passed, 14 skipped (`v0.23.5/W1-2.log`); Desktop `tsc` and `ui-tui` `tsc`/8 passed (`v0.23.5/W1-ui.log`) | `W1-2-ssh-workspace-fixes.md` | Clean | Done |
-| `W1-3` Desktop and browser fixes | `fix/executor-desktop-browser` | `a428f5344` (`v0.23.5`) | `027b4ee52` (3 commits) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 107/110 Python files, 1,227 passed (`v0.23.5/W1-3.log`; 3 ambient-container files); Desktop `tsc` and 6 passed (`v0.23.5/W1-W3-ui.log`) | `W1-3-executor-desktop-browser-fixes.md` | Clean | Done |
-| `W1-4` Literal SSH and OSC 7 `cwd` | `fix/terminal-ssh-cwd` | `a428f5344` (`v0.23.5`) | `99d2d45e9` (1 commit) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 6 Python files, 44 passed (`v0.23.5/W1-4.log`); Desktop `tsc`, 3 UI and 117 Electron passed, 4 skipped (`v0.23.5/W1-W3-ui.log`) | `W1-4-terminal-ssh-cwd.md` | Clean | Done |
-| `W1-5` Speech output placement | `fix/tts-output-placement` | `a428f5344` (`v0.23.5`) | `149480824` (1 commit) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 5 Python files, 18 passed (`v0.23.5/W1-5.log`) | `W1-5-tts-output-placement.md` | Clean | Done |
-| `W2-1` Explicit SSH client config | `feat/ssh-client-config` | `W1-1` (`7b8efdc04`) | `aa586c24f` (1 commit) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 4/5 Python files, 113 passed, 20 skipped (`v0.23.5/W2-1.log`; 3 baseline `test_doctor.py` failures) | `W2-1-ssh-client-config.md` | Clean | Done |
-| `W2-2` URL reference opt-out | `feat/url-reference-fetching` | `W1-1` (`7b8efdc04`) | `aec9645c7` (1 commit) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 3 Python files, 69 passed (`v0.23.5/W2-2.log`) | `W2-2-url-reference-fetching.md` | Clean | Done |
-| `W2-3` Managed tool denials | `feat/managed-tool-denials` | `W1-1` (`7b8efdc04`) | `e9261ae44` (6 commits) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 17/18 Python files, 1,102 passed, 8 skipped (`v0.23.5/W2-3.log` plus `test_managed_tool_policy.py` 57/57) | `W2-3-managed-tool-denials.md` | Clean | Done |
-| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `W2-1` and `W1-3` (`f7247915d`) | `9c2c43dd2` (4 commits) | `scripts/check` 22/22 ok (0 blocking, 1 advisory); 9 Python files, 188 passed (`v0.23.5/W3-1.log`) | `W3-1-executor-desktop-placement.md` | Clean | Done |
-| `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `W1-1` and `W1-4` (`58bf13cc8`) | `fab702f44` (6 commits) | `scripts/check` 22/22 ok (0 blocking, 0 advisory); 23 Python files, 316 passed (`v0.23.5/W3-2-python.log`); Desktop `tsc` and 248 passed, `ui-tui` `tsc` ok (`v0.23.5/W1-W3-ui.log`) | `W3-2-webapp-executor-terminals.md` | Clean | Done |
-| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `W1-1`, `W1-2`, and `W2-1` (`a57a75a20`) | `cdf4ca078` (10 commits) | `scripts/check` 22/22 ok (185 files, 0 blocking, 0 advisory); 21 Python files, 204 passed, 14 skipped (`v0.23.5/W3-3-python.log`); `tests/cron/` 202/203 files, 1,840 passed, 10 skipped (`v0.23.5/W3-3-cron.log`) | `W3-3-ssh-executor-isolation.md` | Clean | Done |
-| Phase 2: Combined `v0.23.5` replay, `stack-patches/v0.23.5/combined`, and review | `stack-patches/v0.23.5/combined` | `a428f5344` (`v0.23.5`) | `5e66fe393` (all 11 wave branches merged) | `scripts/check` 22/22 ok (448 files, 0 blocking, 2 advisory); 175 Python files, 1,843 passed, 18 skipped (`v0.23.5/Phase2-combined-python.log`); Desktop `tsc`, 300 UI and 117 Electron passed, `ui-tui` `tsc` and 36 passed (`v0.23.5/Phase2-combined-ui.log`); `test_managed_tool_policy.py` 57/57 | n/a | Clean (0 blocking, 0 material) | Done |
-| Pause: Private Hermes `v0.23.5` stack upgrade and cross-engine qualification | `0001-upstream-candidates.patch` and wrapper pin | `a428f5344` (`v0.23.5`) | `eecbea8` (`0001` SHA-256 `eb5bcdbbe9b3`) | Passed on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux Docker, and Debian 13 ARM64 rootless Podman: `make check` (298), `make hermes-ui-test` (305 Vitest), `tests/hermes_build.py` (HTML, CSS, and `tools.disabled` audits), `make test`, `make webapp-test`, `make computer-use-test`, `make browser-use-test`, `make onion-test`, `make storage-test`, `make images-test`, `make plugins-test`, all 5 standalone smoke scripts, `project_mount_lifecycle.py` (`v0.23.4 -> v0.23.5`), and `make podman-paths-test` (39/39) | n/a | Clean (all upgrade and audit passes) | Done |
+| Phase 0: Pre-flight, `backup/v0.23.5/*`, image verification, and overlap scan | `v1.0.0` (`2e0157dd9`) | `v1.0.0` (`2e0157dd9`) | `2e0157dd9` (`a428f5344 -> a6d60eda2 -> 2e0157dd9 -> 0b92776a3d`) | 11 `backup/v0.23.5/*` refs saved; official `v1.0.0` digest (`sha256:0e964bd756f0`), source commit (`2e0157dd9`, `dirty: false`), and renderer hash (`72372e272567`) verified; no `v1.0.0-desktop` sandbox tag (only weekly `desktop` and `v0.23.6-desktop`); 1 `W1-2` commit superseded (`7f781074e8` -> `09d1125bd1`); 0 downstream patches adopted; both offline Docker test images require rebuild | n/a | n/a | Done |
+| `W1-1` Managed config | `fix/managed-config` | `2e0157dd9` (`v1.0.0`) | `7b8efdc04` (`v0.23.5`; 2 commits) | Pending | `W1-1-managed-config.md` | Pending | Pending |
+| `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `2e0157dd9` (`v1.0.0`) | `da4f1b9f5` (`v0.23.5`; 7 commits) | Pending | `W1-2-ssh-workspace-fixes.md` | Pending | Pending |
+| `W1-3` Desktop and browser fixes | `fix/executor-desktop-browser` | `2e0157dd9` (`v1.0.0`) | `027b4ee52` (`v0.23.5`; 3 commits) | Pending | `W1-3-executor-desktop-browser-fixes.md` | Pending | Pending |
+| `W1-4` Literal SSH and OSC 7 `cwd` | `fix/terminal-ssh-cwd` | `2e0157dd9` (`v1.0.0`) | `99d2d45e9` (`v0.23.5`; 1 commit) | Pending | `W1-4-terminal-ssh-cwd.md` | Pending | Pending |
+| `W1-5` Speech output placement | `fix/tts-output-placement` | `2e0157dd9` (`v1.0.0`) | `149480824` (`v0.23.5`; 1 commit) | Pending | `W1-5-tts-output-placement.md` | Pending | Pending |
+| `W2-1` Explicit SSH client config | `feat/ssh-client-config` | Rebased `W1-1` | `aa586c24f` (`v0.23.5`; 1 commit) | Pending | `W2-1-ssh-client-config.md` | Pending | Pending |
+| `W2-2` URL reference opt-out | `feat/url-reference-fetching` | Rebased `W1-1` | `aec9645c7` (`v0.23.5`; 1 commit) | Pending | `W2-2-url-reference-fetching.md` | Pending | Pending |
+| `W2-3` Managed tool denials | `feat/managed-tool-denials` | Rebased `W1-1` | `e9261ae44` (`v0.23.5`; 6 commits) | Pending | `W2-3-managed-tool-denials.md` | Pending | Pending |
+| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | Rebased `W2-1` and `W1-3` | `9c2c43dd2` (`v0.23.5`; 4 commits) | Pending | `W3-1-executor-desktop-placement.md` | Pending | Pending |
+| `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | Rebased `W1-1` and `W1-4` | `fab702f44` (`v0.23.5`; 6 commits) | Pending | `W3-2-webapp-executor-terminals.md` | Pending | Pending |
+| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | Rebased `W1-1`, `W1-2`, and `W2-1` | `cdf4ca078` (`v0.23.5`; 10 commits) | Pending | `W3-3-ssh-executor-isolation.md` | Pending | Pending |
+| Phase 2: Combined `v1.0.0` replay, `stack-patches/v1.0.0/combined`, and review | `stack-patches/v1.0.0/combined` | `2e0157dd9` (`v1.0.0`) | Pending | Pending | n/a | Pending | Pending |
+| Pause: Private Hermes `v1.0.0` stack upgrade and cross-engine qualification | `0001-upstream-candidates.patch` and wrapper pin | `2e0157dd9` (`v1.0.0`) | Pending | Pending | n/a | Pending | Pending |
 | Phase 3: Verify wave sync, clean history, and hop `W1-1` through `W3-3` onto `origin/main` | `W1-1` through `W3-3` plus combined check | `origin/main` (TBD) | Pending | Pending | Pending refresh | Pending | Pending |
 
 #### Open findings and next action
 
-- Next action: confirm whether to run Stage 2 (Phase 3 hop of `W1-1` through
-  `W3-3` onto latest `origin/main` with commit-history cleanup) now or hold it
-  until right before opening upstream PRs (because `v0.23.5..origin/main`
-  already spans 1,159 commits and multiple package moves).
-- Standalone downstream candidate held back from Waves 1-3:
+- **Next action:** Review the Phase 0 scan and confirm proceeding to rebuild
+  both offline Docker test images and start Stage 1 Phase 1 rebases onto
+  `v1.0.0` (`2e0157dd9`).
+- **Offline Docker test images to rebuild before Phase 1 checks:**
+  - `private-hermes-executor-access-native-tests:local`: `scripts/check` now
+    runs `ty-gate` (`scripts/ci/lint_baseline.py ty-gate`) as a blocking diff
+    guard, and `pyproject.toml` bumped `ty` from `0.0.89` to `1.1.0` and added
+    `qrcode==7.4.2` to core dependencies (`defusedxml==0.7.1`,
+    `aiohttp==3.14.5`, and `ruff==0.15.22` are already present).
+  - `private-hermes-webapp-build:qualification`: `pnpm-lock.yaml` and
+    `apps/desktop/package.json` added `pixelarticons@2.4.2`, bumped
+    `dompurify` (`3.5.0`), `react-router` (`8.5.2`), and `ws` (`8.23.0`),
+    added the `--project ui-node` Vitest project, and switched lint and
+    typecheck scripts to `oxlint`, `oxfmt`, and `tsrs` (root
+    `devDependencies.typescript` remains `6.0.3`).
+- **Wave rebase findings (`a428f5344..2e0157dd9`):**
+  - Nearly all wave file moves occurred in `v0.23.5 -> v0.23.6` (`a6d60eda2`)
+    with 34-line compatibility shims left at old paths (`terminal_backends/`,
+    `bots/`, `browser/`, `approval/`, `tools/{schemas,calls,context,results,toolsets,deferral}.py`,
+    `agent/tool_snapshot.py`, `agent/subagents/`, `hermes_cli/working_diff.py`).
+    Use `v0.23.6` (`a6d60eda2`) as a temporary git stepping stone for
+    `W1-1`, `W1-3`, `W2-1`, `W2-3`, `W3-1`, and `W3-3` (optional for `W1-2`
+    and `W3-2`; direct to `v1.0.0` for `W1-4`, `W1-5`, and `W2-2`).
+  - `W1-2` commit `7f781074e8` (`ENOENT` for missing GNU `realpath` targets) is
+    superseded by upstream `09d1125bd1` and can be dropped.
+  - Reconcile semantic upstream additions during rebase: `W1-1` strict managed
+    YAML (`cdf7f4ca5f`, `1fecc797a6`) and `_LAUNCH_ENVIRON` (`73e9777cbf`);
+    `W1-3` and `W2-3` `device="user"` desktop paths (`6495b585e3`) and
+    parked-MCP toolset revival (`aff536c213`); `W3-1` `unshare(CLONE_NEWUSER)`
+    sandbox-bypass probe (`74a19c5eac`, `678ac6ee32`) in `browser/launcher.py`;
+    `W3-2` `tui_gateway/ws.py` lane extraction and `webapp_relay_proxy.py`
+    Cloud auth; `W3-3` `/api/fs/stat`, File Browser rename, and worktree
+    rebuild paths.
+- **Downstream patches (`0002`-`0013`) and wrapper Dockerfile:**
+  - Upstream adopted none of `0002`-`0013`. Update `components/hermes/Dockerfile`
+    to `COPY --from=webapp-build` the new top-level packages (`approval/`,
+    `bots/`, `browser/`, `terminal_backends/`, plus `speech/` or `utils/` if
+    touched after rebase).
+  - Retarget moved files in `0002` (`terminal_backends/workspace_paths.py`),
+    `0003` (`bots/desktop/*` and `browser.session_cdp` / `browser.session_cloud`
+    imports), `0011` (`tools/mcp/transport.py`), `0012` (`tools/mcp/manager.py`),
+    and `0013` (`tools/mcp/{handlers,policy,schema}.py` and `tools.results`).
+  - Reconcile `0009` against `_GATE_PUBLIC_ICONS` -> `_GATE_PUBLIC_FILES` in
+    `hermes_cli/dashboard_auth/middleware.py` and audit
+    `has_plugin_activation_token(request)` plus `scripts/build/webapp.mjs`'s
+    new `preloadMainBundle()` plugin. Reconcile 14 conflicting files in `0010`
+    and audit 6 new media components in `apps/desktop/src/`.
+- **Standalone downstream candidate held back from Waves 1-3:**
   `components/hermes/patches/0013-mcp-unwrap-result.patch` (unwrapping plain
   model-facing MCP `tools/call` results, out-of-band MCP handler error tracking,
   disabling prose and shape failure heuristics for MCP tools, and pretty-printing
   JSON lines inside multi-block or `<untrusted_tool_result>` outputs in WebApp
   Technical mode) stays as a standalone downstream patch so stack users can
-  exercise it before deciding on an upstream PR. If upstreamed later, account
-  for the post-`v0.23.5` move into `tools/mcp/` and update upstream
-  `tests/tools/test_mcp_structured_content.py` (which asserts the
+  exercise it before deciding on an upstream PR. If upstreamed later, target
+  `tools/mcp/{handlers,policy,schema}.py` and `tools.results` and update
+  upstream `tests/tools/test_mcp_structured_content.py` (which asserts the
   `{"result": ...}` wrapper on `native_images=True` handlers).
 
 ## 1. Branches to submit
@@ -192,8 +234,10 @@ configuration keys alongside all consumers that enforce them.
 
 Run these targets with the container commands in
 [Offline Docker verification for upstream branches](../update-workflow.md#offline-docker-verification-for-upstream-branches)
-during both Stage 1 (`v0.23.5`) and Stage 2 (`origin/main`). Always include
-`scripts/check --base <BASE_SHA>` and `git show --check` on every commit.
+during both Stage 1 (`v1.0.0`) and Stage 2 (`origin/main`). Always include
+`scripts/check --base <BASE_SHA>` and `git show --check` on every commit, and
+adjust moved test paths (`tests/terminal_backends/`, `tests/bots/desktop/`,
+`tests/browser/`) after the `v0.23.6` package reorganization.
 
 | ID | Python test paths | Desktop and TUI checks | Generated artifacts |
 | --- | --- | --- | --- |
@@ -215,101 +259,115 @@ Always set `GIT_COMMITTER_NAME="Mike Perry"` and
 `GIT_COMMITTER_EMAIL="mikeperry-git@untrusted.systems"` and use clean temporary
 worktrees under `upstream_work/worktrees/` for every rebase and combined merge.
 
-### Phase 0: Pre-flight, safety refs, and overlap scan (`04be1bc06 -> v0.23.5`)
+### Phase 0: Pre-flight, safety refs, and overlap scan (`v0.23.5 -> v1.0.0`)
 
-1. **Snapshot `04be1bc06` heads locally:** Create read-only backup refs
-   `backup/04be1bc06/<branch-leaf>` for all 11 active branches (`W1-1` through
+1. **Snapshot `v0.23.5` heads locally:** Create read-only backup refs
+   `backup/v0.23.5/<branch-leaf>` for all 11 active branches (`W1-1` through
    `W3-3`) in `upstream_work/hermes-agent/`.
-2. **Verify `v0.23.5` ancestry and worktree hygiene:** Confirm
-   `git -C upstream_work/hermes-agent rev-parse v0.23.5^{commit}` equals
-   `a428f5344f777ccafe389c79d5b09384abef1437`, confirm linear ancestry
-   `04be1bc06 -> a428f5344 -> origin/main`, and prune stale worktrees. Do not
-   modify any `stack-patches/v0.23.3/*`, `stack-patches/v0.23.4/*`,
-   `backup/88a1c1f4b/*`, or `backup/v0.23.4/*` refs.
-3. **Scan `04be1bc06..a428f5344` overlaps and build inputs:** Check the 554
-   commits in `04be1bc06..a428f5344` against the files touched by `W1-1` through
-   `W3-3` to identify any superseded fixes or behavioral conflicts, and check
-   `pyproject.toml`, `uv.lock`, root `package.json`
-   (`devDependencies.typescript`, currently `6.0.3`), and npm lockfiles for
-   compatibility with the offline Docker test images.
-4. **Phase 0 gate:** `backup/04be1bc06/*` refs saved, `v0.23.5` (`a428f5344`)
-   verified, overlap notes recorded, and Phase 0 marked `Done` in
-   `### Execution checkpoints`.
+2. **Verify `v1.0.0` ancestry, image metadata, and worktree hygiene:** Confirm
+   `git -C upstream_work/hermes-agent rev-parse v1.0.0^{commit}` equals
+   `2e0157dd930767521e3f9ed1a7f61a7b59a0576d`, confirm linear ancestry
+   `a428f5344 -> a6d60eda2 -> 2e0157dd9 -> origin/main`, verify the official
+   `nousresearch/hermes-agent:v1.0.0` image digest, source stamp, and renderer
+   hash, check `nousresearch/hermes-sandbox` tags, and prune stale worktrees.
+   Do not modify prior `stack-patches/*` or `backup/*` refs.
+3. **Scan `a428f5344..2e0157dd9` overlaps and build inputs:** Check the 8,743
+   commits in `a428f5344..2e0157dd9` against `W1-1` through `W3-3` and
+   downstream patches `0002`-`0013` to identify superseded fixes, shim-backed
+   package moves, and behavioral conflicts, and check `Dockerfile`,
+   `docker/stage2-hook.sh`, `docker/s6-rc.d/`, `pyproject.toml`, `uv.lock`,
+   root `package.json`, `pnpm-lock.yaml`, `apps/desktop/package.json`, and
+   `ui-tui/package.json` for compatibility with the offline Docker test images
+   and wrapper Dockerfile.
+4. **Phase 0 gate:** `backup/v0.23.5/*` refs saved, `v1.0.0` (`2e0157dd9`)
+   verified, overlap and build-input notes recorded, and Phase 0 marked `Done`
+   in `### Execution checkpoints`.
 
-### Phase 1: Rebase `W1-1` through `W3-3` onto `v0.23.5` (`a428f5344`)
+### Phase 1: Rebase `W1-1` through `W3-3` onto `v1.0.0` (`2e0157dd9`)
 
-Save Phase 1 verification logs under `upstream_work/wave-rebase-evidence/v0.23.5/`.
+Rebuild `private-hermes-executor-access-native-tests:local` (with `ty==1.1.0`
+and `qrcode==7.4.2`) and `private-hermes-webapp-build:qualification` (from
+`v1.0.0`'s `pnpm-lock.yaml`) before running Phase 1 checks. Save Phase 1
+verification logs under `upstream_work/wave-rebase-evidence/v1.0.0/`.
 
-1. **Wave 1 (base = `a428f5344`):** Rebase `W1-1` through `W1-5` onto
-   `a428f5344`, preserving their existing sequential commits.
+1. **Wave 1 (base = `2e0157dd9`):** Rebase `W1-1` through `W1-5` onto
+   `2e0157dd9` (using `v0.23.6` `a6d60eda2` as a temporary stepping stone for
+   `W1-1`, `W1-3`, and optionally `W1-2`), dropping superseded `W1-2` commit
+   `7f781074e8` and preserving remaining sequential commits.
 2. **Wave 2 (base = rebased `W1-1`):** Rebase `W2-1`, `W2-2`, and `W2-3` onto
-   rebased `W1-1`.
-3. **Wave 3 (clean prerequisite bases on `a428f5344`):**
+   rebased `W1-1` (using `v0.23.6` as a temporary stepping stone for `W2-1` and
+   `W2-3`).
+3. **Wave 3 (clean prerequisite bases on `2e0157dd9`):**
    - `W3-1` onto a clean merge of rebased `W2-1` and `W1-3` (4 sequential
-     commits).
+     commits; use `v0.23.6` as a temporary stepping stone and override the new
+     `unshare(CLONE_NEWUSER)` bypass in `browser/launcher.py`).
    - `W3-2` onto a clean merge of rebased `W1-1` and `W1-4` (6 sequential
-     commits; regenerate OpenRPC contracts and serve-handler ledger if needed).
+     commits; regenerate OpenRPC contracts and serve-handler ledger inside
+     Docker).
    - `W3-3` onto a clean merge of rebased `W1-1`, `W1-2`, and `W2-1` (10
-     sequential commits with splittable skills #9 and cron #10 tails;
-     regenerate OpenRPC contracts and serve-handler ledger if needed).
-4. **Phase 1 gate:** All 11 branches pass `scripts/check` (0 blocking),
-   `git show --check` on every commit, and their [Section 3](#3-per-branch-verification-targets)
-   Docker checks; checkpoint rows updated and committed.
+     sequential commits with splittable skills #9 and cron #10 tails; use
+     `v0.23.6` as a temporary stepping stone and regenerate OpenRPC contracts
+     and serve-handler ledger inside Docker).
+4. **Phase 1 gate:** All 11 branches pass `scripts/check` (0 blocking,
+   including `ty-gate`), `git show --check` on every commit, and their
+   [Section 3](#3-per-branch-verification-targets) Docker checks; checkpoint
+   rows updated and committed.
 
-### Phase 2: Combined `v0.23.5` replay, review, and pause for stack upgrade
+### Phase 2: Combined `v1.0.0` replay, review, and pause for stack upgrade
 
-1. **Build and verify `stack-patches/v0.23.5/combined`:** Merge all 11
-   `v0.23.5`-rebased wave branches onto `a428f5344` (keeping the 11 individual
+1. **Build and verify `stack-patches/v1.0.0/combined`:** Merge all 11
+   `v1.0.0`-rebased wave branches onto `2e0157dd9` (keeping the 11 individual
    branches untouched), resolve shared paths per
    [Shared-path conflict rules](../update-workflow.md#shared-path-conflict-rules),
-   and run `scripts/check --base a428f5344`, cross-topic Python tests, and
+   and run `scripts/check --base 2e0157dd9`, cross-topic Python tests, and
    Desktop and `ui-tui` `tsc --noEmit` plus Vitest.
 2. **Independent subagent review:** Spawn a fresh read-only subagent to audit
-   all 11 `v0.23.5`-rebased branches (`a428f5344..HEAD`) and
-   `stack-patches/v0.23.5/combined` for commit cleanliness, `scripts/check`
+   all 11 `v1.0.0`-rebased branches (`2e0157dd9..HEAD`) and
+   `stack-patches/v1.0.0/combined` for commit cleanliness, `scripts/check`
    results, absence of leaked wrapper paths, and parity against
-   `backup/04be1bc06/*` (accounting for `04be1bc06..a428f5344` conflict
-   resolutions).
-3. **Pause for the Private Hermes `v0.23.5` stack upgrade:** Resolve any review
+   `backup/v0.23.5/*` (accounting for `a428f5344..2e0157dd9` conflict
+   resolutions and dropped superseded commits).
+3. **Pause for the Private Hermes `v1.0.0` stack upgrade:** Resolve any review
    findings, update this plan in place per
    [planned pauses and multi-stage transitions](../planning-workflow.md#planned-pauses-and-multi-stage-transitions)
-   (marking Phase 0, `W1-1` through `W3-3`, and Phase 2 `Done` on `v0.23.5` and
-   updating `## 1. Branches to submit` to the `v0.23.5` heads), and commit.
-   Then execute the separate Private Hermes `v0.23.5` stack upgrade under
-   [docs/update-workflow.md](../update-workflow.md): audit `8fc037444..a428f5344`,
-   verify the official `v0.23.5` image digest and contents, export
-   `0001-upstream-candidates.patch` from `stack-patches/v0.23.5/combined`,
-   rebase downstream patches `0002`-`0013`, and run live cross-engine
-   qualification (including populated `v0.23.4 -> v0.23.5` migration).
-4. **Resume handoff from the `v0.23.5` upgrade:** Any candidate-topic fix
-   discovered during `v0.23.5` qualification or daily use must follow
+   (marking Phase 0, `W1-1` through `W3-3`, and Phase 2 `Done` on `v1.0.0` and
+   updating `## 1. Branches to submit` to the `v1.0.0` heads), and commit.
+   Then execute the Private Hermes `v1.0.0` stack upgrade under
+   [docs/update-workflow.md](../update-workflow.md): audit `a428f5344..2e0157dd9`,
+   update `components/hermes/Dockerfile` (`COPY --from=webapp-build` for new
+   top-level packages) and `verify-build.mjs`, export
+   `0001-upstream-candidates.patch` from `stack-patches/v1.0.0/combined`,
+   rebase downstream patches `0002`-`0013`, run full-scope security and privacy
+   audits, and run live cross-engine qualification on macOS Docker Desktop
+   ARM64, native Linux Docker (`ssh debvml`), and rootless Podman (`ssh debvml`)
+   including populated `v0.23.5 -> v1.0.0` migration.
+4. **Resume handoff from the `v1.0.0` upgrade:** Any candidate-topic fix
+   discovered during `v1.0.0` qualification or daily use must follow
    [Maintaining candidate fixes between upgrades](../update-workflow.md#maintaining-candidate-fixes-between-upgrades)
-   (committed directly on the owning wave branch on `a428f5344`, re-merged into
-   `stack-patches/v0.23.5/combined`, and re-exported into
+   (committed directly on the owning wave branch on `2e0157dd9`, re-merged into
+   `stack-patches/v1.0.0/combined`, and re-exported into
    `0001-upstream-candidates.patch`). When the stack upgrade completes,
    restrict edits in this plan to updating `Current status`, marking the
-   `Pause` row `Done` with the `v0.23.5` wrapper commit SHA, noting any
+   `Pause` row `Done` with the `v1.0.0` wrapper commit SHA, noting any
    follow-up items under `#### Open findings and next action`, and adding
-   `### v0.23.5 build provenance` to
+   `### v1.0.0 build provenance` to
    [Section 5](#5-packaged-release-provenance).
 
-### Phase 3: Post-`v0.23.5` hop onto `origin/main` for upstream submission
+### Phase 3: Post-`v1.0.0` hop onto `origin/main` for upstream submission
 
-Resume here after the `v0.23.5` stack upgrade passes cross-engine qualification
-(and when ready to prepare or publish upstream PRs):
+Resume here only after the `v1.0.0` stack upgrade passes full-scope audits and
+cross-engine qualification and the operator confirms Stage 2 timing:
 
-1. **Verify wave sync before hopping:** Confirm `stack-patches/v0.23.5/combined`
+1. **Verify wave sync before hopping:** Confirm `stack-patches/v1.0.0/combined`
    contains no commits outside `W1-1` through `W3-3` and that any
    `00NN-*.patch` hotfixes targeting a candidate topic are already present on
    their owning wave branches per
    [Maintaining candidate fixes between upgrades](../update-workflow.md#maintaining-candidate-fixes-between-upgrades).
 2. **Snapshot, fetch `origin/main`, and audit structural moves:** Save
-   `backup/v0.23.5/<branch-leaf>` refs for all 11 branches, fetch latest
-   `origin/main` (`MAIN_SHA`), and audit `a428f5344..MAIN_SHA` for package
-   moves and renames (`browser/`, `speech/`, `tools/mcp/`, `agent/subagents/`,
-   `tools/results.py`, `tools/context.py`, `utils/url_safety.py`, and
-   slash-command retirements) plus any newly superseded topics. Refresh offline
-   Docker test images if npm or Python test dependencies changed.
+   `backup/v1.0.0/<branch-leaf>` refs for all 11 branches, fetch latest
+   `origin/main` (`MAIN_SHA`), and audit `2e0157dd9..MAIN_SHA` for any
+   additional package moves, renames, or newly superseded topics. Refresh
+   offline Docker test images if npm or Python test dependencies changed.
 3. **Transition checkpoints, rebase, and clean commit history onto `MAIN_SHA`:**
    Transition per-branch checkpoint rows in place per
    [planned pauses and multi-stage transitions](../planning-workflow.md#planned-pauses-and-multi-stage-transitions).
