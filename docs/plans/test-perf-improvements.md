@@ -1,9 +1,9 @@
 # Test performance improvements
 
-- **Status:** Draft (baseline measurements complete; pending pre-implementation
-  design review and task prioritization)
-- **Working branch:** `hermes-v0.23.5` (plan authored at `eecbea8`; implement
-  on a dedicated branch or after the `v0.23.5` upgrade work settles)
+- **Status:** In progress (pre-implementation design review complete; starting
+  Phase 1)
+- **Working branch:** `test-perf-improvements` (starting commit `16cd2af`;
+  baseline measurements authored at `eecbea8`)
 - **Plan path:** `docs/plans/test-perf-improvements.md`
 - **Owning guides:** [development and qualification](../development.md),
   [architecture and isolation](../architecture.md), [webapp](../webapp.md)
@@ -78,29 +78,42 @@ place as phases complete.
 | Phase or item | Target | Commit or ref | Validation | Review | Status |
 | --- | --- | --- | --- | --- | --- |
 | Baseline measurements | Docker and Rootless Podman timings on `debvml` | `eecbea8` | Docker (~39m) and Rootless Podman (~69m) complete | N/A | Done |
-| Pre-implementation design review | Challenge Phases 1-5 and verify same-engine reuse safety | Pending | N/A | Pending | Pending |
-| Phase 1: Same-engine test image sharing and build-once batching | `compose.yaml`, `compose.funnel.yaml`, `Makefile`, `tests/smoke.py`, standalone smoke defaults | Pending | `make check`, Docker and Podman multi-suite runs, stale-build checks | Pending | Pending |
-| Phase 2: Offline Tor (`DisableNetwork 1`) for non-live suites | `tests/webapp_smoke.py` (non-live), `tests/plugins_smoke.py`, `tests/browser_use_smoke.py` | Pending | Docker and Podman runs of changed suites plus live-egress confirmation | Pending | Pending |
-| Phase 3: `webapp-test` restart and browser-loop optimizations | `tests/webapp_smoke.py`, `tests/private_content_browser.py` | Pending | `make webapp-test` on Docker and Podman | Pending | Pending |
-| Phase 4: Parameterized `NETWORK_PREFIX` and bounded parallel runner | `tests/smoke.py`, `tests/webapp_smoke.py`, `tests/onion_smoke.py`, `Makefile` or helper | Pending | 2-3 slot parallel run on Docker and Podman with zero port/subnet collisions | Pending | Pending |
-| Phase 5: `project_mount_lifecycle.py` current-ref reuse | `tests/project_mount_lifecycle.py` | Pending | `--variant lean --prior-ref` on Docker and Podman | Pending | Pending |
+| Pre-implementation design review | Challenge Phases 1-5 and verify same-engine reuse safety | `16cd2af` | Read-only source audit | Passed with revisions | Done |
+| Phase 1: Same-engine test image sharing and build-once batching | `compose.yaml`, `compose.funnel.yaml`, `tests/*compose.yaml`, `Makefile`, `scripts/deployment.py`, `tests/smoke.py`, `tests/onion_smoke.py`, `tests/x402_treazury_smoke.py` | Pending | `make check`, multi-suite runs, stale-build checks | Pending | In progress |
+| Phase 2: Offline Tor (`DisableNetwork 1`) for non-live suites | `tests/offline-tor-compose.yaml`, `tests/smoke.py`, `tests/onion_smoke.py`, `tests/plugins_smoke.py`, `tests/browser_use_smoke.py`, `tests/webapp_smoke.py` (non-live) | Pending | Changed suites plus live-egress confirmation | Pending | Pending |
+| Phase 3: `webapp-test` polling and redundant-recreate cleanup | `tests/webapp_smoke.py` | Pending | `make webapp-test` | Pending | Pending |
+| Phase 4: Parameterized `NETWORK_PREFIX` and bounded parallel runner | `Makefile`, port-free suites (`smoke.py`, `browser_use_smoke.py`, `storage_smoke.py`, `plugins_smoke.py`, `x402_treazury_smoke.py`, `images-compose.yaml`, `images_check.py`), `tests/run_qualification.py` | Pending | 3-slot parallel run (`10.203`, `10.205`, `10.206`) with zero collisions | Pending | Pending |
+| Phase 5: `project_mount_lifecycle.py` current-ref reuse | `tests/project_mount_lifecycle.py` | Pending | `--variant lean --prior-ref` | Pending | Pending |
 | Final combined review and cleanup | Net diff over base, guide updates, plan removal | Pending | Full cross-engine timing comparison | Pending | Pending |
 
 #### Open findings and next action
 
-- Baseline measurements are complete across both Native Linux Docker (~39m) and
-  Rootless Podman (~69m). Two Podman batch 2 findings reinforce Phases 1, 2,
-  and 5:
-  - `tests/project_mount_smoke.py` also defaults to
-    `localhost/private-hermes-executor-false:local`, requiring manual
-    re-tagging after `make *-test` unless Phase 1 aligns standalone smoke
-    scripts on `IMAGE_PREFIX`.
-  - `tests/project_mount_lifecycle.py` took 12m 55s on Rootless Podman (more
-    than double Docker's 6m 09s), and `make plugins-test` took 6m 15s on
-    Rootless Podman (~1m 40s image re-commit plus ~4m live Tor bootstrap for a
-    local `file://` wheel).
-- Next action: run an independent pre-implementation design review of Phases
-  1-5 before starting Phase 1.
+- Pre-implementation design review accepted with five concrete scope
+  adjustments incorporated below:
+  - Phase 1 also covers `tests/images-compose.yaml`,
+    `tests/x402_treazury_smoke.py`, `tests/onion_smoke.py` (`target_env` and
+    `project_network_image`), and `scripts/deployment.py:local_image()` (which
+    aligns all 10 standalone smoke scripts). Keep `IMAGE_PREFIX` out of
+    `.env.example` and `x-deployment`, and keep `test-build` out of `make help`.
+  - Phase 2 keeps `teep` running in `browser_use_smoke.py` (so
+    `tests/fixtures/browser-use.py` still probes a live listener for its
+    forbidden-path check) while omitting `fixture` and `x402_treazury`, and
+    guards `webapp_smoke.py --live-egress`.
+  - Phase 3 moves `content-session.py` seeding before the password-rotation
+    restart so `privacy-assets` loads before skipping the redundant
+    `tor_proxied` recreate, and drops browser concurrency in
+    `private_content_browser.py` due to shared canary port, global state, and
+    `relay_checks` server-side config-write races.
+  - Phase 4 uses valid disjoint prefixes `10.203`, `10.205`, and `10.206`
+    (never `10.204`, which is reserved for GRE inner addresses), gives
+    `computer-use-test` and `browser-use-test` distinct
+    `COMPOSE_PROJECT_NAME` values, and serializes `webapp-test` and
+    `onion-test` in Slot A on `10.203` + `19120`/`10000` so only port-free
+    suites in Slots B and C need `NETWORK_PREFIX` parameterization.
+  - Phase 5 keeps operator `scripts/stack.py` untouched and uses `IMAGE_PREFIX`
+    only for the `HEAD` phase of `project_mount_lifecycle.py` (never
+    `--prior-ref`).
+- Next action: commit the revised plan and implement Phase 1.
 
 ## Proposed implementation phases
 
@@ -121,20 +134,22 @@ default to `private-hermes-*:local`, forcing extra tags or builds.
 **Simplest design:**
 
 1. Add an optional `IMAGE_PREFIX` variable in `compose.yaml`,
-   `compose.funnel.yaml`, `tests/compose.yaml`, and `tests/webapp-compose.yaml`
-   that defaults to `${COMPOSE_PROJECT_NAME:-private-hermes}`. When unset,
-   operator behavior and Compose models remain unchanged.
+   `compose.funnel.yaml`, `tests/compose.yaml`, `tests/webapp-compose.yaml`,
+   and `tests/images-compose.yaml` that defaults to
+   `${COMPOSE_PROJECT_NAME:-private-hermes}`. When unset, operator behavior and
+   Compose models remain unchanged. Do not add `IMAGE_PREFIX` to `.env.example`
+   or `x-deployment`.
 2. Set `IMAGE_PREFIX=private-hermes-test` on all `Makefile` test targets while
    keeping each target's distinct `COMPOSE_PROJECT_NAME` for containers,
-   volumes, and networks. Update `tests/smoke.py:remove_storage_fixture` to
-   respect `IMAGE_PREFIX` when selecting the cleanup image, and allow
-   standalone smoke scripts to resolve `IMAGE_PREFIX` (defaulting to
-   `private-hermes`).
-3. Add a focused `test-build` target (or same-engine build-once step) and
-   explicit opt-in `SKIP_CHECK=1` / `SKIP_BUILD=1` flags for batch qualification
-   runs after a single verified build of the current checkout on that engine.
-   Standalone `make <suite>-test` invocations keep `check` and `build` enabled
-   by default.
+   volumes, and networks. Update `tests/smoke.py:remove_storage_fixture`,
+   `tests/onion_smoke.py` (`project_network_image` and `target_env`),
+   `tests/x402_treazury_smoke.py`, and `scripts/deployment.py:local_image()` to
+   respect `IMAGE_PREFIX` (defaulting to the project name when unset).
+3. Add a focused `test-build` target (in `.PHONY` and `docs/development.md`,
+   not `make help`) that builds all test images including both lean and desktop
+   executors, plus explicit opt-in `SKIP_CHECK=1` and `SKIP_BUILD=1` flags for
+   batch qualification runs (never skipping `preflight.py`). Standalone
+   `make <suite>-test` invocations keep `check` and `build` enabled by default.
 
 **Validation of same-engine reuse safety:**
 
@@ -174,12 +189,17 @@ live Tor network requests:
 **Simplest design:**
 
 - Share the existing `onion_smoke.py` offline `torrc` override pattern
-  (`DisableNetwork 1`) in a small helper in `tests/smoke.py` and enable it for
-  `plugins_smoke.py`, `browser_use_smoke.py`, and non-`--live-egress`
-  `webapp_smoke.py`.
+  (`DisableNetwork 1` and control-socket healthcheck) via
+  `tests/offline-tor-compose.yaml` and a small helper in `tests/smoke.py`, and
+  enable it for `onion_smoke.py` (non-`--live`), `plugins_smoke.py`,
+  `browser_use_smoke.py`, and non-`--live-egress` `webapp_smoke.py`.
+- In `browser_use_smoke.py`, omit unused `fixture`, `x402_treazury`, and
+  `mcp-config connect`, while keeping `teep` running so
+  `tests/fixtures/browser-use.py` still probes a live inference listener for
+  its forbidden-path assertion.
 - Confirm `tor`'s container healthcheck succeeds promptly with
-  `DisableNetwork 1` (already proven by `onion-test`) and that agent/executor
-  namespace firewall setup (`agent-net`, `executor-net`) still runs identically.
+  `DisableNetwork 1` and that agent/executor namespace firewall setup
+  (`agent-net`, `executor-net`) still runs identically.
 
 **Expected savings:** ~3-6 minutes per engine, plus elimination of Tor
 consensus/bootstrap flake in offline suites.
@@ -196,16 +216,19 @@ all four content modes.
 
 **Simplest design:**
 
-1. Tighten `wait_ready()` in `tests/webapp_smoke.py` from `1s` polling to
-   `0.25s` and skip the redundant `tor_proxied` force-recreate at the start of
-   the content-mode loop (keeping force-recreate for the mode transitions to
-   `ask`, `off`, and `browser_native`).
-2. Evaluate running Chromium, Firefox, and WebKit concurrently inside
-   `tests/private_content_browser.py` for non-consent-mutating modes
-   (`tor_proxied`, `off`, `browser_native`), giving each browser worker its own
-   canary/observer port and log buffer so assertions remain isolated. Keep `ask`
-   mode serialized (or isolated per browser) because `ask` mode mutates
-   server-side remembered consent in Hermes.
+1. Tighten `wait_ready()` and the three policy-mismatch polling loops in
+   `tests/webapp_smoke.py` from `1s` polling to `0.25s` (preserving the 120s
+   total timeout).
+2. Move `content-session.py` and local media fixture seeding before the
+   existing password-rotation restart so the `privacy-assets` plugin is loaded
+   by that restart, then skip the redundant `tor_proxied` force-recreate at the
+   start of the content-mode loop (keeping force-recreate for the mode
+   transitions to `ask`, `off`, and `browser_native`).
+3. Keep Chromium, Firefox, and WebKit serialized inside
+   `tests/private_content_browser.py` (browser concurrency is dropped because
+   of the baked-in canary port, module-global request/tunnel logs, and
+   `relay_checks` server-side config-write races; Phase 4 overlaps `webapp-test`
+   with other suites instead).
 
 **Expected savings:** ~2-4 minutes per engine on `make webapp-test`.
 
@@ -219,15 +242,25 @@ serially even on multi-core hosts with abundant RAM.
 
 **Simplest design:**
 
-- Read `NETWORK_PREFIX` from the environment (defaulting to `10.203`) in
-  `tests/smoke.py`, `tests/webapp_smoke.py`, `tests/onion_smoke.py`, and their
-  fixture scripts, deriving gateway and service IPs from that prefix.
-- Parameterize test host ports (`WEBAPP_TEST_PORT`, `FUNNEL_TEST_PORT`) with
-  the existing `19120` / `10000` defaults.
-- Provide a small, bounded parallel runner (2-3 concurrent slots on disjoint
-  prefixes such as `10.203`, `10.204`, `10.205`) after Phase 1's build-once
-  step so independent suites can overlap without starving CPU, RAM, or Tor
-  circuits.
+- Keep `webapp-test` and `onion-test` serialized in Slot A on `10.203` with
+  their existing host ports `19120` and `10000` (avoiding churn across 13
+  browser scripts).
+- Give `computer-use-test` and `browser-use-test` distinct
+  `COMPOSE_PROJECT_NAME` values in `Makefile` (`private-hermes-computer-use-test`
+  and `private-hermes-browser-use-test`).
+- Read `NETWORK_PREFIX` from the environment (defaulting to `10.203`) in the
+  port-free suites (`tests/smoke.py`, `tests/fixtures/browser-use.py`,
+  `tests/storage_smoke.py`, `tests/plugins_smoke.py`,
+  `tests/x402_treazury_smoke.py`, `tests/images-compose.yaml`, and
+  `tests/images_check.py`), deriving gateway and service IPs from that prefix
+  (leaving GRE inner address `10.204.80.2` constant).
+- Provide a small bounded parallel runner (`tests/run_qualification.py`) with 3
+  fixed slots on valid disjoint prefixes `10.203`, `10.205`, and `10.206`
+  (never `10.204`, which is reserved for GRE inner addresses): Slot A for
+  `webapp-test` and `onion-test`, Slot B for live-Tor and desktop suites
+  (`test`, `computer-use-test`, `browser-use-test`, `x402_treazury-test`), and
+  Slot C for offline suites (`plugins-test`, `storage-test`, `images-test`),
+  running after `make test-build` with `SKIP_CHECK=1 SKIP_BUILD=1`.
 
 **Expected savings:** ~40-55% reduction in remaining wall-clock time on
 multi-core hosts (for example, overlapping `webapp-test`, `test` /
@@ -242,10 +275,12 @@ have already been built on the same engine.
 
 **Simplest design:**
 
-- Allow `project_mount_lifecycle.py` to accept an opt-in flag (for example,
-  `--reuse-current-images`) that reuses already-built same-engine `HEAD` images
-  only after verifying their recorded build label or commit matches `HEAD`,
-  while still building `--prior-ref` in its temporary worktree.
+- Allow `project_mount_lifecycle.py` to accept an opt-in flag
+  (`--reuse-current-images`) that sets `IMAGE_PREFIX` for the `HEAD` phase only
+  (never `--prior-ref`) after verifying the `private-hermes-test` images exist
+  on the selected engine, without modifying operator `scripts/stack.py`. Update
+  `remove_storage_fixture` cleanup image selection in
+  `project_mount_lifecycle.py` to respect `IMAGE_PREFIX`.
 
 **Expected savings:** ~1.5-2.5 minutes on Docker and ~4-5 minutes on Rootless
 Podman during full qualification.
