@@ -1,7 +1,7 @@
 name: ${COMPOSE_PROJECT_NAME:-private-hermes}
 
 # Derived pinned Hermes; the official base/source pin lives in its Dockerfile.
-x-hermes-image: &hermes-image ${COMPOSE_PROJECT_NAME:-private-hermes}-agent:local
+x-hermes-image: &hermes-image ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-agent:local
 x-hermes-build: &hermes-build
   context: .
   dockerfile: components/hermes/Dockerfile
@@ -29,7 +29,7 @@ x-isolated: &isolated
     com.docker.network.bridge.gateway_mode_ipv6: isolated
 
 x-network: &network
-  image: ${COMPOSE_PROJECT_NAME:-private-hermes}-network:local
+  image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-network:local
   build:
     context: .
     dockerfile: components/network/Dockerfile
@@ -239,7 +239,7 @@ services:
     extends:
       file: compose.executor.yaml
       service: executor-${COMPUTER_USE_ENABLED-false}
-    image: ${COMPOSE_PROJECT_NAME:-private-hermes}-executor-${COMPUTER_USE_ENABLED-false}:local
+    image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-executor-${COMPUTER_USE_ENABLED-false}:local
     build:
       context: .
       dockerfile: components/executor/Dockerfile
@@ -286,7 +286,7 @@ services:
       start_period: 15s
 
   teep:
-    image: ${COMPOSE_PROJECT_NAME:-private-hermes}-teep:local
+    image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-teep:local
     command: "serve ${PRIVATE_HERMES_TEEP_ARGS_OVERRIDE:-${TEEP_SERVE_ARGS:-}}"
     build:
       context: .
@@ -323,7 +323,7 @@ services:
   x402_treazury:
     profiles: [x402_treazury]
     stop_grace_period: -1s
-    image: &x402-image ${COMPOSE_PROJECT_NAME:-private-hermes}-x402_treazury:local
+    image: &x402-image ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-x402_treazury:local
     init: true
     build:
       context: .
@@ -476,7 +476,7 @@ services:
 
   onion-inspect:
     profiles: [maintenance]
-    image: ${COMPOSE_PROJECT_NAME:-private-hermes}-network:local
+    image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-network:local
     entrypoint: [python3, /opt/onion.py]
     command: [inspect]
     network_mode: none
@@ -494,7 +494,7 @@ services:
 
   onion-init:
     profiles: [maintenance]
-    image: ${COMPOSE_PROJECT_NAME:-private-hermes}-network:local
+    image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-network:local
     entrypoint: [python3, /opt/onion.py]
     command: [initialize]
     network_mode: none
@@ -511,7 +511,7 @@ services:
         bind: {create_host_path: false}
 
   webapp-proxy:
-    image: ${COMPOSE_PROJECT_NAME:-private-hermes}-webapp-proxy:local
+    image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-webapp-proxy:local
     build:
       context: .
       dockerfile: components/webapp/proxy.Dockerfile

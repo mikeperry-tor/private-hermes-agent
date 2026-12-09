@@ -34,10 +34,11 @@ def run_suite(folder, data):
     for name in [p.name for p in ROOT.glob('compose*.yaml')] + ['Makefile', '.env.example']:
         shutil.copy2(ROOT / name, checkout / name)
     (checkout / '.env').write_text((ROOT / '.env.example').read_text())
-    target_env = {**os.environ, 'COMPOSE_PROJECT_NAME': PROJECT,
+    image_prefix = os.environ.get('IMAGE_PREFIX', '').strip() or PROJECT
+    target_env = {**os.environ, 'COMPOSE_PROJECT_NAME': PROJECT, 'IMAGE_PREFIX': image_prefix,
                   'TOR_ONION_ENABLED': 'malformed', 'TAILSCALE_FUNNEL_ENABLED': 'malformed',
                   'TEEP_HOST_PORT': 'invalid', 'WEBAPP_EXTERNAL_CONTENT': 'invalid'}
-    project_network_image = f'{PROJECT}-network:local'
+    project_network_image = f'{image_prefix}-network:local'
 
     def target(check=True):
         result = subprocess.run([sys.executable, 'scripts/onion_address.py'], cwd=checkout,

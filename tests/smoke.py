@@ -55,6 +55,7 @@ for base,dirs,files in os.walk(root):
         # Do not reuse setup: its application-volume mounts would
         # recreate empty named volumes after the suite's shutdown.
         project = COMPOSE[COMPOSE.index('-p') + 1] if '-p' in COMPOSE else 'private-hermes'
+        image_prefix = os.environ.get('IMAGE_PREFIX', '').strip() or project
         subprocess.run([*engine_command(), 'run', '--rm', '--network', 'none',
                         '--user', '0:0', '--cap-drop', 'ALL',
                         '--cap-add', 'CHOWN', '--cap-add', 'FOWNER',
@@ -63,7 +64,7 @@ for base,dirs,files in os.walk(root):
                         '--tmpfs', '/tmp:mode=1777',
                         '--mount', f'type=bind,source={root},target=/persistent-data',
                         '--entrypoint', '/opt/hermes/.venv/bin/python',
-                        image or f'{project}-agent:local', '-c', script, marker, *owner],
+                        image or f'{image_prefix}-agent:local', '-c', script, marker, *owner],
                        check=True)
         shutil.rmtree(root)
 

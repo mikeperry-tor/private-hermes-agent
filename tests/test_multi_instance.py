@@ -487,12 +487,19 @@ class RuntimeConfigAndProvisioningTests(unittest.TestCase):
             dotenv = Path(directory) / '.env'
             with patch.dict(os.environ):
                 os.environ.pop('COMPOSE_PROJECT_NAME', None)
+                os.environ.pop('IMAGE_PREFIX', None)
                 self.assertEqual(deployment.local_image('agent', path=dotenv), 'private-hermes-agent:local')
                 dotenv.write_text('COMPOSE_PROJECT_NAME=agent-two\n', encoding='utf-8')
                 self.assertEqual(deployment.local_image('agent', path=dotenv), 'agent-two-agent:local')
                 self.assertEqual(deployment.local_image('executor-true', path=dotenv), 'agent-two-executor-true:local')
                 os.environ['COMPOSE_PROJECT_NAME'] = 'from-env'
                 self.assertEqual(deployment.local_image('agent', path=dotenv), 'from-env-agent:local')
+                os.environ['IMAGE_PREFIX'] = 'shared-test'
+                self.assertEqual(deployment.local_image('agent', path=dotenv), 'shared-test-agent:local')
+                self.assertEqual(deployment.local_image('executor-true', path=dotenv), 'shared-test-executor-true:local')
+                os.environ['IMAGE_PREFIX'] = ''
+                self.assertEqual(deployment.local_image('agent', path=dotenv), 'from-env-agent:local')
+                os.environ.pop('IMAGE_PREFIX', None)
                 os.environ['COMPOSE_PROJECT_NAME'] = ''
                 self.assertEqual(deployment.local_image('agent', path=dotenv), 'private-hermes-agent:local')
                 os.environ.pop('COMPOSE_PROJECT_NAME', None)

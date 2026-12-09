@@ -188,6 +188,25 @@ class OperatorConfigurationTests(unittest.TestCase):
             actual = {key: environment[key] for key in grants if key in environment}
             self.assertEqual(actual, grants if name in ('agent-net', 'tor') else {}, name)
 
+    def test_compose_image_prefix_overrides_image_tags_without_changing_project(self):
+        for desktop, expected_executor in (('false', 'executor-false'), ('true', 'executor-true')):
+            environment = self.clean_env(
+                COMPOSE_PROJECT_NAME='custom-suite',
+                IMAGE_PREFIX='private-hermes-test',
+                COMPUTER_USE_ENABLED=desktop,
+            )
+            result = subprocess.run(
+                [*compose_base(), '--env-file', '/dev/null', '-f', 'compose.yaml', '-f', 'compose.funnel.yaml',
+                 '--profile', '*', 'config', '--format', 'json'],
+                cwd=ROOT, env=environment, text=True, capture_output=True, check=True,
+            )
+            model = json.loads(result.stdout)
+            self.assertEqual(model['name'], 'custom-suite')
+            self.assertEqual(model['services']['executor']['image'], f'private-hermes-test-{expected_executor}:local')
+            for name, service in model['services'].items():
+                self.assertTrue(service['image'].startswith('private-hermes-test-'), (name, service['image']))
+                self.assertTrue(service['image'].endswith(':local'), (name, service['image']))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -433,8 +433,10 @@ def configured_env_value(key, default='', path=None):
 
 def local_image(component, path=None):
     """Return the local image tag for a component in the configured project."""
-    project = configured_env_value('COMPOSE_PROJECT_NAME', DEFAULT_PROJECT_NAME, path=path)
-    return f'{project}-{component}:local'
+    prefix = os.environ.get('IMAGE_PREFIX', '').strip()
+    if not prefix:
+        prefix = configured_env_value('COMPOSE_PROJECT_NAME', DEFAULT_PROJECT_NAME, path=path)
+    return f'{prefix}-{component}:local'
 
 
 def _atomic_write_text(path, text, mode=0o644):
