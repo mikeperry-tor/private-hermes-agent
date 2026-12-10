@@ -316,7 +316,7 @@ on a non-isolated network.
 
 ## Component images and runtime isolation
 
-- **Tor:** `dockurr/tor:0.4.9.17`, pinned by digest in
+- **Tor:** `dockurr/tor:0.4.9.18`, pinned by digest in
   `components/network/Dockerfile`. The derived image adds route and firewall
   setup and a local authenticated bootstrap health check. After initialization,
   Tor runs as UID 101 with empty capability sets and exposes no TCP control API,
@@ -326,7 +326,7 @@ on a non-isolated network.
   verification in `components/hermes/`. Runtime and offline maintenance share
   this image; see
   [derived Hermes build and patch maintenance](updates-and-plugins.md#derived-hermes-build-and-patch-maintenance).
-- **Teep:** built from commit `5d5b98ef125fe14aba31aca0519c4b1b843541fc` with
+- **Teep:** built from commit `daac6ae1dcb2008a8d9bf0451602ae02c6c8e4a0` with
   Go 1.26. It runs as UID 10002 with a read-only root filesystem (except
   temporary files) and without `--offline`, `--force`, or debug tags. Upstream's
   default attestation policy (including its allowed failures) is preserved. A
