@@ -53,6 +53,13 @@ class MaintenanceScopeTests(unittest.TestCase):
             command = deployment.maintenance_compose(all_ingress=True)
             subprocess.run([*command, '--env-file', '/dev/null', 'config', '--quiet'], cwd=ROOT, check=True)
         self.assertIn('compose.funnel.yaml', command)
+        self.assertNotIn('COMPOSE_IGNORE_ORPHANS=true', command)
+
+    def test_maintenance_without_all_ingress_ignores_optional_ingress_orphans(self):
+        with patch.dict(os.environ, BAD):
+            command = deployment.maintenance_compose()
+        self.assertNotIn('compose.funnel.yaml', command)
+        self.assertIn('COMPOSE_IGNORE_ORPHANS=true', command)
 
     def test_logs_and_explicit_offline_jobs_skip_settings_but_launch_does_not(self):
         commands = (['build', 'hermes'], ['run', '--rm', '--no-deps', 'setup-storage'],

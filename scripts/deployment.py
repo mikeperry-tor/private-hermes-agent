@@ -493,6 +493,10 @@ def maintenance_compose(all_ingress=False, executor_build=False, extra=(), *,
         # Saved-state inspection/shutdown do not select or build an executor.
         # An invalid optional desktop preference must not block those operations.
         overrides['COMPUTER_USE_ENABLED'] = 'false'
+    if not all_ingress:
+        # Optional ingress overlays (such as compose.funnel.yaml) are omitted,
+        # so running ingress containers must not trigger false orphan warnings.
+        overrides['COMPOSE_IGNORE_ORPHANS'] = 'true'
     overrides.update(extra_env)
     return ['env', *(f'{key}={value}' for key, value in overrides.items()),
             *compose_base(), *compose_files(all_ingress, extra)]
