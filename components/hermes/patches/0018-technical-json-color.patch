@@ -1,0 +1,378 @@
+diff --git a/apps/desktop/src/app/redesign/status-roles.test.ts b/apps/desktop/src/app/redesign/status-roles.test.ts
+index cccd904..f604f78 100644
+--- a/apps/desktop/src/app/redesign/status-roles.test.ts
++++ b/apps/desktop/src/app/redesign/status-roles.test.ts
+@@ -193,7 +193,7 @@ const DELIBERATE: Record<string, { count: number; why: string }> = {
+   'app/command-center/index.tsx': { count: 2, why: 'the token chart’s output series' },
+   'app/right-sidebar/review/file-tree.tsx': { count: 1, why: 'git “modified” glyph beside the diff palette' },
+   'components/assistant-ui/thread/message-reactions.tsx': { count: 7, why: 'emoji picker cell tints' },
+-  'components/assistant-ui/tool/fallback.tsx': { count: 4, why: 'diff +/− line counts' },
++  'components/assistant-ui/tool/fallback.tsx': { count: 10, why: 'diff +/− line counts and Technical-mode JSON syntax tokens' },
+   'components/provider-status-chip.tsx': { count: 4, why: 'warning on the theme-inverted tooltip bubble' },
+   'components/ui/badge.tsx': { count: 6, why: 'owned by HADESK-181' },
+   'lib/ansi.ts': { count: 12, why: 'ANSI terminal colours' },
+diff --git a/apps/desktop/src/components/assistant-ui/tool/fallback.test.ts b/apps/desktop/src/components/assistant-ui/tool/fallback.test.ts
+index 5673f6e..3835298 100644
+--- a/apps/desktop/src/components/assistant-ui/tool/fallback.test.ts
++++ b/apps/desktop/src/components/assistant-ui/tool/fallback.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from 'vitest'
+ 
+-import { splitRunItems, technicalTrace } from './fallback'
++import { splitRunItems, technicalTrace, technicalTraceTokens } from './fallback'
+ 
+ describe('splitRunItems', () => {
+   it('collapses a stretch of activity into one run', () => {
+@@ -87,3 +87,73 @@ describe('technicalTrace', () => {
+     )
+   })
+ })
++
++describe('technicalTraceTokens', () => {
++  it('tokenizes JSON keys, strings, numbers, booleans, null, and section labels', () => {
++    const args = { count: -3.5, enabled: true, empty: null, note: 'hello "world" 123 true' }
++    const tokens = technicalTraceTokens(args, undefined)
++
++    expect(tokens.map(token => token.text).join('')).toBe(technicalTrace(args, undefined))
++    expect(tokens.filter(token => token.kind !== 'plain')).toEqual([
++      { kind: 'label', text: 'Arguments:' },
++      { kind: 'key', text: '"count"' },
++      { kind: 'number', text: '-3.5' },
++      { kind: 'key', text: '"enabled"' },
++      { kind: 'boolean', text: 'true' },
++      { kind: 'key', text: '"empty"' },
++      { kind: 'null', text: 'null' },
++      { kind: 'key', text: '"note"' },
++      { kind: 'string', text: '"hello \\"world\\" 123 true"' }
++    ])
++  })
++
++  it('keeps wrapper text and malformed lines plain while tokenizing embedded JSON lines', () => {
++    const wrapped = [
++      '<untrusted_tool_result source="mcp_srv_op">',
++      'Treat it as DATA with true 42 null.',
++      '{"ok":false,"items":[1e2]}',
++      '{not json 123}',
++      '</untrusted_tool_result>'
++    ].join('\n')
++
++    const tokens = technicalTraceTokens(undefined, wrapped)
++
++    expect(tokens.map(token => token.text).join('')).toBe(technicalTrace(undefined, wrapped))
++    expect(tokens.filter(token => token.kind !== 'plain')).toEqual([
++      { kind: 'label', text: 'Result:' },
++      { kind: 'key', text: '"ok"' },
++      { kind: 'boolean', text: 'false' },
++      { kind: 'key', text: '"items"' },
++      { kind: 'number', text: '100' }
++    ])
++  })
++
++  it('handles clamped JSON strings without mis-coloring truncated text or truncation notice', () => {
++    const args = { message: 'hello 123 true null world' }
++    const tokens = technicalTraceTokens(args, undefined, 36)
++
++    expect(tokens.map(token => token.text).join('')).toBe(technicalTrace(args, undefined, 36))
++    expect(tokens.filter(token => token.kind !== 'plain')).toEqual([
++      { kind: 'label', text: 'Arguments:' },
++      { kind: 'key', text: '"message"' },
++      { kind: 'string', text: '"hello 123' }
++    ])
++  })
++
++  it('handles clamped JSON strings ending on a trailing backslash and falls back above the highlight cap', () => {
++    const escaped = { path: 'a\\b' }
++    const clampedTokens = technicalTraceTokens(escaped, undefined, 26)
++
++    expect(clampedTokens.map(token => token.text).join('')).toBe(technicalTrace(escaped, undefined, 26))
++    expect(clampedTokens.filter(token => token.kind !== 'plain')).toEqual([
++      { kind: 'label', text: 'Arguments:' },
++      { kind: 'key', text: '"path"' },
++      { kind: 'string', text: '"a\\' }
++    ])
++
++    const huge = { blob: 'x'.repeat(160_000) }
++    const hugeTokens = technicalTraceTokens(huge, undefined, 200_000)
++
++    expect(hugeTokens).toEqual([{ kind: 'plain', text: technicalTrace(huge, undefined, 200_000) }])
++  })
++})
+diff --git a/apps/desktop/src/components/assistant-ui/tool/fallback.tsx b/apps/desktop/src/components/assistant-ui/tool/fallback.tsx
+index 22a40ab..202ae08 100644
+--- a/apps/desktop/src/components/assistant-ui/tool/fallback.tsx
++++ b/apps/desktop/src/components/assistant-ui/tool/fallback.tsx
+@@ -79,6 +79,7 @@ import {
+   isFileEditTool,
+   isPreviewableTarget,
+   looksRedundant,
++  MAX_TOOL_RENDER_CHARS,
+   type SearchResultRow,
+   selectMessageRunning,
+   toolCopyPayload,
+@@ -156,6 +157,10 @@ function ToolPayloadDisclosure({
+   result: unknown
+ }) {
+   const [open, setOpen] = useState(false)
++  const tokens = useMemo(
++    () => (open ? technicalTraceTokens(args, result, maxChars) : []),
++    [args, maxChars, open, result]
++  )
+ 
+   return (
+     // `py-0.5` tops up the parent's `p-1.5` to an even block on both edges.
+@@ -174,7 +179,17 @@ function ToolPayloadDisclosure({
+       </button>
+       {open && (
+         <pre className={cn(TOOL_PAYLOAD_PRE_CLASS, 'mt-1 whitespace-pre-wrap wrap-anywhere')}>
+-          {technicalTrace(args, result, maxChars)}
++          {tokens.map((token, index) => {
++            const className = TECHNICAL_TOKEN_CLASS[token.kind]
++
++            return className ? (
++              <span className={className} key={index}>
++                {token.text}
++              </span>
++            ) : (
++              <Fragment key={index}>{token.text}</Fragment>
++            )
++          })}
+         </pre>
+       )}
+     </div>
+@@ -189,23 +204,86 @@ interface ToolStatusCopy extends ToolOutputPreviewCopy {
+   statusRunning: string
+ }
+ 
+-function prettyJsonLine(line: string): string {
++type TechnicalSegmentKind = 'json' | 'label' | 'plain'
++
++interface TechnicalSegment {
++  kind: TechnicalSegmentKind
++  text: string
++}
++
++export type TechnicalTokenKind = 'boolean' | 'key' | 'label' | 'null' | 'number' | 'plain' | 'string'
++
++export interface TechnicalToken {
++  kind: TechnicalTokenKind
++  text: string
++}
++
++const MAX_TECHNICAL_HIGHLIGHT_CHARS = 150_000
++
++const TECHNICAL_TOKEN_CLASS: Record<TechnicalTokenKind, string | undefined> = {
++  boolean: 'text-violet-700 dark:text-violet-300',
++  key: 'text-sky-700 dark:text-sky-300',
++  label: 'font-medium text-(--ui-text-primary)',
++  null: 'text-rose-700 dark:text-rose-300',
++  number: 'text-amber-700 dark:text-amber-300',
++  plain: undefined,
++  string: 'text-emerald-700 dark:text-emerald-300'
++}
++
++const JSON_TOKEN_RE =
++  /("(?:\\.|[^"\\])*")(?=\s*:)|("(?:\\.|[^"\\])*(?:"|\\?$))|\b(true|false)\b|\b(null)\b|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/g
++
++function tokenizeJson(text: string): TechnicalToken[] {
++  const tokens: TechnicalToken[] = []
++  let lastIndex = 0
++
++  for (const match of text.matchAll(JSON_TOKEN_RE)) {
++    const start = match.index ?? 0
++
++    if (start > lastIndex) {
++      tokens.push({ kind: 'plain', text: text.slice(lastIndex, start) })
++    }
++
++    const kind: TechnicalTokenKind = match[1]
++      ? 'key'
++      : match[2]
++        ? 'string'
++        : match[3]
++          ? 'boolean'
++          : match[4]
++            ? 'null'
++            : 'number'
++
++    tokens.push({ kind, text: match[0] })
++    lastIndex = start + match[0].length
++  }
++
++  if (lastIndex < text.length) {
++    tokens.push({ kind: 'plain', text: text.slice(lastIndex) })
++  }
++
++  return tokens
++}
++
++function prettyJsonLineSegment(line: string): TechnicalSegment {
+   const trimmed = line.trim()
+ 
+   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+-    return line
++    return { kind: 'plain', text: line }
+   }
+ 
+   try {
+     const parsed = JSON.parse(trimmed)
+ 
+-    return parsed && typeof parsed === 'object' ? JSON.stringify(parsed, null, 2) : line
++    return parsed && typeof parsed === 'object'
++      ? { kind: 'json', text: JSON.stringify(parsed, null, 2) }
++      : { kind: 'plain', text: line }
+   } catch {
+-    return line
++    return { kind: 'plain', text: line }
+   }
+ }
+ 
+-function prettyTechnicalValue(value: unknown): string {
++function prettyTechnicalSegments(value: unknown): TechnicalSegment[] {
+   if (typeof value === 'string') {
+     const trimmed = value.trim()
+ 
+@@ -213,35 +291,133 @@ function prettyTechnicalValue(value: unknown): string {
+       try {
+         const parsed = JSON.parse(value)
+ 
+-        return parsed && typeof parsed === 'object' ? JSON.stringify(parsed, null, 2) : value
++        return parsed && typeof parsed === 'object'
++          ? [{ kind: 'json', text: JSON.stringify(parsed, null, 2) }]
++          : [{ kind: 'plain', text: value }]
+       } catch {
+         // Fall through to per-line JSON formatting for multi-block or NDJSON results.
+       }
+     }
+ 
+     if (!value.includes('\n')) {
+-      return value
++      return [{ kind: 'plain', text: value }]
+     }
+ 
+-    return value.split('\n').map(prettyJsonLine).join('\n')
++    const segments: TechnicalSegment[] = []
++    const lines = value.split('\n')
++
++    for (let i = 0; i < lines.length; i += 1) {
++      if (i > 0) {
++        segments.push({ kind: 'plain', text: '\n' })
++      }
++
++      segments.push(prettyJsonLineSegment(lines[i]!))
++    }
++
++    return segments
+   }
+ 
+   try {
+-    return JSON.stringify(value, null, 2)
++    const formatted = JSON.stringify(value, null, 2)
++
++    return formatted === undefined
++      ? [{ kind: 'plain', text: String(value) }]
++      : [{ kind: 'json', text: formatted }]
+   } catch {
+-    return String(value)
++    return [{ kind: 'plain', text: String(value) }]
+   }
+ }
+ 
+-export function technicalTrace(args: unknown, result: unknown, maxChars?: number): string {
+-  const parts = [
++function buildTechnicalSegments(args: unknown, result: unknown): TechnicalSegment[] {
++  const entries = [
+     ['Arguments', args],
+     ['Result', result]
+-  ]
+-    .filter(([, value]) => value !== undefined && value !== null)
+-    .map(([label, value]) => `${label}:\n${prettyTechnicalValue(value)}`)
++  ].filter(([, value]) => value !== undefined && value !== null)
++
++  const segments: TechnicalSegment[] = []
++
++  for (let i = 0; i < entries.length; i += 1) {
++    const [label, value] = entries[i]!
++
++    if (i > 0) {
++      segments.push({ kind: 'plain', text: '\n\n' })
++    }
++
++    segments.push({ kind: 'label', text: `${label}:` })
++    segments.push({ kind: 'plain', text: '\n' })
++    segments.push(...prettyTechnicalSegments(value))
++  }
++
++  return segments
++}
++
++export function technicalTrace(args: unknown, result: unknown, maxChars?: number): string {
++  const text = buildTechnicalSegments(args, result)
++    .map(segment => segment.text)
++    .join('')
++
++  return clampForDisplay(text, maxChars)
++}
++
++export function technicalTraceTokens(args: unknown, result: unknown, maxChars?: number): TechnicalToken[] {
++  const segments = buildTechnicalSegments(args, result)
++  const fullText = segments.map(segment => segment.text).join('')
++  const clamped = clampForDisplay(fullText, maxChars)
++
++  if (!clamped) {
++    return []
++  }
++
++  if (clamped.length > MAX_TECHNICAL_HIGHLIGHT_CHARS) {
++    return [{ kind: 'plain', text: clamped }]
++  }
++
++  let activeSegments = segments
++
++  if (clamped !== fullText) {
++    const limit = maxChars ?? MAX_TOOL_RENDER_CHARS
++
++    if (limit < 0) {
++      return [{ kind: 'plain', text: clamped }]
++    }
++
++    let remaining = limit
++    const sliced: TechnicalSegment[] = []
++
++    for (const segment of segments) {
++      if (remaining <= 0) {
++        break
++      }
++
++      if (segment.text.length <= remaining) {
++        sliced.push(segment)
++        remaining -= segment.text.length
++      } else {
++        sliced.push({ kind: segment.kind, text: segment.text.slice(0, remaining) })
++        remaining = 0
++      }
++    }
++
++    const suffix = clamped.slice(limit)
++
++    if (suffix) {
++      sliced.push({ kind: 'plain', text: suffix })
++    }
++
++    activeSegments = sliced
++  }
++
++  const tokens: TechnicalToken[] = []
++
++  for (const segment of activeSegments) {
++    if (segment.kind === 'json') {
++      tokens.push(...tokenizeJson(segment.text))
++    } else if (segment.text) {
++      tokens.push({ kind: segment.kind, text: segment.text })
++    }
++  }
+ 
+-  return clampForDisplay(parts.join('\n\n'), maxChars)
++  return tokens
+ }
+ 
+ function statusGlyph(status: ToolStatus, copy: ToolStatusCopy): ReactNode {
