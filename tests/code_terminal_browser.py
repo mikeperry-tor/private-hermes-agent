@@ -11,7 +11,7 @@ import time
 from urllib.parse import quote
 
 from playwright.sync_api import expect, sync_playwright
-from browser_readiness import wait_for_chat_ready
+from browser_readiness import wait_for_chat_ready, wait_for_gateway_ready, watch_gateway_ready
 import smoke
 from webapp_smoke import wait_ready
 
@@ -234,7 +234,7 @@ else:
 """)
 
 
-def check_model_terminal_read(page, mode):
+def check_model_terminal_read(page, mode, gateway_frames):
     """Use the renderer's selected tab and the model tool through authenticated chat."""
     streams = []
 
@@ -251,6 +251,7 @@ def check_model_terminal_read(page, mode):
 
     page.on('websocket', watch)
     editor = wait_for_chat_ready(page, timeout_ms=30000)
+    wait_for_gateway_ready(page, gateway_frames, timeout_ms=30000)
     send = page.get_by_role('button', name='Send', exact=True).first
     editor.fill('qualification-stream')
     send.click()
@@ -327,6 +328,7 @@ def run(password_path, mode):
             for origin in (LOCAL, PUBLIC):
                 context = browser.new_context(ignore_https_errors=True)
                 page = context.new_page()
+                gateway_frames = watch_gateway_ready(page)
                 page.goto(origin + '/login')
                 page.locator('input[name=username]').fill('admin')
                 page.locator('input[name=password]').fill(Path(password_path).read_text())
@@ -336,7 +338,7 @@ def run(password_path, mode):
                 receiver_mode = 'executor' if mode == 'code' else 'gateway'
                 assert page.evaluate('window.__HERMES_TERMINAL_ENVIRONMENT__') == receiver_mode
                 if origin == LOCAL:
-                    check_model_terminal_read(page, mode)
+                    check_model_terminal_read(page, mode, gateway_frames)
                 open_shell(page, environment='gateway' if mode == 'code' else 'executor', action='start')
                 page.wait_for_function('() => testShell.closed !== null', timeout=30000)
                 assert page.evaluate('testShell.meta === null && testShell.closed.reason.includes("environment changed")')
@@ -407,8 +409,8 @@ print('POLICY-'+'OK')
                 output = command(page, "stty size")
                 assert '37 103' in output, output
                 # A foreground command responds to Ctrl-C and leaves shell alive.
-                page.evaluate("testShell.ws.send('sleep 60\\n')")
-                time.sleep(.3)
+                page.evaluate("testShell.ws.send(\"printf 'SLEEP-%s\\\\n' 'READY'; sleep 60\\n\")")
+                page.wait_for_function("() => testShell.output.includes('SLEEP-READY')", timeout=15000)
                 page.evaluate("testShell.ws.send('\\x03')")
                 assert 'INTERRUPT-OK' in command(page, "printf 'INTERRUPT-%s\\n' 'OK'")
                 service = 'executor' if mode == 'code' else 'hermes'

@@ -108,17 +108,20 @@ with sync_playwright() as p:
 
                     # The toolbar retains the original URL and requests fresh bytes.
                     save = markdown.get_by_role('button', name='Download image', exact=True)
+                    approved_dialogs = []
                     if mode == 'ask':
                         before = len(image_calls)
                         page.once('dialog', lambda dialog: dialog.dismiss())
                         assert page.evaluate('(url) => window.hermesDesktop.saveImageFromUrl(url)', target) is False
                         assert len(image_calls) == before
                         def approve(dialog):
-                            assert EXTERNAL in dialog.message and 'once through Tor' in dialog.message
+                            approved_dialogs.append(dialog.message)
                             dialog.accept()
                         page.once('dialog', approve)
                     with page.expect_download() as saved:
                         save.click()
+                    if mode == 'ask':
+                        assert len(approved_dialogs) == 1 and EXTERNAL in approved_dialogs[0] and 'once through Tor' in approved_dialogs[0], approved_dialogs
                     assert saved.value.suggested_filename == 'markdown.png'
                     assert Path(saved.value.path()).read_bytes() == PNG
                     if mode == 'browser_native':

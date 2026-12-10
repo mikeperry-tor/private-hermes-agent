@@ -32,7 +32,9 @@ with sync_playwright() as p:
         assert input()=='restart'
         # Existing native cookie and remembered permission survive recreation.
         assert EXTERNAL in fetch(page,'/api/private-content/policy')['body']['origins']
-        assert page.evaluate("() => fetch('/auth/logout',{method:'POST'}).then(r=>r.status)") in (200, 204)
+        with page.expect_response(lambda r: r.url == ORIGIN + '/auth/logout', timeout=30000) as logout:
+            page.evaluate("() => { void fetch('/auth/logout', {method:'POST'}); }")
+        assert logout.value.status in (200, 204, 302, 303), logout.value.status
         page.goto('about:blank')
         login()
         assert EXTERNAL in fetch(page,'/api/private-content/policy')['body']['origins']

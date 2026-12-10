@@ -127,6 +127,7 @@ def relay_checks(page, context, origin):
                 assert tab.goto(url).status == 403
             finally:
                 tab.close()
+                page.bring_to_front()
         # Actual raster rendering through the native relay remains available.
         result = page.evaluate('''async path => {
           const image = new Image(); image.src = path; document.body.append(image);
@@ -190,6 +191,10 @@ try:
                     page.goto(origin + '/#/private-content-qualification')
                     page.get_by_text('Private content qualification message.', exact=False).wait_for(timeout=30000)
                     page.locator('[data-slot="aui_markdown-image"]').first.wait_for(timeout=30000)
+                    page.wait_for_function("""() => {
+                      const overlay = document.querySelector('[data-glass-opaque][class*="z-(--z-connecting)"]');
+                      return !overlay || getComputedStyle(overlay).pointerEvents === 'none';
+                    }""", timeout=30000)
                     page.wait_for_timeout(1500)
                     if mode != 'browser_native':
                         assert len(requests) == begin and len(connections) == begin_connections, (engine,origin,mode,requests[begin:])
@@ -281,6 +286,7 @@ try:
                             assert Path(navigated.value.path()).read_bytes() == response.body()
                         finally:
                             tab.close()
+                            page.bring_to_front()
 
                     # Real same-origin local bytes and authenticated playback remain usable.
                     page.goto(origin + '/#/private-content-qualification')
@@ -298,21 +304,21 @@ try:
                         before = len(requests)
                         page.evaluate(r'''origin => {
                           const f=document.createElement('iframe'); f.sandbox='allow-scripts';
-                          f.src='/assets/webapp-preview.html'; document.body.append(f);
+                          f.dataset.previewTest='1';
                           f.onload=()=>f.contentWindow.postMessage({type:'hermes-preview-document',scripts:true,
                             html:`<img src="${origin}/preview.png"><link rel="preconnect" href="${origin}"><script>fetch('${origin}/fetch');new RTCPeerConnection();location.href='${origin}/navigate'<\/script><iframe src="${origin}/frame"></iframe>`},'*');
+                          f.src='/assets/webapp-preview.html'; document.body.append(f);
                         }''', CANARY)
                         page.frame_locator('iframe[src="/assets/webapp-preview.html"]').last.locator('#source').get_by_text('<img',exact=False).wait_for(timeout=5000)
                         page.wait_for_timeout(300)
+                        page.locator('iframe[data-preview-test]').evaluate_all('(frames) => frames.forEach(frame => frame.remove())')
                         assert len(requests) == before
-                    # Exercise extra tabs after media checks so they cannot
-                    # interrupt the fresh page's initial WebSocket subscription.
-                    relay_checks(page, context, origin)
-                    # Restore window focus after relay_checks closes extra tabs so Firefox activates the click.
+                    # Restore window focus before clicking the external link so Firefox activates the click.
                     page.bring_to_front()
                     # Deliberate link navigation remains a real browser request, with no referrer.
                     link = page.get_by_role('link', name='Privacy deliberate external link', exact=True)
                     link.scroll_into_view_if_needed()
+                    link.focus()
                     link.evaluate('''link => link.addEventListener('click', event => {
                       window.__qualificationClick = {trusted:event.isTrusted, active:navigator.userActivation?.isActive};
                     }, {capture:true, once:true})''')
@@ -321,7 +327,18 @@ try:
                             link.click()
                     except Exception:
                         print('External-link diagnostic:', engine, mode, origin, page.url,
-                              link.evaluate('link => ({html:link.outerHTML, click:window.__qualificationClick})'),
+                              link.evaluate('''link => {
+                                const r = link.getBoundingClientRect();
+                                const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                                return {
+                                  html: link.outerHTML,
+                                  click: window.__qualificationClick,
+                                  hasFocus: document.hasFocus(),
+                                  visibility: document.visibilityState,
+                                  rect: {x: r.x, y: r.y, w: r.width, h: r.height},
+                                  hit: hit ? hit.outerHTML.slice(0, 120) : null,
+                                };
+                              }'''),
                               [event for event in requests if event['path'] == '/deliberate'], flush=True)
                         raise
                     child = popup.value
@@ -330,6 +347,10 @@ try:
                     navigation = [event for event in requests if event['path'] == '/deliberate'][-1]
                     assert not navigation['referrer'], navigation
                     child.close()
+                    page.bring_to_front()
+                    # Exercise extra tabs after media and link checks so they cannot
+                    # interrupt the page's initial WebSocket subscription or focus.
+                    relay_checks(page, context, origin)
                     context.close()
                     print(f'PASS: {engine} {browser.version} {mode} {"HTTPS" if origin==PUBLIC else "local"} actual model/tool rendering, TCP/TLS canary observation, consent/fallback/local content/link behavior', flush=True)
             finally:
