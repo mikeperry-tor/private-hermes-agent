@@ -56,6 +56,10 @@ def main():
         'src/store/gateway.test.ts',
         'src/hooks/use-media-image.test.tsx', 'src/lib/media.remote.test.ts',
         'src/app/chat/right-rail/preview-pane.test.tsx',
+        'src/app/capabilities/catalog/catalog-data.test.ts',
+        'src/app/capabilities/catalog/catalog-download.test.ts',
+        'src/app/capabilities/catalog/catalog-idle-prefetch.test.ts',
+        'src/app/capabilities/catalog/private-catalog.test.ts',
         'src/app/redesign/status-roles.test.ts',
         'src/components/assistant-ui/tool/fallback.test.ts')
     print('PASS: full renderer TypeScript check and focused media, preview, and terminal tests')

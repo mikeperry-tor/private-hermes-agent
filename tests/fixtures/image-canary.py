@@ -1,4 +1,5 @@
 """Controlled HTTP/TLS image destinations; never forwards requests externally."""
+import gzip
 import io
 import json
 import os
@@ -65,6 +66,40 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('Content-Length', str(26 * 1024 * 1024))
                 self.end_headers()
                 return
+            if self.path == '/catalog/plugins.json':
+                body = json.dumps([{'name': 'canary-plugin', 'repo': 'https://github.com/example/canary'}]).encode()
+                mime = 'application/json; charset=utf-8'
+            elif self.path == '/catalog/skills.json':
+                raw = json.dumps([{'name': 'canary-skill', 'identifier': 'official/canary-skill'}]).encode()
+                body = gzip.compress(raw)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Content-Encoding', 'gzip')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            elif self.path == '/catalog-redirect/plugins.json':
+                self.send_response(302)
+                self.send_header('Location', '/catalog/plugins.json')
+                self.end_headers()
+                return
+            elif self.path == '/catalog-bad-type/plugins.json':
+                body = b'<html>not json</html>'
+                mime = 'text/html'
+            elif self.path == '/catalog-bad-encoding/plugins.json':
+                body = b'[]'
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Encoding', 'br')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            elif self.path == '/catalog-error/plugins.json':
+                body = b'upstream error'
+                mime = 'text/plain'
+                code = 503
         self.send_response(code)
         self.send_header('Content-Type', mime)
         self.send_header('Content-Length', str(len(body)))

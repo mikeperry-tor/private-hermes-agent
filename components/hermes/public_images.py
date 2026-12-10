@@ -10,6 +10,7 @@ import ipaddress
 import re
 import socket
 import ssl
+import threading
 from urllib.parse import urljoin, urlsplit
 import warnings
 
@@ -18,6 +19,8 @@ SOCKET_TIMEOUT = 60  # Per socket operation; allow for Tor latency.
 MAX_REDIRECTS = 5
 RASTER_TYPES = {'PNG': 'image/png', 'JPEG': 'image/jpeg', 'GIF': 'image/gif',
                 'WEBP': 'image/webp', 'BMP': 'image/bmp', 'ICO': 'image/x-icon'}
+CATALOG_BASE = 'https://nousresearch.github.io/hermes-agent/docs/api'
+CATALOG_KINDS = frozenset({'plugins', 'skills'})
 
 
 class ImageRefused(Exception):
@@ -72,7 +75,7 @@ def public_addresses(host, port):
         raise ImageRefused(502, 'Public image DNS resolution failed') from None
 
 
-def open_response(parts):
+def open_response(parts, *, accept=None, accept_encoding=None):
     scheme, host, port, authority, _origin, target = parts
     addresses = public_addresses(host, port)
     # No automatic reconnect, proxy, cookie jar or HTTP authentication machinery.
@@ -89,7 +92,9 @@ def open_response(parts):
             connection.sock = sock
             connection.putrequest('GET', target, skip_host=True, skip_accept_encoding=True)
             connection.putheader('Host', authority)
-            connection.putheader('Accept', ', '.join(RASTER_TYPES.values()))
+            connection.putheader('Accept', accept or ', '.join(RASTER_TYPES.values()))
+            if accept_encoding:
+                connection.putheader('Accept-Encoding', accept_encoding)
             connection.putheader('Connection', 'close')
             connection.endheaders()
             return connection, connection.getresponse()
@@ -98,6 +103,78 @@ def open_response(parts):
             connection.close()
             last_error = error
     raise ImageRefused(502, 'Image connection failed; retry through Tor or open externally') from last_error
+
+
+class CatalogStream:
+    """Thread-safe reader around an open catalog HTTP response."""
+
+    def __init__(self, connection, response, encoding):
+        self._connection = connection
+        self._response = response
+        self.encoding = encoding
+        self._lock = threading.Lock()
+        self._reading = False
+        self._closed = False
+
+    def _close_underlying(self):
+        try:
+            self._response.close()
+        finally:
+            self._connection.close()
+
+    def read(self, size=65536):
+        with self._lock:
+            if self._closed:
+                return b''
+            self._reading = True
+        try:
+            return self._response.read(size)
+        finally:
+            should_close = False
+            with self._lock:
+                self._reading = False
+                if self._closed:
+                    should_close = True
+            if should_close:
+                self._close_underlying()
+
+    def close(self):
+        should_close = False
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                should_close = not self._reading
+        if should_close:
+            self._close_underlying()
+
+
+def open_catalog(kind):
+    if kind not in CATALOG_KINDS:
+        raise ImageRefused(404, 'Unknown catalog')
+    url = f'{CATALOG_BASE}/{kind}.json'
+    try:
+        connection, response = open_response(
+            parse_url(url), accept='application/json', accept_encoding='gzip')
+    except ImageRefused as error:
+        if error.status == 403:
+            raise ImageRefused(403, 'Catalog destination is not public IPv4') from None
+        if error.status == 502 and 'DNS' in error.reason:
+            raise ImageRefused(502, 'Catalog DNS resolution failed') from None
+        raise ImageRefused(502, 'Catalog connection failed; retry through Tor') from None
+    try:
+        if response.status != 200:
+            raise ImageRefused(502, f'Catalog HTTP {response.status}')
+        encoding = response.getheader('Content-Encoding', 'identity').strip().lower() or 'identity'
+        if encoding not in ('identity', 'gzip'):
+            raise ImageRefused(415, 'Unsupported catalog content encoding')
+        advertised = response.getheader('Content-Type', '').split(';', 1)[0].strip().lower()
+        if advertised != 'application/json':
+            raise ImageRefused(502, 'Catalog server did not return JSON')
+        return CatalogStream(connection, response, encoding)
+    except Exception:
+        response.close()
+        connection.close()
+        raise
 
 
 def raster_type(data, advertised):

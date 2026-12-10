@@ -146,6 +146,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert client.get(path).status_code in (401, 403)
     assert client.post('/api/private-content/image', json={'url': 'http://public.test:8080/image'},
                        headers=headers).status_code in (401, 403)
+    assert client.post('/api/private-content/catalog/plugins', headers=headers).status_code in (401, 403)
     login = client.post('/auth/password-login', headers=headers,
                         json={'provider': 'basic', 'username': 'admin', 'password': 'fixture-password'})
     assert login.status_code == 200, login.text
@@ -190,6 +191,36 @@ with tempfile.TemporaryDirectory() as folder:
             content.PRIVATE_HERMES_EXTERNAL_CONTENT = mode
             assert client.post('/api/private-content/image', headers=headers,
                                json={'url': 'http://public.test:8080/image'}).status_code == 200
+        # Catalog JSON proxy: auth, origin check, allowlist, off refusal, gzip passthrough, and header checks.
+        assert client.post('/api/private-content/catalog/unknown', headers=headers).status_code == 404
+        assert client.post('/api/private-content/catalog/plugins', headers={'Origin': LOCAL}).status_code == 403
+        assert client.post('/api/private-content/catalog/plugins',
+                           headers={**headers, 'Origin': 'https://external.test'}).status_code == 403
+        with patch.object(images, 'CATALOG_BASE', 'https://public.test:8443/catalog'):
+            content.PRIVATE_HERMES_EXTERNAL_CONTENT = 'off'
+            before = len(events())
+            assert client.post('/api/private-content/catalog/plugins', headers=headers).status_code == 403
+            assert len(events()) == before
+            for mode in ('tor_proxied', 'ask'):
+                content.PRIVATE_HERMES_EXTERNAL_CONTENT = mode
+                plugins_resp = client.post('/api/private-content/catalog/plugins', headers=headers)
+                assert plugins_resp.status_code == 200, plugins_resp.text
+                assert plugins_resp.headers['cache-control'] == 'no-store'
+                assert plugins_resp.headers['x-content-type-options'] == 'nosniff'
+                assert plugins_resp.json()[0]['name'] == 'canary-plugin'
+                skills_resp = client.post('/api/private-content/catalog/skills', headers=headers)
+                assert skills_resp.status_code == 200, skills_resp.text
+                assert skills_resp.headers.get('content-encoding') == 'gzip'
+                assert skills_resp.json()[0]['name'] == 'canary-skill'
+        content.PRIVATE_HERMES_EXTERNAL_CONTENT = 'tor_proxied'
+        for suffix, expected in (
+            ('catalog-redirect', 502),
+            ('catalog-bad-type', 502),
+            ('catalog-bad-encoding', 415),
+            ('catalog-error', 502),
+        ):
+            with patch.object(images, 'CATALOG_BASE', f'https://public.test:8443/{suffix}'):
+                assert client.post('/api/private-content/catalog/plugins', headers=headers).status_code == expected
 print('PASS: native auth, forged/opaque consent denial, ask load-once/remember/revoke, independent ingress origins, off ceiling and old-proxy removal')
 
 for event in events():

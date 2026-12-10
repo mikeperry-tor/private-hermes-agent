@@ -96,8 +96,8 @@ def browser_origin(request, *, mutation=False):
 
 def mount_content_routes(application):
     from fastapi import HTTPException, Request
-    from fastapi.responses import JSONResponse
-    from hermes_cli.private_public_images import ImageRefused, fetch_image, parse_url
+    from fastapi.responses import JSONResponse, StreamingResponse
+    from hermes_cli.private_public_images import CATALOG_KINDS, ImageRefused, fetch_image, open_catalog, parse_url
 
     def authenticated(request):
         # Native middleware guards /api; retain the route-level native check too.
@@ -159,3 +159,31 @@ def mount_content_routes(application):
             raise HTTPException(error.status, error.reason) from None
         return JSONResponse({'data_url': f'data:{mime};base64,{base64.b64encode(data).decode("ascii")}'},
                             headers={'Cache-Control': 'no-store'})
+
+    @application.post('/api/private-content/catalog/{kind}')
+    async def catalog(kind: str, request: Request):
+        authenticated(request)
+        browser_origin(request, mutation=True)
+        if kind not in CATALOG_KINDS:
+            raise HTTPException(404, 'Unknown catalog')
+        if deployment_mode() == 'off':
+            raise HTTPException(403, 'External catalog browsing is disabled by deployment policy')
+        try:
+            stream = await asyncio.to_thread(open_catalog, kind)
+        except ImageRefused as error:
+            raise HTTPException(error.status, error.reason) from None
+
+        async def chunks():
+            try:
+                while True:
+                    chunk = await asyncio.to_thread(stream.read, 65536)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                stream.close()
+
+        headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
+        if stream.encoding == 'gzip':
+            headers['Content-Encoding'] = 'gzip'
+        return StreamingResponse(chunks(), media_type='application/json', headers=headers)

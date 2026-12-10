@@ -278,9 +278,9 @@ WEBAPP_EXTERNAL_CONTENT=tor_proxied
 
 | Mode | In-app behavior |
 | --- | --- |
-| `tor_proxied` | Default. Supported external raster images and icons load through the authenticated Hermes gateway over Tor. Unsupported media and previews show a non-loading placeholder and external link. |
-| `ask` | No external image loads until you approve a one-time load or remember that origin for Tor images. Unsupported media and previews remain placeholders. |
-| `off` | All external in-app loading and proxy image retrieval are disabled, including previously remembered origins. In-app UI controls cannot override this ceiling. |
+| `tor_proxied` | Default. Supported external raster images, icons, and the Market plugins and skills catalogs load through the authenticated Hermes gateway over Tor. Unsupported media and previews show a non-loading placeholder and external link. |
+| `ask` | No external image loads until you approve a one-time load or remember that origin for Tor images. Opening the Market plugins or skills tab loads its catalog JSON through the Hermes gateway over Tor without background idle prefetching; catalog card images still ask per origin. Unsupported media and previews remain placeholders. |
+| `off` | All external in-app loading, proxy image retrieval, and Market catalog browsing are disabled, including previously remembered origins. In-app UI controls cannot override this ceiling. |
 | `browser_native` | External content loads directly through your browser's own connection. Native Hermes social preferences still apply, while auth, script policies, and preview sandboxes remain active. |
 
 Leaving `WEBAPP_EXTERNAL_CONTENT` unset defaults to `tor_proxied`; an explicitly

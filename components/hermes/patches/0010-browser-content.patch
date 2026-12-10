@@ -16,6 +16,259 @@ index d2a4b44ab7..81045b2147 100644
        alt=""
        className={cn('block w-full object-contain', className)}
        decoding="async"
+diff --git a/apps/desktop/src/app/capabilities/catalog/catalog-data.ts b/apps/desktop/src/app/capabilities/catalog/catalog-data.ts
+index b2e14b2..ba7d7d9 100644
+--- a/apps/desktop/src/app/capabilities/catalog/catalog-data.ts
++++ b/apps/desktop/src/app/capabilities/catalog/catalog-data.ts
+@@ -1,6 +1,8 @@
+ import { skillCatalogInstallIdentifier } from '@hermes/shared'
+ import { queryOptions, useQuery } from '@tanstack/react-query'
+ 
++import { browserContentMode } from '@/components/ui/private-content'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+ import { CATALOG_ORIGIN } from '@/lib/plugin-catalog'
+ import { queryClient } from '@/lib/query-client'
+ 
+@@ -240,6 +242,14 @@ export function parseCatalog(kind: CatalogKind, data: unknown): CatalogEntry[] {
+ }
+ 
+ export async function fetchCatalog(kind: CatalogKind): Promise<CatalogEntry[]> {
++  const mode = isBrowserHostedDesktop() ? await browserContentMode() : 'browser_native'
++
++  if (mode === 'off') {
++    throw new Error('External catalog browsing is disabled by deployment policy.')
++  }
++
++  const proxied = mode !== 'browser_native'
++
+   // Bound inactivity, not total transfer time: a large skills snapshot can
+   // take minutes on a healthy slow connection. Headers and each body chunk
+   // get the same deadline; an actually stalled download still terminates.
+@@ -255,12 +265,22 @@ export async function fetchCatalog(kind: CatalogKind): Promise<CatalogEntry[]> {
+ 
+   try {
+     // Same published snapshots as the docs galleries; no per-entry fan-out.
+-    const response = await fetch(`${CATALOG_BASE}/${kind}.json`, {
+-      credentials: 'omit',
+-      signal: controller.signal
+-    })
++    const response = await fetch(
++      proxied ? `/api/private-content/catalog/${kind}` : `${CATALOG_BASE}/${kind}.json`,
++      proxied
++        ? { method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: controller.signal }
++        : { credentials: 'omit', signal: controller.signal }
++    )
+ 
+     if (!response.ok) {
++      if (proxied) {
++        const payload = await response.json().catch(() => null) as { detail?: unknown } | null
++
++        if (typeof payload?.detail === 'string' && payload.detail) {
++          throw new Error(payload.detail)
++        }
++      }
++
+       throw new Error(`Catalog HTTP ${response.status}`)
+     }
+ 
+@@ -334,29 +354,49 @@ export function useCatalog(kind: CatalogKind, wanted = true) {
+ 
+ /** Warm a catalog while the browser is idle so switching tabs doesn't pay the fetch + parse. */
+ export function prefetchCatalogWhenIdle(kind: CatalogKind) {
+-  const prefetch = () => void queryClient.prefetchQuery(catalogQuery(kind))
++  const schedule = () => {
++    const prefetch = () => void queryClient.prefetchQuery(catalogQuery(kind))
+ 
+-  if (typeof window.requestIdleCallback === 'function') {
+-    let cancelled = false
++    if (typeof window.requestIdleCallback === 'function') {
++      let cancelled = false
+ 
+-    const id = window.requestIdleCallback(() => {
+-      if (!cancelled) {
+-        prefetch()
+-      }
+-    }, { timeout: 5_000 })
++      const id = window.requestIdleCallback(() => {
++        if (!cancelled) {
++          prefetch()
++        }
++      }, { timeout: 5_000 })
+ 
+-    return () => {
+-      cancelled = true
++      return () => {
++        cancelled = true
+ 
+-      if (typeof window.cancelIdleCallback === 'function') {
+-        window.cancelIdleCallback(id)
++        if (typeof window.cancelIdleCallback === 'function') {
++          window.cancelIdleCallback(id)
++        }
+       }
+     }
++
++    const id = window.setTimeout(prefetch, 0)
++
++    return () => {
++      window.clearTimeout(id)
++    }
+   }
+ 
+-  const id = window.setTimeout(prefetch, 0)
++  if (!isBrowserHostedDesktop()) {
++    return schedule()
++  }
++
++  let cancelled = false
++  let stopIdle = () => {}
++
++  void browserContentMode().then(mode => {
++    if (!cancelled && (mode === 'tor_proxied' || mode === 'browser_native')) {
++      stopIdle = schedule()
++    }
++  })
+ 
+   return () => {
+-    window.clearTimeout(id)
++    cancelled = true
++    stopIdle()
+   }
+ }
+diff --git a/apps/desktop/src/app/capabilities/catalog/private-catalog.test.ts b/apps/desktop/src/app/capabilities/catalog/private-catalog.test.ts
+new file mode 100644
+index 0000000..d59bfaa
+--- /dev/null
++++ b/apps/desktop/src/app/capabilities/catalog/private-catalog.test.ts
+@@ -0,0 +1,128 @@
++// @vitest-environment jsdom
++import { afterEach, expect, it, vi } from 'vitest'
++
++const { prefetchQuery } = vi.hoisted(() => ({ prefetchQuery: vi.fn() }))
++vi.mock('@/lib/query-client', () => ({ queryClient: { prefetchQuery } }))
++
++const SAMPLE = [
++  {
++    name: 'weather',
++    identifier: 'official/weather',
++    source: 'official',
++    tier: 'official',
++    repo: 'https://github.com/example/weather'
++  }
++]
++
++afterEach(() => {
++  delete document.documentElement.dataset.hermesDesktopHost
++  prefetchQuery.mockClear()
++  vi.useRealTimers()
++  vi.restoreAllMocks()
++  vi.unstubAllGlobals()
++  vi.resetModules()
++})
++
++async function setup(mode: string, options: { status?: number; body?: string } = {}) {
++  vi.resetModules()
++  document.documentElement.dataset.hermesDesktopHost = 'browser'
++  const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
++    const url = String(input)
++
++    if (url === '/api/private-content/policy') {
++      return new Response(JSON.stringify({ mode, origins: [] }), {
++        headers: { 'Content-Type': 'application/json' }
++      })
++    }
++
++    if (url === '/api/private-content/catalog/plugins' || url === '/api/private-content/catalog/skills') {
++      return new Response(options.body ?? JSON.stringify(SAMPLE), {
++        status: options.status ?? 200,
++        headers: { 'Content-Type': 'application/json' }
++      })
++    }
++
++    if (mode === 'browser_native' && url === 'https://nousresearch.github.io/hermes-agent/docs/api/plugins.json') {
++      return new Response(JSON.stringify(SAMPLE), {
++        headers: { 'Content-Type': 'application/json' }
++      })
++    }
++
++    throw new Error('Unexpected catalog request: ' + url)
++  })
++  vi.stubGlobal('fetch', fetchMock)
++  const mod = await import('./catalog-data')
++
++  return { ...mod, fetchMock }
++}
++
++it.each(['tor_proxied', 'ask'])('proxies catalog JSON through POST in %s mode', async mode => {
++  const { fetchCatalog, fetchMock } = await setup(mode)
++  const entries = await fetchCatalog('plugins')
++
++  expect(entries).toHaveLength(1)
++  expect(entries[0].name).toBe('weather')
++  expect(fetchMock.mock.calls.map(call => String(call[0]))).toEqual([
++    '/api/private-content/policy',
++    '/api/private-content/catalog/plugins'
++  ])
++  expect(fetchMock.mock.calls[1][1]).toMatchObject({
++    method: 'POST',
++    credentials: 'same-origin',
++    cache: 'no-store'
++  })
++})
++
++it('refuses catalog fetches without calling the network in off mode', async () => {
++  const { fetchCatalog, fetchMock } = await setup('off')
++
++  await expect(fetchCatalog('skills')).rejects.toThrow('External catalog browsing is disabled by deployment policy.')
++  expect(fetchMock.mock.calls.map(call => String(call[0]))).toEqual(['/api/private-content/policy'])
++})
++
++it('uses direct catalog fetch in browser_native mode', async () => {
++  const { fetchCatalog, fetchMock } = await setup('browser_native')
++  const entries = await fetchCatalog('plugins')
++
++  expect(entries).toHaveLength(1)
++  expect(fetchMock.mock.calls.map(call => String(call[0]))).toEqual([
++    '/api/private-content/policy',
++    'https://nousresearch.github.io/hermes-agent/docs/api/plugins.json'
++  ])
++  expect(fetchMock.mock.calls[1][1]).toMatchObject({ credentials: 'omit' })
++})
++
++it('surfaces JSON detail from proxied errors and falls back on non-JSON errors', async () => {
++  const first = await setup('tor_proxied', { status: 502, body: JSON.stringify({ detail: 'Catalog connection failed; retry through Tor' }) })
++
++  await expect(first.fetchCatalog('plugins')).rejects.toThrow('Catalog connection failed; retry through Tor')
++
++  const second = await setup('tor_proxied', { status: 503, body: 'Service Unavailable' })
++
++  await expect(second.fetchCatalog('plugins')).rejects.toThrow('Catalog HTTP 503')
++})
++
++it.each(['ask', 'off'])('suppresses idle catalog prefetch in %s mode', async mode => {
++  vi.useFakeTimers()
++  vi.stubGlobal('requestIdleCallback', undefined)
++  const { prefetchCatalogWhenIdle } = await setup(mode)
++
++  prefetchCatalogWhenIdle('plugins')
++  await vi.runAllTimersAsync()
++  expect(prefetchQuery).not.toHaveBeenCalled()
++})
++
++it.each(['tor_proxied', 'browser_native'])('allows idle catalog prefetch in %s mode and honors early cleanup', async mode => {
++  vi.useFakeTimers()
++  vi.stubGlobal('requestIdleCallback', undefined)
++  const { prefetchCatalogWhenIdle } = await setup(mode)
++
++  const cancelEarly = prefetchCatalogWhenIdle('plugins')
++  cancelEarly()
++  await vi.runAllTimersAsync()
++  expect(prefetchQuery).not.toHaveBeenCalled()
++
++  prefetchCatalogWhenIdle('plugins')
++  await vi.runAllTimersAsync()
++  expect(prefetchQuery).toHaveBeenCalledOnce()
++})
 diff --git a/apps/desktop/src/app/chat/composer/attachments.tsx b/apps/desktop/src/app/chat/composer/attachments.tsx
 index 0a0c4b7a72..60db7c457f 100644
 --- a/apps/desktop/src/app/chat/composer/attachments.tsx
