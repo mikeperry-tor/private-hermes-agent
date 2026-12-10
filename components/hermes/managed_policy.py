@@ -59,9 +59,24 @@ def policy(env):
             "executor_workspace": "/workspace/browser-use",
         },
     }
+    hint = (
+        "terminal, execute_code, read_file, write_file, patch, and search_files run on an isolated "
+        "Linux SSH executor without the hermes CLI, HERMES_HOME, or access to the user's browser "
+        "(open, xdg-open, and executor localhost are unreachable from the user's browser). "
+        "write_file, patch, vision_analyze, video_analyze, and MEDIA: on executor-created files "
+        "require paths inside the selected workspace (/workspace/...), not ~/..., ~/.hermes/..., "
+        "or /tmp/...."
+    )
+    if desktop == "true":
+        hint += (
+            " computer_use and browser_exec drive the isolated Linux executor desktop (not the "
+            "user's host desktop); returned screenshot_path values are for MEDIA: and vision_analyze "
+            "rather than executor shell commands."
+        )
     dotenv = {
         "HERMES_CONFIG_BACKEND": "file",
         "HERMES_DISABLE_LAZY_INSTALLS": "1",
+        "HERMES_ENVIRONMENT_HINT": hint,
         "TERMINAL_ENV": terminal["backend"],
     }
     # Apply after profile dotenv loading so native clients keep using the

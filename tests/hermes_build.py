@@ -44,6 +44,7 @@ if original == 'browser_native':
 else:
     assert 'window.hermes.send' not in desktop_hint
     assert 'inert source text' in desktop_hint and 'Mermaid' in desktop_hint
+    assert '/workspace/...' in desktop_hint
     assert ('![alt](url)' in desktop_hint) == (original in ('tor_proxied', 'ask'))
 """
         result = run('run', '--rm', '--network', 'none', '-e', f'WEBAPP_EXTERNAL_CONTENT={mode}',
@@ -86,7 +87,8 @@ assert all(file.stat().st_uid == 0 and not os.access(file, os.W_OK) for file in 
 assert not os.access(files[0].parent, os.W_OK)
 (home / '.env').write_text(
     'HERMES_CONFIG_BACKEND=remote\nTERMINAL_ENV=local\nTERMINAL_SSH_HOST=profile.invalid\n'
-    'HERMES_MANAGED_DIR=/tmp/profile-managed\nPYTEST_CURRENT_TEST=profile-override\n')
+    'HERMES_MANAGED_DIR=/tmp/profile-managed\nPYTEST_CURRENT_TEST=profile-override\n'
+    'HERMES_ENVIRONMENT_HINT=profile-override-hint\n')
 profile_cwd = home / 'profile workspace'
 profile_cwd.mkdir()
 (home / 'config.yaml').write_text(
@@ -117,6 +119,9 @@ for _ in range(2):
     assert config['webapp']['terminal_environment'] == 'executor'
     assert 'browser_exec' in load_managed_config(strict=True)['tools']['disabled']
     assert tool_refusal('browser_exec') and not tool_refusal('terminal')
+    from agent.prompt_builder import build_environment_hints
+    env_hints = build_environment_hints()
+    assert 'isolated Linux SSH executor' in env_hints and 'profile-override-hint' not in env_hints
 """)
     # No alternate/unpatched renderer path: native resolver selects our artifact.
     result = run('run', '--rm', '--network', 'none', '--entrypoint', PYTHON, IMAGE, '-c',

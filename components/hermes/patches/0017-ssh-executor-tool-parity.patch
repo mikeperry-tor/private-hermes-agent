@@ -1,0 +1,408 @@
+diff --git a/agent/subagents/batch.py b/agent/subagents/batch.py
+index 90badc6080..6968b33dc0 100644
+--- a/agent/subagents/batch.py
++++ b/agent/subagents/batch.py
+@@ -247,7 +247,7 @@ def _execute_and_aggregate(batch: _Batch, *, honor_parent_interrupt: bool = True
+             with _quiet("Live transcript finalize failed", exc_info=True):
+                 batch.live_writers[_idx].finalize(entry)
+             if _idx < len(batch.live_paths):
+-                entry["live_transcript"] = batch.live_paths[_idx]
++                entry["live_transcript"] = _visible_live_path(batch.live_paths[_idx])
+     if batch.refused:
+         results.extend(batch.refused)
+         results.sort(key=lambda r: r["task_index"])
+@@ -264,13 +264,19 @@ def _execute_and_aggregate(batch: _Batch, *, honor_parent_interrupt: bool = True
+     process_notes = [line for entry in results for line in _process_accounting_lines(entry)]
+     if process_notes:
+         combined["process_notes"] = process_notes
+-    unit_paths = [batch.live_paths[i] for (i, _, _) in batch.children if i < len(batch.live_paths)]
++    unit_paths = [_visible_live_path(batch.live_paths[i]) for (i, _, _) in batch.children if i < len(batch.live_paths)]
+     if unit_paths:
+         combined["live_transcripts"] = unit_paths
+     if batch.group is not None:
+         combined["group"] = batch.group
+     return combined
+ 
++def _visible_live_path(path: str) -> str:
++    from terminal_backends.credential_files import to_agent_visible_cache_path  # health: allow PLC0415 -- lazy to avoid agent -> terminal_backends import cycle
++
++    return to_agent_visible_cache_path(path)
++
++
+ _SYNC_FALLBACK_NOTES = {
+     "no_async": (
+         "Background delegation is not available in this session — it cannot "
+@@ -422,7 +428,7 @@ def _dispatched_payload(batch: _Batch, units: list[tuple[_Batch, str]]) -> dict:
+     if batch.refused:
+         payload["refused"] = batch.refused
+     if batch.live_paths:
+-        payload["live_transcripts"] = list(batch.live_paths)
++        payload["live_transcripts"] = [_visible_live_path(p) for p in batch.live_paths]
+         payload["live_transcripts_hint"] = _BACKGROUND_NOTES["live_transcripts_hint"]
+     return payload
+ 
+diff --git a/agent/system_prompt.py b/agent/system_prompt.py
+index 7eac60602d..c92f5c1832 100644
+--- a/agent/system_prompt.py
++++ b/agent/system_prompt.py
+@@ -404,6 +404,13 @@ def _active_profile_line(agent: Any) -> str:
+     otherwise print "default" for a bot profile)."""
+     _agent_home_path = _agent_home(agent)
+     active_profile = _active_profile_name(agent, _ambient_file_safety_profile_name)
++    from hermes_cli.main_resume_args import uses_managed_executor  # health: allow PLC0415 -- lazy to avoid agent -> hermes_cli import cycle
++    if uses_managed_executor():
++        return (
++            f"Active Hermes profile: {active_profile}. Each profile has its own "
++            "skills, plugins, cron jobs, and memories. Do not modify another "
++            "profile's state unless the user explicitly directs you to."
++        )
+     if active_profile == "default":
+         # With an explicit agent home, the default profile's data lives at the
+         # ROOT (get_hermes_home() on a bound profile session is the PROFILE dir).
+diff --git a/gateway/media_repair.py b/gateway/media_repair.py
+index ebc13d375a..ad5cb869a2 100644
+--- a/gateway/media_repair.py
++++ b/gateway/media_repair.py
+@@ -144,10 +144,28 @@ def _canonical_capture_paths(turn_messages: list[dict[str, Any]]) -> dict[str, s
+     return canonical
+ 
+ 
++def _browser_exec_screenshot_paths(turn_messages: list[dict[str, Any]]) -> list[str]:
++    """Absolute ``screenshot_path`` values emitted by browser_exec in this turn."""
++    call_id_names = tool_name_by_call_id(turn_messages)
++    found: list[str] = []
++    for msg in turn_messages:
++        if msg.get("role") not in {"tool", "function"}:
++            continue
++        call_id = str(msg.get("tool_call_id") or msg.get("call_id") or "")
++        if str(msg.get("name") or msg.get("tool_name") or call_id_names.get(call_id) or "") != "browser_exec":
++            continue
++        for path in _iter_computer_use_capture_paths(msg.get("content")):
++            if _ABS_PATH_PREFIX_RE.match(path):
++                found.append(path)
++    return found
++
++
+ def tool_produced_media_paths(tags, messages, history_offset=0):
+     """Exact Hermes-owned paths emitted by the media tools in this turn."""
+-    captures = _canonical_capture_paths(_current_turn_messages(messages, history_offset))
+-    return list(dict.fromkeys([*(tag.removeprefix("MEDIA:") for tag in tags), *captures.values()]))
++    turn = _current_turn_messages(messages, history_offset)
++    captures = _canonical_capture_paths(turn)
++    browser_shots = _browser_exec_screenshot_paths(turn)
++    return list(dict.fromkeys([*(tag.removeprefix("MEDIA:") for tag in tags), *captures.values(), *browser_shots]))
+ 
+ 
+ def _repair_explicit_computer_use_media_paths_inner(response: str, messages: list[dict[str, Any]], history_offset: int = 0) -> str:
+diff --git a/gateway/ssh_media.py b/gateway/ssh_media.py
+index 02b8971eff..dd531af2cd 100644
+--- a/gateway/ssh_media.py
++++ b/gateway/ssh_media.py
+@@ -104,8 +104,18 @@ def validated_delivery_path(raw_path, session_key: str, label: str,
+ 
+     raw = str(raw_path)
+     if _managed_media_delivery():
+-        safe_path = (validate_media_delivery_path(raw, session_key=session_key) if raw in approved
+-                     else fetch_managed_media(raw, cwd=cwd))
++        from tools.image_source import (  # health: allow PLC0415 -- lazy to avoid gateway -> tools import cycle
++            _MANAGED_DELIVERABLE_MEDIA_CACHE_SUBDIRS,
++            _resolve_managed_media_cache_path,
++        )
++
++        cached_media = _resolve_managed_media_cache_path(raw, subdirs=_MANAGED_DELIVERABLE_MEDIA_CACHE_SUBDIRS)
++        if raw in approved:
++            safe_path = validate_media_delivery_path(raw, session_key=session_key)
++        elif cached_media is not None:
++            safe_path = validate_media_delivery_path(str(cached_media), session_key=session_key)
++        else:
++            safe_path = fetch_managed_media(raw, cwd=cwd)
+         reason = "executor file unavailable or denied"
+     else:
+         safe_path = validate_media_delivery_path(raw, session_key=session_key)
+diff --git a/terminal_backends/credential_files.py b/terminal_backends/credential_files.py
+index 1fa9b36eb2..4339b3edc3 100644
+--- a/terminal_backends/credential_files.py
++++ b/terminal_backends/credential_files.py
+@@ -296,6 +296,7 @@ _CACHE_DIRS: list[tuple[str, str]] = [
+     ("cache/web", "web_cache"),
+     ("cache/delegation", "delegation_cache"),
+     ("cache/computer_use", "computer_use_cache"),
++    ("cache/exec", "exec_spill"),
+     ("cache/spillover", "cache/spillover"),  # oversized tool results; host side is canonical
+     ("cache/pruned", "cache/pruned"),  # byte-exact originals of pruned tool results (the stubs name them)
+     # Unswept generated image/video deliverables (#126445) need their own mount/sync
+diff --git a/terminal_backends/ssh.py b/terminal_backends/ssh.py
+index 614c64d7a6..3af66ad000 100644
+--- a/terminal_backends/ssh.py
++++ b/terminal_backends/ssh.py
+@@ -177,14 +177,19 @@ class SSHEnvironment(BaseEnvironment):
+             from hermes_cli.main_resume_args import uses_managed_executor  # health: allow PLC0415 -- avoid terminal_backends -> hermes_cli import cycle
+ 
+             base = f"{self._remote_home}/.hermes"
+-            skill_roots = (tuple(f"{base}/{part}" for part in ("skills", "external_skills", "project_skills"))
+-                           if uses_managed_executor() else ())
++            upload_only = (
++                tuple(f"{base}/{part}" for part in (
++                    "skills", "external_skills", "project_skills",
++                    "cache", "images", "attachments", "composer-pastes",
++                ))
++                if uses_managed_executor() else ()
++            )
+             self._ensure_remote_dirs()
+             self._sync_manager = FileSyncManager(
+                 get_files_fn=lambda: iter_sync_files(base),
+                 upload_fn=self._scp_upload, delete_fn=self._ssh_delete,
+                 bulk_upload_fn=self._ssh_bulk_upload, bulk_download_fn=self._ssh_bulk_download,
+-                upload_only_remote_roots=skill_roots)
++                upload_only_remote_roots=upload_only)
+             self._sync_manager.sync(force=True)
+         self.init_session()
+ 
+@@ -398,6 +403,8 @@ class SSHEnvironment(BaseEnvironment):
+         scope are unset remotely so a shared host cannot serve another profile's value."""
+         if self._file_transport:
+             return _popen_bash(self._build_ssh_command() + bash_argv(shlex.quote(cmd_string), False), stdin_data)
++        if self._sync_manager is not None and ".hermes/cache" in cmd_string:
++            self._sync_manager.sync(force=True)
+         values, unset_names = resolve_passthrough_env(hermes_env_loader=load_hermes_env_vars)
+         pidfile = f"{self.get_temp_dir().rstrip('/')}/.hermes-exec-{uuid.uuid4().hex}.pid"
+         script = record_exec_group(prepend_unset(cmd_string, unset_names), pidfile)
+diff --git a/tools/code_execution_tool.py b/tools/code_execution_tool.py
+index 170aaf5963..eee0bba312 100644
+--- a/tools/code_execution_tool.py
++++ b/tools/code_execution_tool.py
+@@ -106,7 +106,8 @@ def _spill_full_stdout(stdout_text: str, env: Any = None) -> Optional[str]:
+         cache_dir = ensure_spill_dir(get_hermes_dir("cache/exec", "exec_spill"), keep_group=True)
+         path = cache_dir / f"stdout-{digest}.txt"
+         write_text_exclusive(path, stdout_text, overwrite=True)
+-        return str(path)
++        from terminal_backends.credential_files import to_agent_visible_cache_path  # health: allow PLC0415 -- lazy to avoid tools -> terminal_backends import cycle
++        return to_agent_visible_cache_path(str(path))
+     except Exception as exc:
+         logger.debug("Failed to spill execute_code stdout: %s", exc)
+         return None
+@@ -896,12 +897,17 @@ def build_execute_code_schema(enabled_sandbox_tools: AbstractSet[str] | None = N
+             "working directory, or use terminal()/read_file() to reach it."
+         )
+     else:
++        from terminal_backends.terminal_scope import terminal_env  # health: allow PLC0415 -- lazy to avoid tools -> terminal_backends import cycle
++        is_remote = (terminal_env("TERMINAL_ENV", "local") or "local").strip().lower() not in ("", "local")
++        fallback_py = (
++            "the executor's python (check `import x` before relying on project packages)."
++            if is_remote else
++            "Hermes's own python (the common case — stdlib plus Hermes's deps; check `import x` before relying on project packages)."
++        )
+         cwd_note = (
+             "Scripts run in the session's working directory. Interpreter: "
+             "the project's activated venv/conda python when one is active "
+-            "(VIRTUAL_ENV/CONDA_PREFIX — matches terminal()); otherwise "
+-            "Hermes's own python (the common case — stdlib plus Hermes's "
+-            "deps; check `import x` before relying on project packages)."
++            f"(VIRTUAL_ENV/CONDA_PREFIX — matches terminal()); otherwise {fallback_py}"
+         )
+     # Remote hosts that fail open to per-call are not worth schema words; the result's
+     # `kernel` field tells the truth per call.
+diff --git a/tools/image_source.py b/tools/image_source.py
+index 2fbfbf695a..121f2ff624 100644
+--- a/tools/image_source.py
++++ b/tools/image_source.py
+@@ -106,6 +106,21 @@ async def resolve_image_source(
+     return await _resolve_container_fallback(p, ctx, s, permitted)
+ 
+ 
++_MANAGED_DELIVERABLE_MEDIA_CACHE_SUBDIRS = (
++    "cache/images",
++    "image_cache",
++    "cache/browser-use/screenshots",
++    "cache/generated",
++    "cache/screenshots",
++    "browser_screenshots",
++    "cache/audio",
++    "audio_cache",
++    "cache/videos",
++    "video_cache",
++    "cache/video",
++    "images",
++)
++
+ _MANAGED_MEDIA_CACHE_SUBDIRS = (
+     "cache/images",
+     "image_cache",
+@@ -123,12 +138,23 @@ _MANAGED_MEDIA_CACHE_SUBDIRS = (
+ )
+ 
+ 
+-def _resolve_managed_media_cache_path(path: str) -> Optional[Path]:
++def _resolve_managed_media_cache_path(
++    path: str, *, subdirs: tuple[str, ...] = _MANAGED_MEDIA_CACHE_SUBDIRS,
++) -> Optional[Path]:
+     """Return a resolved active-profile media cache file, or None when outside allowed cache roots."""
+     from hermes_constants import get_hermes_home  # health: allow PLC0415 -- lazy to avoid import cycle
+ 
+-    candidate = Path(path)
+-    if not candidate.is_absolute() or candidate.is_symlink():
++    home = get_hermes_home()
++    if path.startswith("~/.hermes/"):
++        rel = path[len("~/.hermes/"):]
++        if not any(rel.startswith(f"{sub}/") for sub in subdirs):
++            return None
++        candidate = home / rel
++    else:
++        candidate = Path(path)
++        if not candidate.is_absolute():
++            return None
++    if candidate.is_symlink():
+         return None
+     try:
+         resolved = candidate.resolve(strict=True)
+@@ -136,8 +162,7 @@ def _resolve_managed_media_cache_path(path: str) -> Optional[Path]:
+             return None
+     except (OSError, RuntimeError, ValueError):
+         return None
+-    home = get_hermes_home()
+-    for sub in _MANAGED_MEDIA_CACHE_SUBDIRS:
++    for sub in subdirs:
+         root = home / sub
+         if not root.is_dir():
+             continue
+@@ -170,8 +195,6 @@ def read_managed_media_path(path: str, *, permitted: tuple = ("image",), session
+         except OSError as exc:
+             raise SourceNotFound("The staged media is unavailable.", src=path, origin="file") from exc
+         return _finalize(data, "", "file", path, permitted), path
+-    if path.startswith("~"):
+-        raise SourceUnsafe("Use a path within the selected SSH workspace.", src=path, origin="container")
+     cached = _resolve_managed_media_cache_path(path)
+     if cached is not None:
+         _guard_credential_read(cached, path)
+@@ -180,13 +203,15 @@ def read_managed_media_path(path: str, *, permitted: tuple = ("image",), session
+         except OSError as exc:
+             raise SourceNotFound("The cached media is unavailable.", src=path, origin="file") from exc
+         return _finalize(data, "", "file", path, permitted), str(cached)
++    if path.startswith("~"):
++        raise SourceUnsafe("Use a path within the selected SSH workspace.", src=path, origin="container")
+     try:
+         workspace = reference_workspace(None)
+         if workspace is None:
+             raise SshWorkspaceFsError("ECONN", "The SSH executor workspace is unavailable.")
+         requested = normpath(join(workspace.cwd, str(PurePosixPath(path))))
+         resolved, _, payload = workspace.backend.reference_path(
+-            requested, (workspace.cwd,), kind="regular", limit=_MAX_INGEST_BYTES, complete=True)
++            requested, workspace.grants or (workspace.cwd,), kind="regular", limit=_MAX_INGEST_BYTES, complete=True)
+         data = base64.b64decode(payload[1], validate=True)
+     except SshWorkspaceFsError as exc:
+         error_type = SourceTooLarge if exc.code == "EFBIG" else SourceNotFound
+diff --git a/tools/results.py b/tools/results.py
+index 2796527c54..278e5f27da 100644
+--- a/tools/results.py
++++ b/tools/results.py
+@@ -404,10 +404,12 @@ def _prune_spillover_once() -> None:
+ 
+ 
+ def _is_host_side_env(env) -> bool:
+-    """True when this process should write the spill file directly: ``env=None`` (no sandbox
+-    yet) or a backend whose files are the host's. Others resolve ``read_file`` inside the sandbox."""
++    """True when this process should write the spill file directly: a local backend (including
++    ``env=None`` before first command) or a backend whose files are the host's. Remote backends
++    resolve ``read_file`` inside the sandbox."""
+     if env is None:
+-        return True
++        from terminal_backends.terminal_scope import terminal_env  # health: allow PLC0415 -- lazy to avoid tools -> terminal_backends import cycle
++        return (terminal_env("TERMINAL_ENV", "local") or "local").strip().lower() in ("", "local")
+     from terminal_backends.environment import env_uses_host_filesystem
+ 
+     return env_uses_host_filesystem(env)
+@@ -473,7 +475,14 @@ def _sandbox_visible_spillover_path(host_path: str, env) -> str | None:
+     except Exception as exc:
+         logger.debug("Spillover sync failed: %s", exc)
+     try:
+-        if env.execute(f"test -r {shlex.quote(visible)}", timeout=15).get("returncode", 1) == 0:
++        if visible.startswith("~/"):
++            remote_home = getattr(env, "_remote_home", None)
++            probe_arg = (shlex.quote(f"{remote_home.rstrip('/')}/{visible[2:]}")
++                         if isinstance(remote_home, str) and remote_home
++                         else f'"$HOME"/{shlex.quote(visible[2:])}')
++        else:
++            probe_arg = shlex.quote(visible)
++        if env.execute(f"test -r {probe_arg}", timeout=15).get("returncode", 1) == 0:
+             return visible
+     except Exception as exc:
+         logger.debug("Spillover readability probe failed: %s", exc)
+@@ -1010,17 +1019,21 @@ def maybe_persist_tool_result(content: str, tool_name: str, tool_use_id: str, en
+     if host_side and host_path is not None:
+         return _persisted(host_path)
+     if not host_side:
++        if env is None and host_path is not None:
++            from terminal_backends.credential_files import to_agent_visible_cache_path  # health: allow PLC0415 -- lazy to avoid tools -> terminal_backends import cycle
++            return _persisted(to_agent_visible_cache_path(host_path), f" [host: {host_path}]")
+         # Remote backend: reference the mounted/synced path when the sandbox can actually read
+         # it, else write into the sandbox temp dir (containers without the spillover mount).
+         visible = _sandbox_visible_spillover_path(host_path, env) if host_path else None
+         if visible is not None:
+             return _persisted(visible, f" [host: {host_path}]")
+-        remote_path = f"{_resolve_storage_dir(env)}/{filename}"
+-        try:
+-            if _write_to_sandbox(persisted_content, remote_path, env):
+-                return _persisted(remote_path)
+-        except Exception as exc:
+-            logger.warning("Sandbox write failed for %s: %s", tool_use_id, exc)
++        if env is not None:
++            remote_path = f"{_resolve_storage_dir(env)}/{filename}"
++            try:
++                if _write_to_sandbox(persisted_content, remote_path, env):
++                    return _persisted(remote_path)
++            except Exception as exc:
++                logger.warning("Sandbox write failed for %s: %s", tool_use_id, exc)
+     return _inline_truncated(preview, tool_name, content)
+ 
+ 
+diff --git a/tools/tts_tool.py b/tools/tts_tool.py
+index feadde9dd8..e85fe1fe83 100644
+--- a/tools/tts_tool.py
++++ b/tools/tts_tool.py
+@@ -419,10 +419,15 @@ def _text_to_speech_single(
+         file_str, voice_compatible = _finalize_voice_delivery(
+             file_str, provider, command_provider_config, want_opus)
+         logger.info("TTS audio saved: %s (%s bytes, provider: %s)", file_str, f"{os.path.getsize(file_str):,}", provider)
+-        return json.dumps({
++        payload = {
+             "success": True, "file_path": file_str, "media_tag": _media_tag([file_str], voice_compatible),
+             "provider": provider, "voice_compatible": voice_compatible,
+-        }, ensure_ascii=False)
++        }
++        from terminal_backends.credential_files import to_agent_visible_cache_path  # health: allow PLC0415 -- lazy to avoid tools -> terminal_backends import cycle
++        visible = to_agent_visible_cache_path(file_str)
++        if visible != file_str:
++            payload["agent_visible_audio"] = visible
++        return json.dumps(payload, ensure_ascii=False)
+     except ValueError as e:
+         return _tool_failure("TTS configuration error", provider, e)
+     except FileNotFoundError as e:
+diff --git a/tools/file_operations.py b/tools/file_operations.py
+index b0a5f7cba8..81bf874ae9 100644
+--- a/tools/file_operations.py
++++ b/tools/file_operations.py
+@@ -793,10 +793,16 @@ class ShellFileOperations(LintMixin, SearchMixin, FileOperations):
+     def _ssh_file_value(self, expression: str):
+         return json.loads(self._framed_ssh_file_output(SSH_PATH_STATE + f"\nprint(json.dumps({expression}))\n"))
+ 
++    def _force_sync_cache_paths(self, *paths: str) -> None:
++        sync_manager = getattr(self.env, "_sync_manager", None)
++        if sync_manager is not None and any(isinstance(p, str) and ".hermes/cache" in p for p in paths):
++            sync_manager.sync(force=True)
++
+     def inspect_ssh_path(self, path: str, *, protect_read: bool = False) -> SSHPathState:
+         """Resolve and inspect a path in the SSH filesystem before a guarded operation."""
+         if not path.startswith(("/", "~")):
+             raise ValueError("Cannot determine the absolute SSH path. Use an absolute executor path.")
++        self._force_sync_cache_paths(path)
+         protected = ssh_read_protected_entries() if protect_read else None
+         try:
+             resolved, kind, info, denied, secret = self._ssh_file_value(f"inspect_path({path!r}, {protected!r})")
+@@ -1851,6 +1857,7 @@ class ShellFileOperations(LintMixin, SearchMixin, FileOperations):
+             return SearchResult(error=f"Invalid file search order {order!r}.")
+         if target != "files" and output_mode not in {"content", "files_only", "count"}:
+             return SearchResult(error=f"Invalid content search output mode {output_mode!r}.")
++        self._force_sync_cache_paths(path, *alternatives)
+         args = (path, ssh_read_protected_entries(), ssh_read_path_rules(), pattern, target, file_glob,
+                 output_mode, max(0, int(context or 0)), order, offset, limit,
+                 _pattern_has_regex_newline(pattern), alternatives)

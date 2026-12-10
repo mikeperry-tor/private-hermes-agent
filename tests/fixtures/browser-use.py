@@ -473,8 +473,8 @@ try:
         assert not any('/bot-desktop/browser-profile' in name for name in names)
         assert target.lstrip('/') in names
     env._sync_manager.sync_back()
-    assert synced.read_text() == 'changed in executor'
-    env._sync_manager.sync(force=True)  # Acknowledge the pulled version before native exit cleanup.
+    # Host-owned caches are upload-only under managed SSH so executor edits never overwrite host cache files.
+    assert synced.read_text() == 'initial fixture'
     (p.parent.parent / 'fixture-artifacts.json').write_text(json.dumps({
         'screenshot': str(p), 'download': '/workspace/browser-use/downloads/proof.txt'}))
     assert run('print(js("document.title"))')['output'] == 'typed-in-executor\n'

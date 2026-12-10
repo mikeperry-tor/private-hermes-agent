@@ -96,12 +96,62 @@ def main():
             else:
                 raise AssertionError(".env inside cache/images was not blocked")
 
+            tilde_shot = asyncio.run(isrc.resolve_image_source("~/.hermes/cache/images/shot.png", isrc.ResolveContext()))
+            assert tilde_shot.data == PNG and tilde_shot.mime == "image/png", tilde_shot
+            for blocked_tilde in ("~/.hermes/cache/web/page.png", "~/.hermes/attachments/session-hash/upload.png", "~/x.png"):
+                try:
+                    asyncio.run(isrc.resolve_image_source(blocked_tilde, isrc.ResolveContext()))
+                except isrc.SourceUnsafe:
+                    pass
+                else:
+                    raise AssertionError(f"unsafe tilde path was not rejected: {blocked_tilde}")
+
+            # 0015: skill requires_tools gates and focus_pane dynamic schema rewriter
+            from agent.prompt_builder import _parse_skill_file, _skill_should_show
+            from tools.schemas import _apply_dynamic_schemas
+
+            for skill_rel, req in (
+                ("/opt/hermes/skills/autonomous-ai-agents/computer-use/SKILL.md", "computer_use"),
+                ("/opt/hermes/skills/software-development/dogfood/SKILL.md", "browser_exec"),
+            ):
+                _, fm, _ = _parse_skill_file(Path(skill_rel))
+                cond = (fm.get("metadata") or {}).get("hermes") or {}
+                assert req in cond.get("requires_tools", []), (skill_rel, cond)
+                assert not _skill_should_show(cond, {"terminal"}, {"terminal"})
+                assert _skill_should_show(cond, {"terminal", req}, {"terminal"})
+            focus = _apply_dynamic_schemas([{
+                "type": "function",
+                "function": {
+                    "name": "focus_pane",
+                    "description": "Show a desktop pane. Use when the user asks to see one; for URLs/files use desktop_preview.",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }])
+            assert "desktop_preview" not in focus[0]["function"]["description"], focus
+
+            # 0016 + 0017: _CACHE_DIRS, cold spillover, _active_profile_line, deliverable MEDIA:
+            from agent.system_prompt import _active_profile_line
+            from terminal_backends.credential_files import _CACHE_DIRS
+            from tools.results import BudgetConfig, _is_host_side_env, maybe_persist_tool_result
+
+            assert ("cache/computer_use", "computer_use_cache") in _CACHE_DIRS
+            assert ("cache/exec", "exec_spill") in _CACHE_DIRS
+            orig_tenv = os.environ.get("TERMINAL_ENV")
+            os.environ["TERMINAL_ENV"] = "ssh"
             try:
-                asyncio.run(isrc.resolve_image_source("~/.hermes/cache/images/shot.png", isrc.ResolveContext()))
-            except isrc.SourceUnsafe:
-                pass
-            else:
-                raise AssertionError("tilde path was not rejected")
+                assert _is_host_side_env(None) is False
+                spill = maybe_persist_tool_result(
+                    "x" * 1000, "web_extract", "c1", env=None,
+                    config=BudgetConfig(default_result_size=100, preview_size=20),
+                )
+                assert "~/.hermes/cache/spillover/" in spill and str(home) not in spill, spill
+            finally:
+                if orig_tenv is None:
+                    os.environ.pop("TERMINAL_ENV", None)
+                else:
+                    os.environ["TERMINAL_ENV"] = orig_tenv
+            prof_line = _active_profile_line(None)
+            assert str(home) not in prof_line and "/profiles/" not in prof_line, prof_line
 
             other_shot = other_home / "cache" / "images" / "other.png"
             other_shot.parent.mkdir(parents=True, exist_ok=True)

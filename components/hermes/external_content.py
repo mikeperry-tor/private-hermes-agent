@@ -36,7 +36,9 @@ def desktop_platform_hint(default_hint: str) -> str:
         'Markdown renders with full GitHub flavor (tables, syntax-highlighted code, '
         'math via $...$, task lists, callouts, and Mermaid diagrams). '
         'Deliver files by writing MEDIA:/absolute/path/to/file -- local images, SVG, '
-        'audio, and video render inline, and other files become a card with a Download button. '
+        'audio, and video render inline, and other files become a card with a Download button '
+        '(save executor-created files inside the selected workspace, e.g. /workspace/..., '
+        'not /tmp or ~). '
         + remote_note
         + 'Do NOT write HTML files or ::preview{file="path.html"} directives for charts '
         'or interactive widgets: active HTML and plugin previews are disabled in private mode '

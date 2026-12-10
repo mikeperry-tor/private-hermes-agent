@@ -73,3 +73,15 @@ class ManagedPolicyTests(unittest.TestCase):
         config, dotenv = managed.policy(dict(SERVING, PRIVATE_HERMES_EXECUTOR_ROOTS=json.dumps(roots)))
         self.assertEqual(config["terminal"]["ssh_workspace_roots"], roots)
         self.assertNotIn("TERMINAL_SSH_WORKSPACE_ROOTS", dotenv)
+
+    def test_environment_hint_is_single_line_and_tracks_computer_use(self):
+        _, off_env = managed.policy(dict(SERVING, COMPUTER_USE_ENABLED="false"))
+        _, on_env = managed.policy(dict(SERVING, COMPUTER_USE_ENABLED="true"))
+        for env in (off_env, on_env):
+            hint = env["HERMES_ENVIRONMENT_HINT"]
+            self.assertNotIn("\n", hint)
+            self.assertIn("isolated Linux SSH executor", hint)
+            self.assertIn("/workspace/...", hint)
+        self.assertNotIn("computer_use", off_env["HERMES_ENVIRONMENT_HINT"])
+        self.assertIn("computer_use and browser_exec drive the isolated Linux executor desktop",
+                      on_env["HERMES_ENVIRONMENT_HINT"])

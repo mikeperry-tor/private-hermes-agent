@@ -1,0 +1,57 @@
+diff --git a/skills/autonomous-ai-agents/computer-use/SKILL.md b/skills/autonomous-ai-agents/computer-use/SKILL.md
+index 798b72cb09..b8cf9b5140 100644
+--- a/skills/autonomous-ai-agents/computer-use/SKILL.md
++++ b/skills/autonomous-ai-agents/computer-use/SKILL.md
+@@ -9,6 +9,7 @@ metadata:
+   hermes:
+     tags: [computer-use, desktop, automation, gui, cross-platform]
+     category: desktop
++    requires_tools: [computer_use]
+     related_skills: []
+ ---
+ 
+diff --git a/skills/software-development/dogfood/SKILL.md b/skills/software-development/dogfood/SKILL.md
+index 3a37e6834d..0c8eda3d1b 100644
+--- a/skills/software-development/dogfood/SKILL.md
++++ b/skills/software-development/dogfood/SKILL.md
+@@ -8,6 +8,7 @@ platforms: [linux, macos, windows]
+ metadata:
+   hermes:
+     tags: [qa, testing, browser, web, dogfood]
++    requires_tools: [browser_exec]
+     related_skills: []
+ ---
+ 
+diff --git a/tools/schemas.py b/tools/schemas.py
+index fa0f470c04..4128696f5a 100644
+--- a/tools/schemas.py
++++ b/tools/schemas.py
+@@ -312,6 +312,20 @@ def _rewrite_input_tool_for_vault(td: dict[str, Any], available: set) -> Optiona
+     return _fn_def({**fn, "description": fn.get("description", "") + note})
+ 
+ 
++_FOCUS_PANE_PREVIEW_CLAUSE = "; for URLs/files use desktop_preview."
++
++
++def _rewrite_focus_pane(td: dict[str, Any], available: set) -> Optional[dict[str, Any]]:
++    """Drop the desktop_preview pointer when desktop_preview is unavailable."""
++    if "desktop_preview" in available:
++        return td
++    fn = td["function"]
++    desc = fn.get("description", "")
++    if _FOCUS_PANE_PREVIEW_CLAUSE not in desc:
++        return td
++    return _fn_def({**fn, "description": desc.replace(_FOCUS_PANE_PREVIEW_CLAUSE, ".")})
++
++
+ def _compose_rewriters(*fns):
+     def run(td, available):
+         for fn in fns:
+@@ -331,6 +345,7 @@ _DYNAMIC_SCHEMA_REWRITERS = {
+     "browser_vault": _rewrite_browser_vault,
+     "drive_preview": _rewrite_input_tool_for_vault,
+     "delegate_task": _rewrite_delegate_task,
++    "focus_pane": _rewrite_focus_pane,
+     "terminal": _rewrite_terminal,
+ }
+ 
