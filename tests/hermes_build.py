@@ -299,6 +299,9 @@ with patch.object(approval, '_yolo_active', return_value=True), \\
     run('run', '--rm', '-i', '--network', 'none', '--cap-drop', 'ALL',
         '--entrypoint', PYTHON, IMAGE, '-c',
         (ROOT / 'tests/fixtures/mcp-unwrap-result.py').read_text())
+    run('run', '--rm', '-i', '--network', 'none', '--cap-drop', 'ALL',
+        '--entrypoint', PYTHON, IMAGE, '-c',
+        (ROOT / 'tests/fixtures/managed-media-cache.py').read_text())
     # External link-preview routes must refuse requests in private content modes.
     for mode in ('tor_proxied', 'ask', 'off'):
         result = run('run', '--rm', '--network', 'none', '--cap-drop', 'ALL',

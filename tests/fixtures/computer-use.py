@@ -58,6 +58,11 @@ def act(**args):
 
 captured = act(action='capture', mode='vision', app='xfce4-terminal')
 assert captured.get('_multimodal'), str(captured)[:500]
+screenshot_path = (captured.get('meta') or {}).get('screenshot_path')
+assert screenshot_path and '/cache/images/' in screenshot_path, captured
+from tools.image_source import read_managed_media_path
+resolved_shot, _ = read_managed_media_path(screenshot_path)
+assert resolved_shot.mime in ('image/png', 'image/jpeg') and resolved_shot.origin == 'file', resolved_shot
 process_probe = '''import pathlib
 seen=set()
 for proc in pathlib.Path('/proc').glob('[0-9]*'):

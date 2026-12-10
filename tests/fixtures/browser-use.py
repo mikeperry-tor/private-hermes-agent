@@ -447,6 +447,9 @@ try:
     p = Path(shot['screenshot_path'])
     assert p.is_file() and p.read_bytes().startswith(b'\x89PNG'), shot
     assert '/cache/browser-use/screenshots/' in str(p)
+    from tools.image_source import read_managed_media_path
+    resolved_shot, _ = read_managed_media_path(str(p))
+    assert resolved_shot.mime == 'image/png' and resolved_shot.origin == 'file', resolved_shot
     for filename in ('relative.png', '/tmp/browser fixture screenshot.png'):
         shot = run(f'print(capture_screenshot({filename!r}))')
         assert Path(shot['screenshot_path']).read_bytes().startswith(b'\x89PNG'), shot
