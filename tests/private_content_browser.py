@@ -308,8 +308,11 @@ try:
                     # Exercise extra tabs after media checks so they cannot
                     # interrupt the fresh page's initial WebSocket subscription.
                     relay_checks(page, context, origin)
+                    # Restore window focus after relay_checks closes extra tabs so Firefox activates the click.
+                    page.bring_to_front()
                     # Deliberate link navigation remains a real browser request, with no referrer.
                     link = page.get_by_role('link', name='Privacy deliberate external link', exact=True)
+                    link.scroll_into_view_if_needed()
                     link.evaluate('''link => link.addEventListener('click', event => {
                       window.__qualificationClick = {trusted:event.isTrusted, active:navigator.userActivation?.isActive};
                     }, {capture:true, once:true})''')
