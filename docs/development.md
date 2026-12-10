@@ -569,29 +569,27 @@ and [hermes-upstream-prep.md](plans/hermes-upstream-prep.md).
 
 Candidate tests run inside temporary Docker Desktop Linux ARM64 containers
 with isolated homes, `--init`, no engine socket, and no private mounts (using
-`scripts/check` and containerized Python and Node toolchains). The active
+`scripts/check` and containerized Python and Node toolchains). The packaged
 release replay targets Hermes v1.0.0 (`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`,
 `stack-patches/v1.0.0/combined` at `8785b73a14bc0c4c3471e1f4e6177f09c5d5468e`),
-with the 11 wave branches currently rebased onto `v1.0.0` ahead of Stage 2
-(the table below retains the prior `origin/main` `04be1bc06` submission
-baseline until Stage 2 hops onto `origin/main`).
+while the 11 submission branches are rebased onto `origin/main` (`0b92776a3d`).
 The [submission plan](plans/hermes-upstream-prep.md#1-branches-to-submit) records
 the local submission branches and bases for all upstream candidate topics.
 
-| Candidate | Recorded passing checks (`origin/main` `04be1bc06`) | Scope |
+| Candidate | Recorded passing checks (`origin/main` `0b92776a3d`) | Scope |
 | --- | --- | --- |
-| `W1-1`: managed configuration (`fix/managed-config`) | 22/22 `scripts/check`, 678 tests across 60/61 config and managed-scope files (1 pre-existing Docker mode failure), plus Docker and Podman managed-policy fixtures | Strict reads, dotenv bootstrap and reload precedence, routed interpolation, secret ownership |
-| `W1-2`: SSH workspace fixes (`fix/ssh-workspace`) | 22/22 `scripts/check`, 904 Python tests across 24 files, `ui-tui` `tsc` and 27 Vitest tests | Browser-profile sync exclusion, missing-file `ENOENT` and 404, checkpoint host refusal, read baselines, search filtering, executor version and path checks before edits |
-| `W1-3`: desktop and browser fixes (`fix/executor-desktop-browser`) | 22/22 `scripts/check`, 203 Python tests across 16 files, Desktop `tsc` and 6 Vitest tests | Dependency probe vs. screen liveness, active desktop and permission-mode pinning, Chromium ownership and restart recovery |
-| `W1-4`: literal SSH and OSC 7 `cwd` (`fix/terminal-ssh-cwd`) | 22/22 `scripts/check`, 6 Python tests across 3 files, Desktop `tsc`, 25 UI and 117 Electron Vitest tests | Literal working-directory preservation across OSC 7, shell quoting, and SSH terminal launches |
-| `W1-5`: speech output placement (`fix/tts-output-placement`) | 22/22 `scripts/check`, 16 TTS and CI tests, and Docker controlled audio probe | Profile cache placement, gateway audio attachments, and explicit internal playback destinations |
-| `W2-1`: explicit SSH client config (`feat/ssh-client-config`) | 22/22 `scripts/check`, 45 tests across 5 files plus 6/6 Doctor `ssh_port` tests | Pinned `terminal.ssh_config` options across terminal, workspace, streams, and Doctor |
-| `W2-2`: selectable URL context (`feat/url-reference-fetching`) | 22/22 `scripts/check`, 72 reference, gateway-turn, and CI tests | Managed `context_references.fetch_urls: false` in normal and bypass sessions, validated snapshots, fail-closed malformed config handling |
-| `W2-3`: managed tool denials (`feat/managed-tool-denials`) | 22/22 `scripts/check`, 1,099 policy, prompt-refresh, fork, and MCP tests across 17/18 files (3 pre-existing Docker `test_doctor.py` failures) | CLI readiness, catalogs, prompt guidance, connectors, background review, direct and deferred schemas, dispatch enforcement |
-| `W3-1`: executor desktop and browser (`feat/executor-desktop-placement`) | 22/22 `scripts/check`, 332 Python tests across 20 files, plus v0.23.4 live SSH desktop and Chromium E2E across all 3 engines | `browser.require_sandbox`, executor browser harness, managed `bot_desktop.executor_only`, owner binding, raw CDP refusal, vault lease checks |
-| `W3-2`: operator shells and terminals (`feat/webapp-executor-terminals`) | 22/22 `scripts/check`, 180 Python tests across 14 files, Desktop `tsc` and 332 Vitest tests, `ui-tui` `tsc` and 7 Vitest tests | Placement pinning, viewer ownership, relayed `terminal.read` scoping, managed `!` shell and `shell.cwd` routing, TUI paste/queue/cancel, CLI reconnects |
-| `W3-3`: managed SSH isolation (`feat/ssh-executor-isolation`) | 22/22 `scripts/check`, 391 Python tests across 35 files, 1,825 `tests/cron/` tests across 201/202 files (1 pre-existing Docker mode test), Desktop `tsc` and 46 Vitest tests, `ui-tui` `tsc` and 9 Vitest tests | Applied SSH write roots, project selection, context files, `@` references, `/init`, `/diff`, WebApp files and Git, delegation, Kanban, gateway media, remote Python `cwd`, project skills and inline shells, and managed cron execution |
-| Combined 11-branch merge on `04be1bc06` | 22/22 `scripts/check` (448 files, 0 blocking), 534 cross-topic Python tests across 35 files, Desktop `tsc`, 384 UI and 117 Electron Vitest tests, `ui-tui` `tsc` and 43 Vitest tests | Full cross-wave compatibility check before upstream submission |
+| `W1-1`: managed configuration (`fix/managed-config`) | 25/25 `scripts/check` (0 blocking, 1 advisory), 302 tests across 13 config, dotenv, and managed-scope files | Strict reads, dotenv bootstrap and reload precedence, routed interpolation, secret ownership |
+| `W1-2`: SSH workspace fixes (`fix/ssh-workspace`) | 25/25 `scripts/check`, 248 Python tests across 13 files, `ui-tui` `tsc` and 28 Vitest tests | Browser-profile sync exclusion, checkpoint host refusal, read baselines, search filtering, executor version and path checks before edits |
+| `W1-3`: desktop and browser fixes (`fix/executor-desktop-browser`) | 25/25 `scripts/check`, 202 Python tests across 14 files, 32 Desktop UI Vitest tests | Dependency probe vs. screen liveness, active desktop and permission-mode pinning, Chromium ownership and restart recovery |
+| `W1-4`: literal SSH and OSC 7 `cwd` (`fix/terminal-ssh-cwd`) | 25/25 `scripts/check`, Python test, 23 UI, 3 `ui-node`, and 117 Electron Vitest tests | Literal working-directory preservation across OSC 7, shell quoting, and SSH terminal launches |
+| `W1-5`: speech output placement (`fix/tts-output-placement`) | 25/25 `scripts/check`, 3/3 `test_tts_output_placement.py` tests | Profile cache placement, gateway audio attachments, and explicit internal playback destinations |
+| `W2-1`: explicit SSH client config (`feat/ssh-client-config`) | 25/25 `scripts/check`, 50 focused SSH, Doctor, and managed-scope tests | Pinned `terminal.ssh_config` options across terminal, workspace, streams, and Doctor |
+| `W2-2`: selectable URL context (`feat/url-reference-fetching`) | 25/25 `scripts/check`, 67 reference and gateway-turn tests | Managed `context_references.fetch_urls: false` in normal and bypass sessions, validated snapshots, fail-closed malformed config handling |
+| `W2-3`: managed tool denials (`feat/managed-tool-denials`) | 25/25 `scripts/check`, 464 policy, prompt-refresh, fork, and background-review tests across 16 files | CLI readiness, catalogs, prompt guidance, connectors, background review, direct and deferred schemas, dispatch enforcement |
+| `W3-1`: executor desktop and browser (`feat/executor-desktop-placement`) | 25/25 `scripts/check` (0 blocking, 1 advisory), 340 Python tests across 19 files, plus v1.0.0 live SSH desktop and Chromium E2E across all 3 engines | `browser.require_sandbox`, executor browser harness, managed `bot_desktop.executor_only`, owner binding, raw CDP refusal, vault lease checks |
+| `W3-2`: operator shells and terminals (`feat/webapp-executor-terminals`) | 25/25 `scripts/check`, 343 Python tests across 22 files, 198 Desktop UI Vitest tests across 6 files | Placement pinning, viewer ownership, relayed `terminal.read` scoping, managed `!` shell and `shell.cwd` routing, TUI paste/queue/cancel, CLI reconnects |
+| `W3-3`: managed SSH isolation (`feat/ssh-executor-isolation`) | 25/25 `scripts/check`, 406 Python tests across 30 files, 53 Desktop UI Vitest tests across 4 files | Applied SSH write roots, project selection, context files, `@` references, `/init`, `/diff`, WebApp files and Git, delegation, Kanban, gateway media, remote Python `cwd`, project skills and inline shells, and managed cron execution |
+| Combined 11-branch merge on `0b92776a3d` | 25/25 `scripts/check` (451 files, 0 blocking, 2 advisory), 322 cross-topic Python tests across 14 files, 239 UI, 3 `ui-node`, and 117 Electron Vitest tests, `ui-tui` `tsc` and 28 Vitest tests | Full cross-wave compatibility check before upstream submission |
 | Deferred: WebApp content privacy (`upstream-pr/webapp-content-privacy`) | Design review only | Shared renderer ownership and authenticated consent storage and API remain open |
 
 ### Limits and test ownership
@@ -615,7 +613,6 @@ the local submission branches and bases for all upstream candidate topics.
   OS clipboard integration, and financial operations are outside candidate
   evidence.
 - Detailed wave verification logs are stored locally in ignored
-  `upstream_work/wave-rebase-evidence/v1.0.0/` (with prior `v0.23.5` logs in
-  `upstream_work/wave-rebase-evidence/v0.23.5/`, `origin/main` `04be1bc06` logs
-  in `upstream_work/wave-rebase-evidence/main/`, and earlier `v0.23.4` logs in
-  `upstream_work/wave-rebase-evidence/`).
+  `upstream_work/wave-rebase-evidence/main/` (`origin/main` `0b92776a3d`) and
+  `upstream_work/wave-rebase-evidence/v1.0.0/` (with prior `v0.23.5` and
+  `v0.23.4` logs in sibling directories).
