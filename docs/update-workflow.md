@@ -375,6 +375,27 @@ predate the current release diff.
   `tui_gateway/`. Confirm host-side commands touch only Hermes profile state
   (routing workspace operations to the SSH executor) and that telemetry and
   automatic update-apply paths remain disabled by default.
+- Audit tool file-location handling, prompts, tool schemas, and bundled skills
+  across `tools/`, `agent/`, `skills/`, and `plugins/` for both
+  `COMPUTER_USE_ENABLED=true` and `COMPUTER_USE_ENABLED=false` under managed
+  SSH isolation:
+  - Trace every path produced on one side of the Hermes and SSH executor
+    boundary and consumed on the other (including active-profile media caches,
+    screenshots, browser captures, large tool-result spillovers, and
+    `execute_code` or file tool paths). Confirm that host-only paths (such as
+    `/opt/data/...` or host `/tmp/...`) do not leak into executor-side
+    instructions or tool outputs, that media inspection routes through
+    `tools/image_source.py` (`read_managed_media_path`), and that executor-side
+    cache mirrors remain upload-only (`upload_only_remote_roots` in
+    `terminal_backends/ssh.py` and `terminal_backends/file_sync.py`).
+  - Review `agent/prompt_builder.py`, tool descriptions and parameter schemas
+    under `tools/`, and bundled skills under `skills/` (including
+    `computer-use` and `dogfood`) for single-filesystem assumptions, host
+    OS or non-Linux platform claims (`HERMES_ENVIRONMENT_HINT` and
+    `desktop_platform_hint()`), references to disabled tools, or instructions
+    that conflict with WebApp content containment (such as asking the model to
+    render raw HTML). Confirm that any patched or newly added skills reach the
+    runtime image via `components/hermes/Dockerfile`.
 - Preserve ARM64 Chromium discovery, no-follow named-tab marker writes, and
   upstream's restricted-client CDN consumer. Per-hop CDN redirect checks do not
   replace bounded raster retrieval, IP pinning, TLS and credential isolation, or
