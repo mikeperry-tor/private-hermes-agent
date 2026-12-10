@@ -332,6 +332,25 @@ asyncio.run(check())
 """, check=False)
         if result.returncode:
             raise RuntimeError(result.stderr)
+    # Matrix WebApp messaging card must expose MATRIX_ALLOWED_ROOMS, MATRIX_SESSION_SCOPE,
+    # and MATRIX_E2EE_MODE under Advanced without marking them required or secret.
+    result = run('run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
+                 '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',
+                 '-e', 'HERMES_HOME=/tmp/matrix-card-test', '--entrypoint', PYTHON, IMAGE, '-c', r"""
+from hermes_cli.web_routers.messaging import _catalog_lookup, _messaging_env_info
+
+entry = _catalog_lookup('matrix')
+assert entry is not None, 'matrix missing from messaging catalog'
+for key in ('MATRIX_ALLOWED_ROOMS', 'MATRIX_SESSION_SCOPE', 'MATRIX_E2EE_MODE'):
+    assert key in entry['env_vars'], f'{key} missing from matrix card env_vars'
+    assert key not in entry['required_env'], f'{key} unexpectedly marked required'
+    info = _messaging_env_info(key, entry.get('env_info', {}).get(key))
+    assert info['advanced'] is True, f'{key} not marked advanced: {info}'
+    assert info['is_password'] is False, f'{key} unexpectedly marked password: {info}'
+assert _messaging_env_info('MATRIX_ALLOWED_ROOMS', entry['env_info']['MATRIX_ALLOWED_ROOMS'])['is_list'] is True
+""", check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
     print('PASS: native dispatch/version, selected rebuilt renderer, strict modes and profile-override resistance')
 
 

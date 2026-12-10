@@ -112,7 +112,9 @@ After `make up`, `make chat` reuses the running namespaces without rerunning
 `setup`, and Tailscale starts without rerunning completed dependencies.
 
 Use `hermes-config` for offline configuration repair or `setup-storage` to run
-storage checks explicitly:
+storage checks explicitly (for setting per-profile Hermes environment variables
+with `hermes-config`, see
+[per-profile Hermes environment variables](#per-profile-hermes-environment-variables)):
 
 ```sh
 python3 scripts/stack.py compose run --rm --no-deps hermes-config set model.default 'neardirect:z-ai/glm-5.3-flash'
@@ -866,6 +868,44 @@ Private Hermes applies these deployment rules and limits across named profiles:
   multi-user isolation, run separate instances (see
   [Running multiple instances](#running-multiple-instances)).
 
+### Per-profile Hermes environment variables
+
+Hermes reads integration credentials and behavior flags (such as Matrix E2EE or
+session settings) from each profile's `.env` inside `hermes-data`:
+`/opt/data/.env` for the default profile and `/opt/data/profiles/<name>/.env`
+for a named profile. Do not place Hermes profile variables in the repository
+root `.env`; Compose never loads the root `.env` into `hermes`.
+
+Configure profile variables through any of these paths, all of which write to
+the same per-profile `.env` file so UI and CLI edits stay in sync:
+
+- **WebApp Channels UI:** Configure standard platform credentials and advanced
+  options per profile under **Channels** (for Matrix, **Advanced** includes
+  `MATRIX_E2EE_MODE`, `MATRIX_DEVICE_ID`, `MATRIX_RECOVERY_KEY`,
+  `MATRIX_ALLOWED_ROOMS`, and `MATRIX_SESSION_SCOPE`).
+- **Offline `hermes-config set`:** Any bare `UPPER_SNAKE` key routes directly to
+  that profile's `.env`, including custom or unlisted Hermes environment
+  variables:
+
+  ```sh
+  # Default profile (/opt/data/.env)
+  python3 scripts/stack.py compose run --rm --no-deps hermes-config set MATRIX_E2EE_MODE required
+
+  # Named profile (/opt/data/profiles/<name>/.env)
+  python3 scripts/stack.py compose run --rm --no-deps -e HERMES_HOME=/opt/data/profiles/<name> hermes-config set MATRIX_E2EE_MODE required
+  ```
+
+- **Agent terminal (running stack):** When `WEBAPP_TERMINAL_ENVIRONMENT=agent`
+  (see [WebApp terminal environment](#webapp-terminal-environment)), open the
+  WebApp **Agent** terminal or use `!` in `make chat` to run
+  `hermes config set <KEY> <VALUE>` (or `hermes -p <name> config set <KEY> <VALUE>`),
+  or edit `/opt/data/.env` or `/opt/data/profiles/<name>/.env` directly.
+
+Restart the gateway (or run `make down` followed by `make up`) for updated
+connector variables to take effect. Managed container policy in
+`/etc/hermes/.env` (such as cleared proxy variables) still overrides profile
+`.env` values.
+
 ## Running multiple instances
 
 You can run two or more Private Hermes instances concurrently on the same host
@@ -904,7 +944,8 @@ named profiles through Hermes's multiplexed gateway (see
 
 - **`code`:** Uses a `runner` bash shell in the SSH executor.
 - **`agent`:** Opens a shell inside the Hermes container with administrative
-  access to `/opt/data`.
+  access to `/opt/data` (for example, to run `hermes config set` or edit
+  [per-profile Hermes environment variables](#per-profile-hermes-environment-variables)).
 
 Empty or unknown values fail serving validation while leaving inspection,
 backup, repair, and shutdown available. After editing `.env`, run `make up`,

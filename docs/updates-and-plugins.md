@@ -121,8 +121,11 @@ the wrapper never adds consent, scan-bypass, or force flags automatically.
   image, with standalone add-ons disabled by default (`plugins.enabled: []`). A
   user plugin with the same name can override a bundled plugin, so keep
   overrides intentional rather than shadowing bundled code unintentionally. For
-  bundled messaging platform adapters and multi-profile gateway limits, see
-  [messaging connectors and named profiles](configuration.md#messaging-connectors-and-named-profiles).
+  bundled messaging platform adapters, per-profile environment variables, and
+  multi-profile gateway limits, see
+  [messaging connectors and named profiles](configuration.md#messaging-connectors-and-named-profiles)
+  and
+  [per-profile Hermes environment variables](configuration.md#per-profile-hermes-environment-variables).
 - **Authority:** Plugins run inside Hermes with full agent privileges, outside
   the SSH executor sandbox, though without access to the `x402_treazury` wallet
   volume.
@@ -196,6 +199,7 @@ for upgrade steps.
 | `0016-executor-desktop-spill` | Adds `cache/computer_use` to `_CACHE_DIRS` and translates `computer_use`'s `elements_file` spill path via `to_agent_visible_cache_path()` so SSH `read_file` and `search_files` can read truncated element trees. | Verify `elements_file` sync and translation in `tests/hermes_build.py` and `make computer-use-test`; drop on next release upgrade (already in `W3-1` on `origin/main`). |
 | `0017-ssh-executor-tool-parity` | Syncs and translates `execute_code` stdout spills (`cache/exec` and legacy `exec_spill`), translates cold-session `tools/results.py` spillover and expands `~` in readability probes, translates `delegate_task` live transcripts and `tts_tool` `agent_visible_audio`, marks cache and staging roots upload-only on SSH teardown, force-syncs `.hermes/cache` reads and searches on SSH, adds `browser_exec` screenshots and deliverable active-profile media caches to gateway `MEDIA:`, allows `workspace.grants` and `~/.hermes` media cache paths in `read_managed_media_path()`, and neutralizes `/opt/data` and host Python wording under managed SSH. | Verify in `tests/hermes_build.py`, `make test`, `make computer-use-test`, and `make browser-use-test`; drop on next release upgrade (already in `W3-3` on `origin/main`). |
 | `0018-technical-json-color` | Colorizes pretty-printed JSON tokens (keys, strings, numbers, booleans, and `null`) and `Arguments:` and `Result:` headers inside the WebApp Technical-mode tool payload disclosure with light and dark theme classes. Plain text, wrapper lines, malformed lines, truncation notices, and payloads above 150,000 characters stay uncolored. | Verify token classification, embedded JSON lines, truncation handling, and the `status-roles.test.ts` palette allowlist in `make hermes-ui-test`; remove once upstream Hermes colorizes Technical-mode tool payloads. |
+| `0019-matrix-advanced-card-env` | Registers `MATRIX_ALLOWED_ROOMS`, `MATRIX_SESSION_SCOPE`, and `MATRIX_E2EE_MODE` in `hermes_cli/config_defaults.py` (`OPTIONAL_ENV_VARS`, `advanced=True`) so the WebApp **Channels -> Matrix -> Advanced** card exposes them per profile alongside `MATRIX_DEVICE_ID` and `MATRIX_RECOVERY_KEY`. | Verify catalog membership, `advanced=True`, `is_password=False`, and `is_list=True` for `MATRIX_ALLOWED_ROOMS` in `tests/hermes_build.py`; remove once upstream Hermes declares these keys in `OPTIONAL_ENV_VARS`. |
 
 ### Managed container config and executor packaging
 
