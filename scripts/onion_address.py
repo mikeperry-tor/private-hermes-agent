@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Create an offline onion identity or display its saved public address."""
+import json
 import subprocess
 import sys
 
-from deployment import ROOT, check_bind_sources, maintenance_compose, require_engine_executable
+from deployment import (ROOT, check_bind_sources, engine_image_available,
+                        maintenance_compose, require_engine_executable)
 
 sys.path.insert(0, str(ROOT / 'components/network'))
+sys.path.insert(0, str(ROOT / 'components/provisioning'))
 from onion import hostname
 
 
@@ -18,6 +21,22 @@ def maintenance(arguments, *, check=True):
                               capture_output=True, check=check)
     except subprocess.CalledProcessError as error:
         raise RuntimeError('Onion maintenance command failed:\n' + (error.stderr or str(error))) from None
+
+
+def _ensure_network_image():
+    require_engine_executable()
+    command = maintenance_compose(validate_project=True)
+    try:
+        output = subprocess.check_output([*command, 'config', '--format', 'json'],
+                                         cwd=ROOT, text=True, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError('Cannot resolve tor image configuration:\n' + (error.stderr or str(error))) from None
+    image = json.loads(output)['services']['tor']['image']
+    if not engine_image_available(image):
+        try:
+            subprocess.run([*command, 'build', 'tor'], cwd=ROOT, check=True)
+        except subprocess.CalledProcessError:
+            raise RuntimeError(f'Failed to build local tor image ({image}) for onion initialization.') from None
 
 
 def inspect_address():
@@ -39,7 +58,9 @@ def saved_address():
     return address
 
 
-def main():
+def ensure_address(*, build_missing=False):
+    if build_missing:
+        _ensure_network_image()
     address = inspect_address()
     if address is None:
         from x402_treazury import operation_lock
@@ -61,11 +82,14 @@ def main():
                     raise RuntimeError('Offline onion initialization failed. Build the local image with '
                                        'make build if absent.\n' + result.stderr)
                 address = hostname(result.stdout)
-    print('http://' + address)
+    return address
+
+
+def main():
+    print('http://' + ensure_address(build_missing=False))
 
 
 if __name__ == '__main__':
-    sys.path.insert(0, str(ROOT / 'components/provisioning'))
     try:
         main()
     except (ValueError, RuntimeError, OSError) as error:

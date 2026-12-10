@@ -354,7 +354,9 @@ make onion-address
 ```
 
 Set `TOR_ONION_ENABLED=true` in `.env`, run `make down && make up`, and open
-the printed `http://...onion` URL in Tor Browser. Back up
+the printed `http://...onion` URL in Tor Browser. If `TOR_ONION_ENABLED=true`
+is already set when you run `make init`, it builds the local `tor` image if
+absent and creates or prints the onion address automatically. Back up
 `data/tor/onion-service/` with its ownership and permissions intact. See
 [optional onion ingress](docs/webapp.md#optional-onion-ingress) for identity
 repair, disabling ingress, and security details.

@@ -507,11 +507,13 @@ def maintenance_command(launch):
         'x402_treazury-inspect', 'x402_treazury-admin')
 
 
-def render(config):
-    onion_host = ''
+def render(config, *, onion_host=None):
     if config.onion:
-        from onion_address import saved_address
-        onion_host = saved_address()
+        if onion_host is None:
+            from onion_address import saved_address
+            onion_host = saved_address()
+    else:
+        onion_host = ''
     addresses = Addresses(config.network_prefix)
     proxy_path = ROOT / 'config/webapp/proxy.cfg'
     _atomic_write_text(

@@ -35,7 +35,9 @@ Open `http://127.0.0.1:9120` or `http://localhost:9120` and sign in with
 ### Credentials and generated proxy config
 
 `make init` creates missing credentials and renders `config/webapp/proxy.cfg`
-without starting containers or initializing wallets:
+without starting runtime services or initializing wallets (when
+`TOR_ONION_ENABLED=true`, it builds the local `tor` image if absent and runs
+the offline onion identity job so it can render the onion listener):
 
 - `config/webapp/password` and `config/webapp/auth.json` (which stores the
   scrypt hash and persistent signing secret) have mode `0600`. The generator
@@ -169,9 +171,11 @@ never builds or pulls images implicitly).
   is running and even when unrelated serving settings are invalid.
 - Enable onion ingress by setting `TOR_ONION_ENABLED=true` in `.env`, then
   running `make down` and `make up`. Open the printed URL in Tor Browser. If
-  enabling before `make init`, create the identity with `make onion-address`
-  first, because rendering the enabled proxy configuration requires a saved
-  address.
+  `TOR_ONION_ENABLED=true` is already set when you run `make init`, `make init`
+  builds the local `tor` image if absent, creates or reads the offline onion
+  identity, prints the `http://...onion` URL, and renders the enabled proxy
+  configuration. `make up` still requires a saved identity and does not create
+  one implicitly.
 - Disable onion ingress with `TOR_ONION_ENABLED=false` followed by `make down`
   and `make up`. Keys persist across shutdown and across disabling and
   re-enabling ingress.

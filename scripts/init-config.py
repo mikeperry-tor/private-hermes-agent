@@ -39,13 +39,19 @@ def main(root=None):
     parser.add_argument('--host-only', action='store_true', help='Prepare host files without rendering ingress configuration')
     args = parser.parse_args()
     initialize(Path(__file__).resolve().parents[1] if root is None else Path(root), wallet_only=args.wallet)
+    onion_host = None
     if not args.wallet and not args.host_only:
         from deployment import render, settings
         config, _ = settings(allow_unused_teep=True)
-        render(config)
+        if config.onion:
+            from onion_address import ensure_address
+            onion_host = ensure_address(build_missing=True)
+        render(config, onion_host=onion_host)
     print('Initialized local configuration; existing settings and application volumes preserved.')
     if not args.wallet:
         print('Webapp password: config/webapp/password (0600); credentials were not printed.')
+    if onion_host:
+        print('Onion address: http://' + onion_host)
 
 
 if __name__ == '__main__':
