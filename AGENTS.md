@@ -224,9 +224,8 @@ invariants across all changes:
   unreproducible build.
 - Never hand-edit `components/hermes/patches/0001-upstream-candidates.patch` or
   leave candidate-topic fixes only on `stack-patches/<release>/combined`. Keep
-  fixes to upstream candidate topics (`W1-1` through `W3-3`) in sync with their
-  owning wave branches in `upstream_work/hermes-agent/` in the same task,
-  following
+  fixes to active upstream candidate topics in sync with their owning wave
+  branches in `upstream_work/hermes-agent/` in the same task, following
   [maintaining candidate fixes between upgrades](docs/update-workflow.md#maintaining-candidate-fixes-between-upgrades).
 - Preserve intentional plugin installation through Hermes's plugin CLI, prepared
   environments, and persistent storage. Distinguish operator-requested plugin

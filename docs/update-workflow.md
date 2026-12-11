@@ -46,13 +46,13 @@ branches (`fix/*` and `feat/*`) advance. The local working clone is
 `upstream_work/hermes-agent/`; see
 [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance).
 
-When active upstream submission branches (`W1-1` through `W3-3`) sit on a
-commit that is an ancestor of the new official release, upgrade in two stages:
-target the new release commit first to package and live-qualify the Private
-Hermes stack, then hop the qualified branches onto latest `origin/main` when
-preparing upstream PRs. This avoids rebasing across post-release `main` churn
-while qualifying a release and lets any live-stack fixes land directly on the
-owning branches on `<release>` before hopping to `origin/main`.
+When active upstream submission branches sit on a commit that is an ancestor of
+the new official release, upgrade in two stages: target the new release commit
+first to package and live-qualify the Private Hermes stack, then hop the
+qualified branches onto latest `origin/main` when preparing upstream PRs. This
+avoids rebasing across post-release `main` churn while qualifying a release and
+lets any live-stack fixes land directly on the owning branches on `<release>`
+before hopping to `origin/main`.
 
 If active submission branches are not ancestors of `<release-commit>` (for
 example, after hopping to `origin/main` ahead of a patch release or a separate
@@ -71,24 +71,47 @@ replay or cherry-pick the needed topics onto `<release-commit>` from
    dependencies (`pyproject.toml` and `uv.lock`), bumped
    `devDependencies.typescript` in root `package.json`, or changed npm
    lockfiles used by the offline test images.
-2. **Rebase active topics onto the release commit:** Rebase each active
-   submission branch that the new release still lacks onto the exact source
-   commit shipped in the new official image (keeping shared prerequisite bases
-   clean for dependent waves). Use clean temporary worktrees under
-   `upstream_work/worktrees/`. For any topic upstream has adopted, verify it
-   with upstream's tests and our packaged checks, then drop that candidate
-   branch and duplicate tests while keeping wrapper tests for configuration,
-   isolation, ingress, and storage. Verify each retained branch with
-   `scripts/check`, `git show --check`, and focused tests using
+2. **Triage accumulated downstream patches and plan wave consolidation:** Before
+   rebasing, review every `components/hermes/patches/00NN-*.patch` file added
+   since the prior release:
+   - **Synced wave hotfixes:** For patches already committed on an active wave
+     branch (marked `Drop on next release upgrade; already in W<x>-<y> on
+     origin/main`), plan to fold their trailing fixup commits into their owning
+     logical commits during the rebase, preserving intentional subsystem commit
+     boundaries and splittable tails (such as `W3-3`'s skills and cron commits).
+     Never rewrite a branch that already has an open upstream PR on `fork`
+     without explicit user authorization. Drop those standalone `00NN` patch
+     files once `0001-upstream-candidates.patch` is re-exported.
+   - **Standalone upstream candidates:** Check each standalone candidate patch
+     against `<prev-base>..<release-commit>` and `origin/main` for overlaps or
+     test-contract changes, then confirm with the operator which patches to
+     promote into an existing wave or a new independent wave branch (splitting
+     unrelated backend and frontend pieces when they target different upstream
+     maintainers or test contracts) and which ones stay downstream.
+   - **Wrapper-only and deferred patches:** Keep deployment-policy (`0002`-
+     `0004`) and deferred content-privacy (`0008`-`0010`) patches downstream for
+     rebasing during the stack upgrade.
+3. **Rebase active topics and create promoted wave branches on the release
+   commit:** Rebase each active submission branch that the new release still
+   lacks onto the exact source commit shipped in the new official image (keeping
+   shared prerequisite bases clean for dependent waves and folding planned
+   trailing wave hotfixes into their owning logical commits). Create any newly
+   promoted wave branches directly on `<release-commit>` with native upstream
+   tests and submission drafts under `upstream_work/submissions/`. Use clean
+   temporary worktrees under `upstream_work/worktrees/`. For any topic upstream
+   has adopted, verify it with upstream's tests and our packaged checks, then
+   drop that candidate branch and duplicate tests while keeping wrapper tests
+   for configuration, isolation, ingress, and storage. Verify each retained or
+   new branch with `scripts/check`, `git show --check`, and focused tests using
    [Offline Docker verification for upstream branches](#offline-docker-verification-for-upstream-branches).
-3. **Build and review the combined release replay:** Merge the verified wave
+4. **Build and review the combined release replay:** Merge the verified wave
    branches onto `<release-commit>` as `stack-patches/<release>/combined`
    (leaving individual `fix/*` and `feat/*` branches untouched), resolve shared
    paths using [Shared-path conflict rules](#shared-path-conflict-rules), and
    run `scripts/check` plus cross-topic Python, Desktop, and `ui-tui` tests.
-   Run an independent review over the rebased branches and combined replay
-   before packaging.
-4. **Pause for the stack upgrade, export the patch, and qualify:** Pause the
+   Run an independent review over the rebased and new branches and the combined
+   replay before packaging.
+5. **Pause for the stack upgrade, export the patch, and qualify:** Pause the
    upstream preparation plan per
    [planned pauses and multi-stage transitions](planning-workflow.md#planned-pauses-and-multi-stage-transitions),
    then execute the Private Hermes stack upgrade. Export
@@ -97,11 +120,13 @@ replay or cherry-pick the needed topics onto `<release-commit>` from
    Python and TUI tests (`tests/`, `ui-tui/src/__tests__/`), `website/`,
    `contributors/`, `apps/desktop/electron/`, `scripts/`, and
    `cli-config.yaml.example`, while keeping renderer tests used by
-   `make hermes-ui-test`. If upstream has adopted all candidate changes, remove
-   `0001-upstream-candidates.patch` and its build input instead. Rebase
-   downstream deployment and privacy patches (`0002`+), verify the full series
-   against the packaged source, and run cross-engine qualification.
-5. **Record provenance and keep live-stack fixes in sync:** Record the release
+   `make hermes-ui-test`. Drop the standalone `00NN` patch files whose changes
+   are now exported in `0001-upstream-candidates.patch`. If upstream has adopted
+   all candidate changes, remove `0001-upstream-candidates.patch` and its build
+   input instead. Rebase remaining downstream deployment and privacy patches
+   (`0002`+), verify the full series against the packaged source, and run
+   cross-engine qualification.
+6. **Record provenance and keep live-stack fixes in sync:** Record the release
    commit, combined replay head, and patch SHA-256 in
    [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance),
    and push `stack-patches/<release>/combined` to `fork` when authorized. If
@@ -119,9 +144,9 @@ upstream PR submission is not immediate, Stage 2 can wait until right before
 opening PRs so rapid `origin/main` refactors are absorbed once.
 
 1. **Verify wave sync, snapshot, and fetch `origin/main`:** Confirm
-   `stack-patches/<release>/combined` has no commits outside the wave branches
-   and that any `00NN-*.patch` hotfixes targeting `W1-1` through `W3-3` are
-   already present on their owning wave branches. Save `backup/<release>/*`
+   `stack-patches/<release>/combined` has no commits outside the active wave
+   branches and that any `00NN-*.patch` hotfixes targeting active wave topics
+   are already present on their owning wave branches. Save `backup/<release>/*`
    refs for all active submission branches, fetch latest `origin/main`, and
    scan `<release-commit>..origin/main` for package moves, file renames, or
    newly adopted topics.
@@ -155,11 +180,11 @@ candidate-topic fix only on `stack-patches/<release>/combined`. Keep the
 running stack and the upstream wave branches in sync in the same task:
 
 1. **Between Stage 1 and Stage 2 (wave branches are still on `<release>`):**
-   Commit any fix to a candidate topic (`W1-1` through `W3-3`) directly on the
-   owning wave branch (`fix/*` or `feat/*`) on `<release>` with upstream tests
-   and `scripts/check`. Re-merge `stack-patches/<release>/combined` from the
-   wave branches, re-export `0001-upstream-candidates.patch`, and update the
-   combined replay head and patch SHA-256 in
+   Commit any fix to an active candidate topic directly on the owning wave
+   branch (`fix/*` or `feat/*`) on `<release>` with upstream tests and
+   `scripts/check`. Re-merge `stack-patches/<release>/combined` from the wave
+   branches, re-export `0001-upstream-candidates.patch`, and update the combined
+   replay head and patch SHA-256 in
    [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance).
 2. **After Stage 2 (wave branches are on `origin/main`, stack is on `<release>`):**
    Commit the fix on the owning `origin/main` wave branch in the same task so
@@ -169,7 +194,7 @@ running stack and the upstream wave branches in sync in the same task:
    existing patches, recorded in the
    [downstream responsibility inventory](updates-and-plugins.md#downstream-responsibility-inventory)
    with removal condition `Drop on next release upgrade; already in W<x>-<y> on origin/main`.
-3. **New standalone upstream candidates (outside `W1-1` through `W3-3`):**
+3. **New standalone upstream candidates (outside active waves):**
    Ship as a narrow numbered patch `components/hermes/patches/00NN-<topic>.patch`,
    document its purpose, validation, and removal condition in the
    [downstream responsibility inventory](updates-and-plugins.md#downstream-responsibility-inventory),
