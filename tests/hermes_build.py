@@ -361,6 +361,80 @@ for hidden in ('MATRIX_PROXY', 'MATRIX_ALLOW_ALL_USERS'):
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
+    # MCP 2026-07-28 removed 'ping': keepalive probes on stateless sessions that advertise
+    # tools must go straight to list_tools without sending ping, while legacy sessions and
+    # tool-less sessions keep their existing behavior.
+    result = run('run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
+                 '-e', 'HERMES_HOME=/tmp/mcp-keepalive-test',
+                 '--entrypoint', PYTHON, IMAGE, '-c', r"""
+import asyncio
+from types import SimpleNamespace
+from tools.mcp.connection import MCPServerTask
+
+class FakeSession:
+    def __init__(self, protocol_version=None, ping_error=None):
+        self.protocol_version = protocol_version
+        self.ping_error = ping_error
+        self.pings = 0
+        self.lists = 0
+
+    async def send_ping(self):
+        self.pings += 1
+        if self.ping_error is not None:
+            raise self.ping_error
+
+    async def list_tools(self):
+        self.lists += 1
+        return SimpleNamespace(tools=[])
+
+async def check():
+    # 1. Negotiated 2026-07-28 with tools capability skips ping and uses list_tools.
+    srv = MCPServerTask('x402_test')
+    srv.initialize_result = SimpleNamespace(capabilities=SimpleNamespace(tools=SimpleNamespace()))
+    srv.session = FakeSession(protocol_version='2026-07-28')
+    await srv._keepalive_probe()
+    assert (srv.session.pings, srv.session.lists) == (0, 1), (srv.session.pings, srv.session.lists)
+
+    # 2. DiscoverResult fallback (supported_versions >= 2026-07-28, no session.protocol_version).
+    srv2 = MCPServerTask('x402_discover')
+    srv2.initialize_result = SimpleNamespace(
+        supported_versions=['2026-07-28'],
+        capabilities=SimpleNamespace(tools=SimpleNamespace()),
+    )
+    srv2.session = FakeSession(protocol_version=None)
+    await srv2._keepalive_probe()
+    assert (srv2.session.pings, srv2.session.lists) == (0, 1), (srv2.session.pings, srv2.session.lists)
+
+    # 3. Legacy 2025-11-25 session still sends ping.
+    srv3 = MCPServerTask('legacy_test')
+    srv3.initialize_result = SimpleNamespace(capabilities=SimpleNamespace(tools=SimpleNamespace()))
+    srv3.session = FakeSession(protocol_version='2025-11-25')
+    await srv3._keepalive_probe()
+    assert (srv3.session.pings, srv3.session.lists) == (1, 0), (srv3.session.pings, srv3.session.lists)
+
+    # 4. Non-date protocol string does not misclassify as >= 2026-07-28.
+    srv4 = MCPServerTask('nondate_test')
+    srv4.initialize_result = SimpleNamespace(capabilities=SimpleNamespace(tools=SimpleNamespace()))
+    srv4.session = FakeSession(protocol_version='v1')
+    await srv4._keepalive_probe()
+    assert (srv4.session.pings, srv4.session.lists) == (1, 0), (srv4.session.pings, srv4.session.lists)
+
+    # 5. 2026-07-28 session that does not advertise tools does not blindly call list_tools.
+    srv5 = MCPServerTask('notools_test')
+    srv5.initialize_result = SimpleNamespace(capabilities=SimpleNamespace(tools=None))
+    srv5.session = FakeSession(protocol_version='2026-07-28', ping_error=RuntimeError('Method not found (-32601)'))
+    try:
+        await srv5._keepalive_probe()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('Expected tool-less 2026-07-28 keepalive to propagate ping failure')
+    assert (srv5.session.pings, srv5.session.lists) == (1, 0), (srv5.session.pings, srv5.session.lists)
+
+asyncio.run(check())
+""", check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
     print('PASS: native dispatch/version, selected rebuilt renderer, strict modes and profile-override resistance')
 
 

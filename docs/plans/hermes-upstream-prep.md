@@ -126,6 +126,13 @@ Update this table in place as each phase and branch completes.
   `tools/mcp/{handlers,policy,schema}.py` and `tools.results` and update
   upstream `tests/tools/test_mcp_structured_content.py` (which asserts the
   `{"result": ...}` wrapper on `native_images=True` handlers).
+- **Standalone downstream candidate (MCP 2026-07-28 keepalive):**
+  `components/hermes/patches/0020-mcp-stateless-keepalive.patch` skips
+  `session.send_ping()` and uses `session.list_tools()` directly in
+  `MCPServerTask._keepalive_probe()` (`tools/mcp/connection.py`) when the
+  negotiated MCP protocol version is `2026-07-28` or later and the server
+  advertises `tools`. Keep as a standalone patch until promoted to a wave branch
+  or adopted upstream.
 
 ## 1. Branches to submit
 
