@@ -882,7 +882,8 @@ the same per-profile `.env` file so UI and CLI edits stay in sync:
 - **WebApp Channels UI:** Configure standard platform credentials and advanced
   options per profile under **Channels** (for Matrix, **Advanced** includes
   `MATRIX_E2EE_MODE`, `MATRIX_DEVICE_ID`, `MATRIX_RECOVERY_KEY`,
-  `MATRIX_ALLOWED_ROOMS`, and `MATRIX_SESSION_SCOPE`).
+  `MATRIX_ALLOWED_ROOMS`, `MATRIX_SESSION_SCOPE`, `MATRIX_REQUIRE_MENTION`,
+  `MATRIX_FREE_RESPONSE_ROOMS`, and `MATRIX_AUTO_THREAD`).
 - **Offline `hermes-config set`:** Any bare `UPPER_SNAKE` key routes directly to
   that profile's `.env`, including custom or unlisted Hermes environment
   variables:

@@ -18,3 +18,25 @@ index 93762339a4..a7b6c5d4e3 100644
      "BLUEBUBBLES_SERVER_URL": _msg(
          "BlueBubbles server URL for iMessage integration (e.g. http://192.168.1.10:1234)",
          "BlueBubbles server URL", "https://bluebubbles.app/"),
+diff --git a/hermes_cli/setup_hidden_env.py b/hermes_cli/setup_hidden_env.py
+index f0c4d1e2a9..8b3c1d2e3f 100644
+--- a/hermes_cli/setup_hidden_env.py
++++ b/hermes_cli/setup_hidden_env.py
+@@ -23,9 +23,15 @@ SETUP_HIDDEN_ENV_SUFFIXES = (
+     "_FREE_RESPONSE_ROOMS", "_ALLOWED_CHANNELS", "_PROXY",
+ )
+ 
++_VISIBLE_SETUP_ENV_KEYS = frozenset({
++    "MATRIX_REQUIRE_MENTION",
++    "MATRIX_FREE_RESPONSE_ROOMS",
++    "MATRIX_AUTO_THREAD",
++})
++
+ 
+ def is_setup_hidden_env(name: str) -> bool:
+     """True when a var is self-configuring and shouldn't appear in setup forms. Callers must still
+     keep any var a platform lists as *required* — hiding a required credential would make that
+     platform unconfigurable from the UI."""
+-    return name.endswith(SETUP_HIDDEN_ENV_SUFFIXES)
++    return name not in _VISIBLE_SETUP_ENV_KEYS and name.endswith(SETUP_HIDDEN_ENV_SUFFIXES)
+
