@@ -804,6 +804,72 @@ unless required; servers that need Internet access should get a separate
 reviewed Tor route. The twelve `x402_treazury` endpoints activate automatically
 after preparation and do not use this file.
 
+### Public OAuth HTTP MCP servers
+
+Public HTTPS MCP servers route outbound through Tor without any allowlist
+entries or published callback ports. An OAuth loopback callback is a browser
+redirect rather than an inbound connection from the provider, so Tor egress
+isolation stays intact.
+
+Providers that support dynamic client registration can authenticate through the
+WebApp's MCP settings. Providers that require a pre-registered `client_id` and
+a fixed loopback `redirect_port` cannot finish inside the WebApp because Hermes
+binds that loopback port inside its isolated container rather than using the
+WebApp callback route. Complete those logins from the host terminal with the
+CLI paste fallback instead:
+
+1. Write the server stanza to `config.yaml` with `hermes-config` (which runs as
+   UID/GID `10000:10000` with no network access):
+
+   ```sh
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set mcp_servers.<name>.url 'https://example.com/mcp'
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set mcp_servers.<name>.auth oauth
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set mcp_servers.<name>.oauth.client_id '<client-id>'
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set mcp_servers.<name>.oauth.redirect_port 9384
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set mcp_servers.<name>.oauth.redirect_host localhost
+   ```
+
+   Omit `redirect_host` when the provider registered `127.0.0.1` instead of
+   `localhost`, and add `mcp_servers.<name>.oauth.client_secret` only if the
+   provider requires a client secret. For a named profile, pass
+   `-e HERMES_HOME=/opt/data/profiles/<profile>` right after `--no-deps`.
+
+2. With the stack running (`make up`), run `hermes mcp login` interactively as
+   UID/GID `10000:10000` so the saved OAuth tokens keep agent ownership:
+
+   ```sh
+   python3 scripts/stack.py compose exec --user 10000:10000 hermes \
+     /opt/hermes/.venv/bin/hermes mcp login <name>
+   ```
+
+   For a named profile, pass `-e HERMES_HOME=/opt/data/profiles/<profile>`
+   after `--user 10000:10000`.
+
+3. Open the printed authorization URL in your browser and approve access. The
+   browser redirects to `http://<redirect_host>:<redirect_port>/callback?code=...&state=...`
+   and shows a connection error because port `<redirect_port>` is not published
+   from the container.
+4. Copy the full redirect URL (or just `?code=...&state=...`) from the browser
+   address bar and paste it into the `hermes mcp login` prompt. Hermes exchanges
+   the authorization code over Tor and saves the tokens under `/opt/data`.
+5. Restart the stack (`make down` followed by `make up`) or reconnect the MCP
+   server so the running gateway loads the saved tokens. You can verify the
+   connection and tool list with:
+
+   ```sh
+   python3 scripts/stack.py compose exec --user 10000:10000 hermes \
+     /opt/hermes/.venv/bin/hermes mcp test <name>
+   ```
+
+   For a named profile, pass `-e HERMES_HOME=/opt/data/profiles/<profile>`
+   after `--user 10000:10000`.
+
+Opening the authorization URL in a standard host browser connects directly to
+the provider outside the stack's Tor gateway; use Tor Browser if you also want
+the interactive approval step over Tor. Outbound discovery, token exchange, and
+MCP calls from Hermes still route through Tor, so providers whose edge rules
+block Tor exit nodes can fail during login or tool calls.
+
 ## Messaging connectors and named profiles
 
 Hermes bundles messaging platform adapters (such as Telegram, Discord, Slack,
