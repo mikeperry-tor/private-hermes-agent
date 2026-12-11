@@ -895,6 +895,29 @@ Matrix, Signal, and SimpleX) that run inside the `hermes` gateway container.
   [host-only TCP ingress](plans/host-tcp-ingress.md). Remote public webhook
   callbacks remain outside that plan's scope.
 
+#### Matrix end-to-end encryption (E2EE)
+
+The pinned Hermes image includes `libolm` and `mautrix[encryption]`, so Matrix
+E2EE works without extra installs. Give Hermes its own dedicated Matrix device
+when enabling E2EE:
+
+- **Do not reuse an active Element session's `MATRIX_ACCESS_TOKEN`:** Copying
+  the access token from Element Web (**Help & About -> Access Token**) shares
+  Element's `device_id` with Hermes while both clients keep separate Olm and
+  Megolm crypto stores, causing key conflicts and decryption failures.
+- **Use password login or a dedicated token:** Sign in with `MATRIX_USER_ID`
+  and `MATRIX_PASSWORD` (leaving `MATRIX_ACCESS_TOKEN` empty, with an optional
+  fresh `MATRIX_DEVICE_ID`), or mint a standalone access token exclusively for
+  Hermes via `POST /_matrix/client/v3/login` that no other client uses.
+- **Enabling and switching devices:** Set `MATRIX_E2EE_MODE=required` (and
+  `MATRIX_RECOVERY_KEY` so Hermes self-signs its device under cross-signing) in
+  the profile's `.env` or under **Channels -> Matrix -> Advanced** (see
+  [per-profile Hermes environment variables](#per-profile-hermes-environment-variables)).
+  When switching away from a shared Element session token, remove that profile's
+  old `platforms/matrix/store/crypto.db*` before restarting, then run
+  `/discardsession` in existing Element rooms so Element starts a fresh Megolm
+  session with the bot's device.
+
 ### Named profiles on the multiplexed gateway
 
 The `hermes` service runs `hermes gateway run`, which multiplexes the default
@@ -945,11 +968,8 @@ root `.env`; Compose never loads the root `.env` into `hermes`.
 Configure profile variables through any of these paths, all of which write to
 the same per-profile `.env` file so UI and CLI edits stay in sync:
 
-- **WebApp Channels UI:** Configure standard platform credentials and advanced
-  options per profile under **Channels** (for Matrix, **Advanced** includes
-  `MATRIX_E2EE_MODE`, `MATRIX_DEVICE_ID`, `MATRIX_RECOVERY_KEY`,
-  `MATRIX_ALLOWED_ROOMS`, `MATRIX_SESSION_SCOPE`, `MATRIX_REQUIRE_MENTION`,
-  `MATRIX_FREE_RESPONSE_ROOMS`, and `MATRIX_AUTO_THREAD`).
+- **WebApp Channels UI:** Configure platform credentials and advanced options
+  per profile under **Channels**.
 - **Offline `hermes-config set`:** Any bare `UPPER_SNAKE` key routes directly to
   that profile's `.env`, including custom or unlisted Hermes environment
   variables:

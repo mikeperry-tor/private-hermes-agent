@@ -1,8 +1,30 @@
+diff --git a/apps/desktop/src/app/messaging/platform-copy.ts b/apps/desktop/src/app/messaging/platform-copy.ts
+index 1a2b3c4d5e..6f7a8b9c0d 100644
+--- a/apps/desktop/src/app/messaging/platform-copy.ts
++++ b/apps/desktop/src/app/messaging/platform-copy.ts
+@@ -46,5 +46,6 @@ const PLATFORM_INTRO: Record<string, string> = {
+   mattermost:
+     'On your Mattermost server, create a bot account or personal access token, then paste the server URL and token here.',
+-  matrix: 'Sign in to your homeserver with the bot account, then copy the access token, user ID, and homeserver URL.',
++  matrix:
++    'Use a dedicated bot account on your homeserver. For E2EE, sign in with user ID and password (or a dedicated access token minted only for Hermes) -- do not reuse an active Element session token.',
+   signal:
+     'Run a signal-cli REST bridge somewhere reachable, then point Hermes at the URL and the registered phone number.',
 diff --git a/hermes_cli/config_defaults.py b/hermes_cli/config_defaults.py
-index 93762339a4..a7b6c5d4e3 100644
+index 93762339a4..b4c5d6e7f8 100644
 --- a/hermes_cli/config_defaults.py
 +++ b/hermes_cli/config_defaults.py
-@@ -2971,6 +2971,15 @@ OPTIONAL_ENV_VARS: dict[str, dict[str, Any]] = OptionalEnvVars({
+@@ -2951,6 +2951,7 @@ OPTIONAL_ENV_VARS: dict[str, dict[str, Any]] = OptionalEnvVars({
+     "MATRIX_HOMESERVER": _msg("Matrix homeserver URL (e.g. https://matrix.example.org)",
+         "Matrix homeserver URL", "https://matrix.org/ecosystem/servers/"),
+-    "MATRIX_ACCESS_TOKEN": _msg("Matrix access token (preferred over password login)",
+-        "Matrix access token", None, password=True),
++    "MATRIX_ACCESS_TOKEN": _msg(
++        "Dedicated Matrix access token (do not reuse an active Element session token with E2EE; "
++        "leave empty for password login)", "Matrix access token", None, password=True),
+     "MATRIX_USER_ID": _msg("Matrix user ID (e.g. @hermes:example.org)",
+         "Matrix user ID (@user:server)", None),
+@@ -2971,6 +2972,15 @@ OPTIONAL_ENV_VARS: dict[str, dict[str, Any]] = OptionalEnvVars({
          "Matrix recovery key for cross-signing verification after device key rotation (from "
          "Element: Settings → Security → Recovery Key)", "Matrix recovery key", None, password=True,
          advanced=True),
@@ -22,7 +44,7 @@ diff --git a/hermes_cli/setup_hidden_env.py b/hermes_cli/setup_hidden_env.py
 index f0c4d1e2a9..8b3c1d2e3f 100644
 --- a/hermes_cli/setup_hidden_env.py
 +++ b/hermes_cli/setup_hidden_env.py
-@@ -23,9 +23,15 @@ SETUP_HIDDEN_ENV_SUFFIXES = (
+@@ -22,9 +22,15 @@ SETUP_HIDDEN_ENV_SUFFIXES = (
      "_FREE_RESPONSE_ROOMS", "_ALLOWED_CHANNELS", "_PROXY",
  )
  
@@ -39,4 +61,33 @@ index f0c4d1e2a9..8b3c1d2e3f 100644
      platform unconfigurable from the UI."""
 -    return name.endswith(SETUP_HIDDEN_ENV_SUFFIXES)
 +    return name not in _VISIBLE_SETUP_ENV_KEYS and name.endswith(SETUP_HIDDEN_ENV_SUFFIXES)
-
+diff --git a/hermes_cli/web_routers/messaging.py b/hermes_cli/web_routers/messaging.py
+index 2b3c4d5e6f..7a8b9c0d1e 100644
+--- a/hermes_cli/web_routers/messaging.py
++++ b/hermes_cli/web_routers/messaging.py
+@@ -165,6 +165,11 @@ def _platform_enablement(
+     required = entry["required_env"]
+     if scoped:
+         # ``source_keys``: names the profile's enabled secret sources resolved (1Password, Bitwarden, a plugin).
+         configured = bool(required) and all(env_on_disk.get(key) or key in source_keys for key in required)
++        if configured and platform_id == "matrix":
++            configured = any(
++                env_on_disk.get(key) or key in source_keys
++                for key in ("MATRIX_ACCESS_TOKEN", "MATRIX_PASSWORD")
++            )
+         try:
+             config = load_config()
+diff --git a/hermes_cli/web_server_messaging.py b/hermes_cli/web_server_messaging.py
+index 3c4d5e6f7a..8b9c0d1e2f 100644
+--- a/hermes_cli/web_server_messaging.py
++++ b/hermes_cli/web_server_messaging.py
+@@ -192,7 +192,9 @@ def _build_catalog_entry(platform_id: str, plugin_entry: Any | None = None,
+     if "required_env" in override:
+         required_env = tuple(override["required_env"])
+     else:
+         required_env = tuple(plugin_entry.required_env or ()) if plugin_entry is not None else ()
++    if platform_id == "matrix":
++        required_env = tuple(key for key in required_env if key != "MATRIX_ACCESS_TOKEN")
+     plugin_label = plugin_entry.label if plugin_entry is not None else None
+     plugin_hint = (plugin_entry.install_hint or "") if plugin_entry is not None else None
+     env_vars = _merge_platform_env_vars(platform_id, override, plugin_entry, env_table)

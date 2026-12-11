@@ -333,14 +333,22 @@ asyncio.run(check())
         if result.returncode:
             raise RuntimeError(result.stderr)
     # Matrix WebApp messaging card must expose the added and unhidden Matrix keys under
-    # Advanced without marking them required or secret, while keeping hidden keys off the card.
+    # Advanced without marking them required or secret, allow password-only Matrix auth
+    # for scoped profiles, and keep hidden keys off the card.
     result = run('run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
                  '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',
                  '-e', 'HERMES_HOME=/tmp/matrix-card-test', '--entrypoint', PYTHON, IMAGE, '-c', r"""
-from hermes_cli.web_routers.messaging import _catalog_lookup, _messaging_env_info
+from hermes_cli.web_routers.messaging import _catalog_lookup, _messaging_env_info, _platform_enablement
 
 entry = _catalog_lookup('matrix')
 assert entry is not None, 'matrix missing from messaging catalog'
+assert 'MATRIX_ACCESS_TOKEN' not in entry['required_env'], entry['required_env']
+assert 'MATRIX_HOMESERVER' in entry['required_env'] and 'MATRIX_USER_ID' in entry['required_env']
+assert 'MATRIX_ACCESS_TOKEN' in entry['env_vars'] and 'MATRIX_PASSWORD' in entry['env_vars']
+base = {'MATRIX_HOMESERVER': 'https://matrix.example', 'MATRIX_USER_ID': '@bot:matrix.example'}
+assert _platform_enablement('matrix', entry, base, scoped=True)[1] is False
+assert _platform_enablement('matrix', entry, {**base, 'MATRIX_PASSWORD': 'secret'}, scoped=True)[1] is True
+assert _platform_enablement('matrix', entry, {**base, 'MATRIX_ACCESS_TOKEN': 'tok'}, scoped=True)[1] is True
 expected = (
     'MATRIX_ALLOWED_ROOMS',
     'MATRIX_SESSION_SCOPE',
