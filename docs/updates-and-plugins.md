@@ -96,24 +96,71 @@ its scheduled occurrence. Check its run history before scheduling another.
 
 ## Manage persistent user plugins
 
+With the stack running, you can install, toggle, update, and remove persistent
+user plugins either through the WebApp or from the host shell. Both paths run
+inside Hermes over Tor and share the same persistent storage in `hermes-data`.
+
+### Install and manage from the WebApp
+
+When `WEBAPP_EXTERNAL_CONTENT` is not `off` (see
+[external content policy](webapp.md#external-content-policy)), use the WebApp
+**Market** to browse and install catalog plugins and the **Plugins** page to
+enable, disable, or configure them (`tor_proxied` and `ask` fetch the catalog
+through Hermes over Tor). You do not need `make plugins` or `scripts/plugins.py`
+when managing plugins through the WebApp. Private Hermes's
+`security.allow_lazy_installs: false` setting blocks automatic plugin installs,
+not explicit Market or CLI installs.
+
+### Install and manage from the host shell
+
+As a terminal alternative to the WebApp, run individual commands from the host
+shell as needed:
+
 ```sh
-make plugins
-python3 scripts/plugins.py list
-python3 scripts/plugins.py install OWNER/REPOSITORY
-python3 scripts/plugins.py update PLUGIN_NAME
-python3 scripts/plugins.py disable PLUGIN_NAME
+make plugins                                          # Open the interactive plugin toggle menu
+python3 scripts/plugins.py list                       # List installed plugins
+python3 scripts/plugins.py install PLUGIN_OR_REPO     # Install a catalog plugin or OWNER/REPOSITORY
+python3 scripts/plugins.py update PLUGIN_NAME         # Update an installed plugin
+python3 scripts/plugins.py disable PLUGIN_NAME        # Disable an installed plugin
 ```
 
-`scripts/plugins.py` runs the Hermes CLI as UID/GID 10000 inside Hermes's Tor
-namespace, keeping interactive dependency and capability consent prompts
-intact. For non-interactive installs, pass `--enable --yes-deps` explicitly;
-the wrapper never adds consent, scan-bypass, or force flags automatically.
+`make plugins` opens Hermes's interactive plugin toggle menu in a terminal, and
+`python3 scripts/plugins.py` runs `hermes plugins` subcommands (including
+`--help`) as UID/GID `10000` inside Hermes's Tor namespace while keeping
+interactive dependency and capability consent prompts intact. For
+non-interactive installs, pass `--enable --yes-deps` explicitly; the wrapper
+never adds consent, scan-bypass, or force flags automatically.
 
-- **Persistence:** Plugin code lives under `/opt/data/plugins`, and enablement,
-  provenance, and Python virtual environments live under `/opt/data/installs/`
-  inside `hermes-data`. They survive container recreation and `make down`
-  without modifying the container image. Plugins that require OS packages or
-  external services still need deployment-level changes.
+### Run plugin-provided CLI subcommands
+
+`scripts/plugins.py` wraps only `hermes plugins` subcommands. When an installed
+plugin adds its own CLI subcommand (for example, an interactive sign-in flow),
+run it through either:
+
+- The WebApp **Agent** terminal (or `!` in `make chat`) when
+  `WEBAPP_TERMINAL_ENVIRONMENT=agent` (see
+  [WebApp terminal environment](configuration.md#webapp-terminal-environment)).
+  Do not use the default **Code** terminal, which runs in the SSH executor
+  without the Hermes CLI or `/opt/data`.
+- An interactive container exec as UID/GID `10000` from the host shell:
+
+  ```sh
+  python3 scripts/stack.py compose exec --user 10000:10000 hermes /opt/hermes/.venv/bin/hermes <subcommand>
+  ```
+
+  Keep `--user 10000:10000` so session and config files written under
+  `/opt/data` stay readable by Hermes rather than becoming owned by `root`. For
+  a named profile, pass `-p <profile>` before `<subcommand>`.
+
+### Persistence, updates, and authority
+
+- **Persistence:** Plugin code lives under `/opt/data/plugins`, enablement,
+  provenance, and Python virtual environments live under `/opt/data/installs/`,
+  and per-profile plugin data lives under `/opt/data/plugin-data/` (or
+  `/opt/data/profiles/<name>/plugin-data/`) inside `hermes-data`. They survive
+  container recreation and `make down` without modifying the container image.
+  Plugins that require OS packages or external services still need
+  deployment-level changes.
 - **Update cadence:** Hermes checks for plugin updates every 24 hours without
   auto-applying them. Apply updates explicitly and follow Hermes's reload or
   restart instructions.
@@ -126,13 +173,62 @@ the wrapper never adds consent, scan-bypass, or force flags automatically.
   [messaging connectors and named profiles](configuration.md#messaging-connectors-and-named-profiles)
   and
   [per-profile Hermes environment variables](configuration.md#per-profile-hermes-environment-variables).
-- **Authority:** Plugins run inside Hermes with full agent privileges, outside
-  the SSH executor sandbox, though without access to the `x402_treazury` wallet
-  volume.
+- **Authority and toolset limits:** Plugins run inside Hermes with full agent
+  privileges, outside the SSH executor sandbox, though without access to the
+  `x402_treazury` wallet volume. When a plugin separates read and write
+  toolsets, add its write toolset name to `agent.disabled_toolsets` in the
+  profile's `config.yaml` to disable writes while keeping read tools (see
+  [named profiles on the multiplexed gateway](configuration.md#named-profiles-on-the-multiplexed-gateway)).
 
 `make plugins-test` tests installing, updating, and reloading a wheel-backed
 plugin across container recreation in a temporary Compose project with no
 inference or paid calls.
+
+### Example: third-party plugin with interactive CLI setup (`hermes-proton`)
+
+`hermes-proton` (`Maytrella007/hermes-proton`) is an unbundled community catalog
+plugin for Proton Mail, Calendar, Contacts, and Drive that illustrates how
+third-party plugins with terminal sign-in and optional OS dependencies behave in
+Private Hermes:
+
+1. **Install:** Install `hermes-proton` from the WebApp **Market**, or install
+   the pinned catalog entry from the host shell:
+
+   ```sh
+   python3 scripts/plugins.py install hermes-proton
+   ```
+
+   Use `make plugins` to toggle installed plugins interactively from the host
+   shell, or pass `Maytrella007/hermes-proton` to install directly from the
+   repository's default branch.
+2. **Sign in interactively:** `hermes-proton` requires a terminal login rather
+   than taking your password in chat. Run the login command either in the WebApp
+   **Agent** terminal (`hermes proton login --user you@proton.me`) or from the
+   host shell as UID/GID `10000`:
+
+   ```sh
+   python3 scripts/stack.py compose exec --user 10000:10000 hermes /opt/hermes/.venv/bin/hermes proton login --user you@proton.me
+   ```
+
+   For a named profile, pass `-p <profile>` before `proton`. Because Hermes
+   exits through Tor, Proton typically prompts for a `verify.proton.me`
+   human-verification link that you open in a browser and confirm back in the
+   terminal. Verify the saved session with `hermes proton status` using the same
+   command path.
+3. **Optional read-only restriction:** Sending stays disabled until
+   `allowed_recipients` is configured, and outbound or irreversible actions go
+   through Hermes approval, but recoverable writes (such as drafts, labels, and
+   trashing messages) remain enabled by default. To restrict the agent to read
+   tools, add `proton_mail_write` to `agent.disabled_toolsets` in the profile's
+   `config.yaml`. Note that `proton_read` (in `proton_mail`) still accepts an
+   optional `mark_read: true` argument.
+4. **Immutable-image OS dependency limit:** The Hermes image does not include
+   `gpg`. Mail, contacts, existing calendars, and listing, downloading, moving,
+   renaming, and deleting existing Drive items work in Python without `gpg`, but
+   provisioning a new calendar, creating a new Drive folder, or uploading a new
+   Drive file fails until you add `gnupg` to `components/hermes/Dockerfile`,
+   rebuild the image with `make build`, and restart the stack with `make down`
+   and `make up`.
 
 ## Privacy defaults
 
