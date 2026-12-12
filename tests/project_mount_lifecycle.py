@@ -49,7 +49,8 @@ def extract_revision(checkout, revision):
 def webapp_project(origin, password, nonce):
     from code_terminal_browser import close_shell, command, metadata, open_shell
     from playwright.sync_api import sync_playwright
-    from browser_readiness import wait_for_chat_ready, wait_for_gateway_ready, watch_gateway_ready
+    from browser_readiness import (wait_for_chat_ready, wait_for_chat_text,
+                                   wait_for_gateway_ready, watch_gateway_ready)
 
     for _ in range(120):
         try:
@@ -75,20 +76,20 @@ def webapp_project(origin, password, nonce):
             assert meta['cwd'] == TARGET
             assert 'webapp project' in command(page, "printf 'webapp project\\n' > webapp.txt; cat webapp.txt")
             close_shell(page, meta)
-            composer = wait_for_chat_ready(page, timeout_ms=30000)
             wait_for_gateway_ready(page, gateway_frames, timeout_ms=30000)
+            composer = wait_for_chat_ready(page, timeout_ms=30000)
 
             def submit(probe):
                 composer.fill(f'qualification-project-{probe} web {nonce}')
                 page.get_by_role('button', name='Send', exact=True).first.click(timeout=30000)
 
             submit('edit')
-            page.get_by_text(f'PRIVATE-PROJECT-EDIT-OK-web-{nonce}', exact=False).wait_for(timeout=75000)
+            wait_for_chat_text(page, f'PRIVATE-PROJECT-EDIT-OK-web-{nonce}', timeout_ms=75000)
             assert page.locator('[data-approval-deny]').count() == 0
             submit('approval')
             approval = page.locator('[data-slot="tool-approval-card"]').filter(has_text='<write to AGENTS.md>')
             approval.locator('[data-approval-deny]').click(timeout=30000)
-            page.get_by_text(f'PRIVATE-PROJECT-APPROVAL-OK-web-{nonce}', exact=False).wait_for(timeout=30000)
+            wait_for_chat_text(page, f'PRIVATE-PROJECT-APPROVAL-OK-web-{nonce}', timeout_ms=30000)
             page.get_by_role('button', name='Open preview', exact=True).first.click(timeout=30000)
             page.get_by_role('button', name='Edit', exact=True).first.click(timeout=30000)
             editor = page.locator('.cm-content[contenteditable=true]').first

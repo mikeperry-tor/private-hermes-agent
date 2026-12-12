@@ -11,7 +11,8 @@ import time
 from urllib.parse import quote
 
 from playwright.sync_api import expect, sync_playwright
-from browser_readiness import wait_for_chat_ready, wait_for_gateway_ready, watch_gateway_ready
+from browser_readiness import (wait_for_chat_ready, wait_for_chat_text,
+                               wait_for_gateway_ready, watch_gateway_ready)
 import smoke
 from webapp_smoke import wait_ready
 
@@ -250,12 +251,12 @@ def check_model_terminal_read(page, mode, gateway_frames):
             socket.on('framereceived', append)
 
     page.on('websocket', watch)
-    editor = wait_for_chat_ready(page, timeout_ms=30000)
     wait_for_gateway_ready(page, gateway_frames, timeout_ms=30000)
+    editor = wait_for_chat_ready(page, timeout_ms=30000)
     send = page.get_by_role('button', name='Send', exact=True).first
     editor.fill('qualification-stream')
     send.click()
-    page.get_by_text('PRIVATE-CHAT-STREAM-OK', exact=False).first.wait_for(timeout=30000)
+    wait_for_chat_text(page, 'PRIVATE-CHAT-STREAM-OK', timeout_ms=30000)
     page.keyboard.press('Control+Backquote')
     tabs = page.get_by_role('tablist', name='Terminals')
     terminal_input = page.locator('[data-interactive-terminal]:not(.invisible) .xterm-helper-textarea')
@@ -316,8 +317,7 @@ def check_model_terminal_read(page, mode, gateway_frames):
         page.get_by_role('button', name=re.compile(r'^Add to chat')).click()
         editor.locator('[data-ref-kind="terminal"]').wait_for(timeout=10000)
         send.click()
-        sent = page.get_by_text(re.compile(r'^PRIVATE-TERMINAL-SELECTION-(OK|WRONG)$'))
-        sent.wait_for(timeout=30000)
+        sent = wait_for_chat_text(page, re.compile(r'^PRIVATE-TERMINAL-SELECTION-(OK|WRONG)$'), timeout_ms=30000)
         assert sent.inner_text() == 'PRIVATE-TERMINAL-SELECTION-OK'
         print('PASS: operator can select Agent terminal output and send it to chat', flush=True)
 

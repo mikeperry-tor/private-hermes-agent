@@ -6,7 +6,8 @@ import struct
 import zlib
 
 from playwright.sync_api import sync_playwright
-from browser_readiness import wait_for_chat_ready
+from browser_readiness import (wait_for_chat_ready, wait_for_chat_text,
+                               wait_for_gateway_ready, watch_gateway_ready)
 
 password, mode = Path(sys.argv[1]).read_text(), sys.argv[2]
 def chunk(kind, data):
@@ -54,6 +55,7 @@ with sync_playwright() as p:
                         }
                     }});
                 })()""")
+                gateway_frames = watch_gateway_ready(page)
                 page.route(EXTERNAL + '/**', remote)
                 page.route('**/api/private-content/image', image)
                 page.goto(origin + '/login')
@@ -65,9 +67,10 @@ with sync_playwright() as p:
                 # interacting with the transcript. Its connecting/onboarding
                 # overlay deliberately intercepts input even while REST history
                 # and images are already rendered underneath.
+                wait_for_gateway_ready(page, gateway_frames, timeout_ms=30000)
                 wait_for_chat_ready(page, timeout_ms=30000)
                 page.evaluate('location.hash = "/private-content-qualification"')
-                page.get_by_text('Private content qualification message.', exact=False).wait_for(timeout=30000)
+                wait_for_chat_text(page, 'Private content qualification message.', timeout_ms=30000)
                 page.wait_for_function('() => Boolean(window.hermesDesktop?.saveImageFromUrl)')
                 markdown = page.locator('[data-slot="aui_markdown-image"]').first
                 target = EXTERNAL + '/markdown.png'

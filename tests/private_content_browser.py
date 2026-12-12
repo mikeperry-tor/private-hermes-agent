@@ -11,6 +11,7 @@ import threading
 import zlib
 from playwright.sync_api import Error, sync_playwright
 from browser_proxy import Observer, tunnels
+from browser_readiness import wait_for_chat_text
 
 password_path, mode = Path(sys.argv[1]), sys.argv[2]
 PASSWORD = password_path.read_text()
@@ -189,7 +190,7 @@ try:
                     begin = len(requests)
                     begin_connections = len(connections)
                     page.goto(origin + '/#/private-content-qualification')
-                    page.get_by_text('Private content qualification message.', exact=False).wait_for(timeout=30000)
+                    wait_for_chat_text(page, 'Private content qualification message.', timeout_ms=30000)
                     page.locator('[data-slot="aui_markdown-image"]').first.wait_for(timeout=30000)
                     page.wait_for_function("""() => {
                       const overlay = document.querySelector('[data-glass-opaque][class*="z-(--z-connecting)"]');
@@ -266,7 +267,7 @@ try:
                         assert len(requests) > begin
                         assert not image_calls
                     page.goto(origin + '/#/private-content-qualification')
-                    page.get_by_text('Private content qualification message.', exact=False).wait_for()
+                    wait_for_chat_text(page, 'Private content qualification message.', timeout_ms=30000)
                     for asset in ('active.html', 'active.svg'):
                         response = context.request.get(origin + '/dashboard-plugins/privacy-assets/' + asset)
                         assert response.status == 200, (asset,response.status)
@@ -290,7 +291,7 @@ try:
 
                     # Real same-origin local bytes and authenticated playback remain usable.
                     page.goto(origin + '/#/private-content-qualification')
-                    page.get_by_text('Private content qualification message.', exact=False).wait_for()
+                    wait_for_chat_text(page, 'Private content qualification message.', timeout_ms=30000)
                     page.wait_for_function('''() => { const i=document.querySelector('img[alt="Local fixture image"]'); return i && i.complete && i.naturalWidth>0 }''')
                     page.wait_for_function('''() => [...document.querySelectorAll('audio')].some(a => !a.src.includes('public.test') && a.readyState>0 && a.duration>0)''')
                     page.evaluate("""async () => {

@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 from playwright.sync_api import sync_playwright
+from browser_readiness import wait_for_chat_text
 
 password = Path(sys.argv[1]).read_text()
 for origin in ('http://127.0.0.1:19120', 'https://webapp-test.example.ts.net:10000'):
@@ -22,7 +23,7 @@ for origin in ('http://127.0.0.1:19120', 'https://webapp-test.example.ts.net:100
                 page.locator('button[type=submit]').click()
                 page.wait_for_url(lambda url:'/login' not in url)
                 page.goto(origin + '/#/private-content-qualification')
-                page.get_by_text('Private content qualification message.', exact=False).wait_for(timeout=30000)
+                wait_for_chat_text(page, 'Private content qualification message.', timeout_ms=30000)
                 # Transfer the malicious hints to the actual private preview shell.
                 page.evaluate('''() => {
                   const f=document.createElement('iframe');f.sandbox='allow-scripts';

@@ -4,7 +4,8 @@ import sys
 import time
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-from browser_readiness import wait_for_chat_ready
+from browser_readiness import (wait_for_chat_ready, wait_for_chat_text,
+                               wait_for_gateway_ready, watch_gateway_ready)
 
 password = Path(sys.argv[1]).read_text()
 LOCAL = 'http://127.0.0.1:19120'
@@ -55,8 +56,7 @@ with sync_playwright() as playwright:
         for origin in (LOCAL, PUBLIC):
             context = browser.new_context(ignore_https_errors=True)
             page = context.new_page()
-            chat_frames = []
-            page.on('websocket', lambda ws: ws.on('framereceived', lambda frame: chat_frames.append(frame)))
+            chat_frames = watch_gateway_ready(page)
             page.goto(origin + '/login')
             denied_socket = page.evaluate('''async () => await new Promise((resolve,reject) => {
               const socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/host-terminal');
@@ -94,15 +94,13 @@ with sync_playwright() as playwright:
             assert sessions and all(c['httpOnly'] and c['sameSite']=='Lax' and c['path']=='/' for c in sessions)
             assert all(c['secure']==origin.startswith('https:') for c in sessions)
             assert all(c['name'].startswith('__Host-')==origin.startswith('https:') for c in sessions)
-            # Qualify chat once per ingress instead of before every content case.
+            # Wait for gateway.ready before wait_for_chat_ready so any late
+            # first-time discovery splash or route cover is dismissed first.
+            wait_for_gateway_ready(page, chat_frames, timeout_ms=30000)
             editor = wait_for_chat_ready(page, timeout_ms=30000)
-            deadline = time.monotonic() + 30.0
-            while time.monotonic() < deadline and not any('gateway.ready' in str(f) for f in chat_frames):
-                page.wait_for_timeout(150)
-            assert any('gateway.ready' in str(f) for f in chat_frames), f'{origin}: gateway.ready not received'
             editor.fill('qualification-stream')
             page.get_by_role('button', name='Send', exact=True).first.click(timeout=30000)
-            page.get_by_text('PRIVATE-CHAT-STREAM-OK', exact=False).wait_for(timeout=30000)
+            wait_for_chat_text(page, 'PRIVATE-CHAT-STREAM-OK', timeout_ms=30000)
             assert any('PRIVATE-CHAT-' in str(frame) for frame in chat_frames), 'No live chat text arrived over WebSocket'
             other = 'https://other.example.ts.net' if origin.startswith('https:') else 'http://127.0.0.1:19121'
             # APIRequestContext includes browser cookies but lets us test forged Origin directly.
