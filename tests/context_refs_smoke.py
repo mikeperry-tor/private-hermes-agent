@@ -6,6 +6,7 @@ Run: python3 tests/context_refs_smoke.py
 """
 import asyncio
 from contextlib import ExitStack
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -108,7 +109,8 @@ def check():
                     config=lambda _authority: {'model': {'context_length': common['context_length']}},
                     current_model=lambda _authority: 'fixture',
                 )
-                received, refusal = await managed_turn_text(None, {'payload': {'text': text}}, policy)
+                authority = SimpleNamespace(profile_id=os.environ['HERMES_HOME'])
+                received, refusal = await managed_turn_text(authority, {'payload': {'text': text}}, policy)
                 assert refusal is None, refusal
                 assert received.startswith(text) and 'FILE_REFERENCE_CANARY' in received, received
                 assert ('PLUGIN_REFERENCE_CANARY' in received) != bypass, received

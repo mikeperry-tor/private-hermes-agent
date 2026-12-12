@@ -379,8 +379,8 @@ ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 | `make computer-use-test` (SSH desktop CUA, takeover leases, Chromium sandbox, idle stop, variant switching) | Passed | Passed | Passed |
 | `make browser-use-test` (executor browser harness, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Passed | Passed |
 | `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Passed | Passed | Passed |
-| `make images-test`, `make plugins-test` | Passed | Passed | Passed |
-| `make storage-test`, `make x402_treazury-test`, `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Not re-run on v1.0.2 | Not re-run on v1.0.2 | Not re-run on v1.0.2 |
+| `make storage-test`, `make images-test`, `make plugins-test`, `make x402_treazury-test` | Passed | Passed | Passed |
+| `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Passed | Passed | Passed |
 | `make podman-paths-test` (39 allowed and forbidden path checks on live stack) | n/a | n/a | Passed |
 
 Simulated TLS covers authenticated HTTPS checks, Tor routing is verified
