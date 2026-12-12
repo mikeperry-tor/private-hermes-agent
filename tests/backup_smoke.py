@@ -119,10 +119,17 @@ os.chown(home / '.profile-marker', 10000, 10000)
             ], env=env).stdout.strip()
 
             # Negative check: refuse backup while a project container (including one-off) exists.
-            _run_checkout(source_checkout, [*compose, 'run', '-T', '--no-deps', '--entrypoint', 'true', 'setup'], env=env)
-            refused = _run_checkout(source_checkout, [sys.executable, 'scripts/backup.py', 'backup'], env=env, check=False)
-            assert refused.returncode != 0 and 'make down' in refused.stderr, refused.stderr
-            _run_checkout(source_checkout, [*compose, '--profile', '*', 'down', '--timeout', '-1', '--remove-orphans'], env=env)
+            cid = _run_checkout(
+                source_checkout,
+                [*engine_command(), 'create', '--label', f'com.docker.compose.project={PROJECT}',
+                 f'{IMAGE_PREFIX}-agent:local', 'true'],
+                env=env,
+            ).stdout.strip()
+            try:
+                refused = _run_checkout(source_checkout, [sys.executable, 'scripts/backup.py', 'backup'], env=env, check=False)
+                assert refused.returncode != 0 and 'make down' in refused.stderr, refused.stderr
+            finally:
+                _run_checkout(source_checkout, [*engine_command(), 'rm', '-f', cid], env=env, check=False)
 
             # Take default backup into backups/ and verify permissions.
             created = _run_checkout(source_checkout, [sys.executable, 'scripts/backup.py', 'backup'], env=env)
