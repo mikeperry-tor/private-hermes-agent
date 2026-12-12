@@ -185,8 +185,9 @@ never builds or pulls images implicitly).
 ### Onion identity and security
 
 `onion-service/` inside the `tor-data` named volume holds `hostname`,
-`hs_ed25519_secret_key`, and `hs_ed25519_public_key`. Back up the volume with
-UID 101 / GID 102 and private permissions intact:
+`hs_ed25519_secret_key`, and `hs_ed25519_public_key`. After `make down`,
+[`make backup`](configuration.md#backup-scope) saves the volume with its
+ownership (UID 101 and GID 102) and private permissions intact.
 
 - After `make down`, `make onion-address` rebuilds missing `hostname` and
   `hs_ed25519_public_key` files from an intact secret key. (If only the public

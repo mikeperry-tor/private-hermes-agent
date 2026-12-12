@@ -34,21 +34,20 @@ modifies no pins, installs no packages, and pulls no image layers.
 
 ## Apply stack updates
 
-Review repository pin updates and upstream release notes, back up your state
-(see [backup scope](configuration.md#backup-scope)), and run:
+Review repository pin updates and upstream release notes. Follow
+[Updates and Backups](../README.md#updates-and-backups) for the update
+commands. Check these steps before you start.
 
-```sh
-make build
-make down
-make up
-```
-
-- **Pre-upgrade step from v0.23.1:** If upgrading from the v0.23.1 wrapper with
-  Bot Desktop running, stop Bot Desktop from each profile's WebApp screen pane
+- **Before `make down`:** If your checkout uses Hermes v0.23.1 and Bot Desktop
+  is running, stop Bot Desktop from each profile's WebApp screen pane
   before shutting down so the old image clears its desktop owner record. If an
-  upgrade already left a desktop stuck, temporarily revert to the v0.23.1
-  wrapper with the same saved state, stop the desktop there, and retry the
-  upgrade while keeping `data/executor/home/` and `hermes-data`.
+  upgrade left a desktop stuck, return to that checkout only with its intact
+  pre-upgrade state, including `data/executor/home/` and `hermes-data`. Stop
+  the desktop there and retry the upgrade. If storage migration has started
+  and you lack a pre-upgrade copy, keep the stack stopped and avoid reverting
+  to a checkout that expects the old directories.
+- **Before `make up`:** If your scheduled scripts run inside Hermes,
+  [copy them to the executor](#move-scheduled-scripts-to-the-executor).
 - **Automatic builds:** `make up` runs cached builds for enabled services and
   `x402_treazury` before setup or container changes; `make x402_treazury-prepare`
   also runs a cached treasury build first. Running `make build` ahead of
@@ -70,9 +69,8 @@ make up
 ### Move scheduled scripts to the executor
 
 When upgrading from a Private Hermes build that runs cron scripts inside
-Hermes to the v0.23.3-based build that runs them over SSH, keep the job records,
-run history, and original profile scripts. The [pre-upgrade backup](configuration.md#backup-scope)
-covers the Hermes named volume and the executor workspace.
+Hermes to one that runs them over SSH, keep the job records, run history, and
+original profile scripts.
 
 Before starting the upgraded gateway, copy any script that is due to the
 matching profile's `data/executor/workspace/cron/<profile>/scripts/` directory.

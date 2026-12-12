@@ -384,32 +384,28 @@ see
 
 ## Updates and Backups
 
-If your checkout predates `make backup`, run `make down` and follow its
-[manual backup instructions](docs/configuration.md#backup-scope) before
-`git pull`. Keep the entire `data/` tree, including the old service directories.
-Run `make up` after pulling to migrate them. Rolling back to that checkout
-requires the pre-upgrade backup.
+Keep the same checkout, container engine, Compose project, and `data/` tree.
+Review the [Bot Desktop and scheduled script instructions](docs/updates-and-plugins.md#apply-stack-updates)
+before you start.
 
-For releases with `make backup`, update in place with:
+1. Stop the stack with `make down`.
+2. Run `make backup`. Skip this step only if your checkout lacks the command.
+3. Run `git pull`.
+4. Copy any scheduled scripts that still run inside Hermes to the executor.
+5. Run `make up`. It migrates service files into named volumes as needed.
 
-```bash
-make down
-make backup
-git pull
-```
+If you skipped the backup, run `make down`, `make backup`, and `make up`
+after the upgrade succeeds. This first archive restores the upgraded state.
+Rolling back to the old storage layout requires a copy from before migration.
 
-`make backup` saves a timestamped `0600` archive under `backups/` covering
-`.env`, `config/`, `data/executor/`, all seven persistent named volumes, and
-the Git commit hash (pass `BACKUP_FILE=/path/to/archive.tar.gz` to write
-outside the checkout). Restore a stopped stack with `make restore` (uses the
-newest archive in `backups/`) or `make restore BACKUP_FILE=/path/to/archive.tar.gz`.
-If you run scheduled scripts, follow the
-[script migration steps](docs/updates-and-plugins.md#move-scheduled-scripts-to-the-executor)
-before starting the new build.
+`make backup` saves a timestamped `0600` archive under `backups/`. It includes
+`.env`, `config/`, the executor home and workspace, persistent named volumes,
+and the Git commit hash. Use `make backup BACKUP_FILE=/path/to/archive.tar.gz`
+to save it elsewhere.
 
-```bash
-make up
-```
+With the stack stopped, run `make restore` to restore the newest archive in
+`backups/` or `make restore BACKUP_FILE=/path/to/archive.tar.gz` to choose one.
+Run `make up` after the restore succeeds.
 
 By default, `x402_treazury` tracks the `research_desk.toml` packaged inside each
 new image so upgrades pick up updated defaults automatically. If you opted in to

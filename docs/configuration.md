@@ -630,15 +630,19 @@ review the [risks of opening executor-written files](#security-considerations-fo
 it creates a new executor workspace as the host user with that user's
 umask. On native Docker and rootless Podman, `make up` preserves workspace
 ownership and [sets sharing ACLs](#shared-project-filesystem-permissions).
-Offline setup sets ownership and modes on service directories and volumes, and
-migrates any populated legacy `data/{ssh,tailscale,x402_treazury-auth,tor}`
-directories from earlier releases into their named volumes (moving the old
-copies under `data/.migrated/`). Retry an interrupted migration with `make up`.
-If setup reports conflicting files, stop the stack with `make down` and preserve
-both copies. Compare the service identity with your pre-upgrade backup before
-moving any redundant legacy directory outside `data/`. If the volume contains
-the wrong identity, recover from the pre-upgrade backup before restarting.
-Neither backup nor restore proceeds while a populated legacy directory remains.
+Offline setup sets ownership and modes on service directories and volumes.
+If `data/ssh/agent/`, `data/ssh/executor/`, `data/tailscale/`,
+`data/x402_treazury-auth/`, or `data/tor/` contain service files, `make up`
+copies them into their named volumes and
+moves the originals under `data/.migrated/`. Retry an interrupted migration
+with `make up`. Backup and restore both require migration to finish first.
+
+If setup reports conflicting files, run `make down` and preserve both copies.
+Keep the stack stopped until you can verify which copy holds the correct
+service identity. If the volume is correct, move only the redundant directory
+named in the error outside `data/` and retry `make up`. For SSH, keep the
+other directory under `data/ssh/` in place. If the volume holds the wrong
+identity, recover the correct one before restarting.
 
 - The `data/` parent directory has mode `0700`. Only offline `setup` and
   `setup-storage` mount the whole `data/` parent; runtime containers mount only
@@ -691,13 +695,8 @@ Never add `--volumes` (`-v`) during recovery.
 
 ## Backup scope
 
-On releases without `make backup`, run `make down` and save the Git revision,
-`.env`, `config/`, the entire `data/` tree, and both project volumes
-(`hermes-data` and `x402_treazury-data`) before pulling the upgrade. Follow
-the [ownership and ACL rules](#consistent-backup-and-restore-rules) below.
-Keep this copy for rollback to the old bind layout.
-
-On releases with `make backup`, create a single archive while the stack is stopped.
+Stop the stack before creating an archive so databases and their transaction
+logs stay consistent. For an update, follow [Updates and Backups](../README.md#updates-and-backups).
 
 ```sh
 make down
@@ -750,10 +749,9 @@ Keep the same overrides for subsequent commands. Restore stops before replacing
 state if the restored settings would switch engines.
 
 Back up the host sources listed in `CODE_EXECUTOR_BIND_MOUNTS` separately.
-Their files live outside the stack's `data/` directory and named volumes. Copy
-backup archives off-machine for disaster recovery; keeping backups only inside
-`backups/` protects against upgrades and configuration mistakes, not deleting
-the repository checkout. On WSL, `chmod 0600` on archives written to Windows
+Preserve ownership, permissions, and access and default ACLs on those shares.
+Copy archives off-machine so you can recover even if you lose the checkout.
+On WSL, `chmod 0600` on archives written to Windows
 NTFS paths under `/mnt/c/` depends on WSL's `metadata` mount option.
 
 Protect all of these artifacts as secrets: `.env` holds provider API keys and
@@ -765,10 +763,6 @@ includes that key).
 
 ### Consistent backup and restore rules
 
-- **Stop writers first:** Run `make down` before taking a filesystem copy (or
-  use `x402_treazury`'s native `wallet backup` command for the wallet). Copying
-  live SQLite databases and their WAL sidecars independently produces corrupt
-  backups.
 - **Use `make down`, never `down -v`:** `make down` stops all profiles
   gracefully and preserves both bind directories and named volumes. Compose
   `down -v` permanently deletes all persistent named volumes (`hermes-data`,
@@ -779,19 +773,8 @@ includes that key).
   volumes (`<COMPOSE_PROJECT_NAME>_<volume>`); changing `COMPOSE_PROJECT_NAME`
   on an initialized instance detaches it from its existing volumes and creates a
   separate volume set.
-- **Preserve ownership, modes, and ACLs:** Use privileged access or a
-  container helper for service-owned files on Linux. Keep private directory
-  and wallet permissions intact. Preserve access and
-  default ACLs for the built-in workspace and project shares. With GNU tar,
-  pass `--acls` on both backup and restore. On rootless Podman, copy files
-  under `data/` inside the user namespace to retain subordinate UIDs:
-
-  ```sh
-  podman unshare tar --acls -C data -cpf backup.tar .
-  ```
-
-- **Exclude runtime IPC:** The Tor socket volume and the project-root
-  `.operation.lock` concurrency lock file do not need backup.
+- **Runtime files:** `make backup` excludes the Tor socket volume and the
+  project lock file (`.operation.lock`).
 - **Onion identity recovery:** Restore `onion-service/` in the `tor-data` named
   volume with UID 101 / GID 102 and its private permissions. After `make down`,
   `make onion-address` can rebuild a missing `hostname` and public key from an

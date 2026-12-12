@@ -57,7 +57,7 @@ def qualify(prior, base):
         _copy_checkout(source)
         assert start_and_stop(source) == before
         assert not (source / 'data/ssh').exists()
-        print('PASS: make up migrates the previous release and preserves credentials and SSH keys', flush=True)
+        print('PASS: make up migrates service files and preserves credentials and SSH keys', flush=True)
         path = base / 'snapshot.tar.gz'
         env['BACKUP_FILE'] = str(path)
         subprocess.run(['make', 'backup'], cwd=source, env=env, check=True)
@@ -84,7 +84,7 @@ def qualify(prior, base):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('prior', type=Path, help='Tar file from git archive of the pre-migration release')
+    parser.add_argument('prior', type=Path, help='Tar file from git archive of a revision with the old bind layout')
     args = parser.parse_args()
     parent = Path('/private/tmp') if sys.platform == 'darwin' else Path.home()
     with tempfile.TemporaryDirectory(dir=parent, prefix='hermes-upgrade-') as folder:
