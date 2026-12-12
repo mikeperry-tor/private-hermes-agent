@@ -3,6 +3,7 @@
 /config/
 /.executor-projects-*/
 /data/
+/backups/
 __pycache__/
 reference_repos/
 /upstream_work/

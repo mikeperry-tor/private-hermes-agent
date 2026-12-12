@@ -388,11 +388,17 @@ Update component images in place with:
 
 ```bash
 make down
+make backup
 git pull
 ```
 
-Back up the stopped stack before pulling the update. If you run scheduled
-scripts, follow the [script migration steps](docs/updates-and-plugins.md#move-scheduled-scripts-to-the-executor)
+`make backup` saves a timestamped `0600` archive under `backups/` covering
+`.env`, `config/`, `data/executor/`, all seven persistent named volumes, and
+the Git commit hash (pass `BACKUP_FILE=/path/to/archive.tar.gz` to write
+outside the checkout). Restore a stopped stack with `make restore` (uses the
+newest archive in `backups/`) or `make restore BACKUP_FILE=/path/to/archive.tar.gz`.
+If you run scheduled scripts, follow the
+[script migration steps](docs/updates-and-plugins.md#move-scheduled-scripts-to-the-executor)
 before starting the new build.
 
 ```bash
@@ -411,8 +417,9 @@ persistent Hermes plugins. See
 [updates, plugins, and privacy defaults](docs/updates-and-plugins.md) for
 applying plugin updates and understanding plugin authority.
 
-Backups must include the named volumes as well as local `config` and `data`
-directories; see [backup scope](docs/configuration.md#backup-scope).
+Back up any host directories listed in `CODE_EXECUTOR_BIND_MOUNTS` separately,
+and copy backup archives off-machine for disaster recovery; see
+[backup scope](docs/configuration.md#backup-scope).
 
 ## Service hardening
 

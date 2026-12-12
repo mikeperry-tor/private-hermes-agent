@@ -4,13 +4,13 @@
 COMPOSE = $(shell python3 scripts/deployment.py compose-command || echo false)
 
 .PHONY: help \
-	init build up down chat gateway \
+	init build up down chat gateway backup restore \
 	webapp-credentials webapp-rotate onion-address \
 	x402_treazury-init x402_treazury-prepare x402_treazury-status x402_treazury-config \
 	x402_treazury-config-diff x402_treazury-config-merge x402_treazury-config-reset \
 	check-updates plugins \
 	check test-build test webapp-test webapp-live-test onion-test onion-live-test \
-	computer-use-test browser-use-test storage-test x402_treazury-test \
+	computer-use-test browser-use-test storage-test backup-test x402_treazury-test \
 	plugins-test images-test hermes-ui-test podman-paths-test
 
 # User-facing command index plus primary baseline checks. Keep component-scoped,
@@ -22,6 +22,8 @@ help:
 	@echo "  make up                         # Initialize missing config, build enabled images, and start the stack"
 	@echo "  make down                       # Stop and remove stack containers while preserving persistent data"
 	@echo "  make chat                       # Open the Hermes terminal client against the running stack"
+	@echo "  make backup                     # Back up stopped stack config, executor data, and named volumes"
+	@echo "  make restore                    # Restore a stopped stack from backups/ (or BACKUP_FILE=...)"
 	@echo ""
 	@echo "WebApp and optional Tor onion ingress:"
 	@echo "  make webapp-credentials         # Show webapp username and password path (creates missing credentials)"
@@ -74,6 +76,14 @@ chat:
 	python3 scripts/stack.py chat
 
 gateway: up
+
+backup: export PRIVATE_HERMES_BACKUP_FILE := $(value BACKUP_FILE)
+backup:
+	python3 scripts/backup.py backup
+
+restore: export PRIVATE_HERMES_BACKUP_FILE := $(value BACKUP_FILE)
+restore:
+	python3 scripts/backup.py restore
 
 # WebApp and optional Tor onion ingress
 
@@ -175,6 +185,10 @@ browser-use-test: $(TEST_CHECK)
 storage-test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-storage-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml build tor hermes x402_treazury; fi
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 -u tests/storage_smoke.py
+
+backup-test: $(TEST_CHECK)
+	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-backup-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml build hermes; fi
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 -u tests/backup_smoke.py
 
 x402_treazury-test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-x402-treazury-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml build tor teep hermes executor x402_treazury; fi

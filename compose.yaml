@@ -104,6 +104,7 @@ services:
     <<: *setup-job
     profiles: [maintenance]
     command: [storage]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE, FSETID]
     environment:
       HERMES_HOME: /opt/data
       PATH: /opt/hermes/bin:/opt/hermes/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

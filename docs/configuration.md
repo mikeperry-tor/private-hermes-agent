@@ -687,21 +687,42 @@ Never add `--volumes` (`-v`) during recovery.
 
 ## Backup scope
 
-A complete backup covers:
+With the stack stopped (`make down`), create a single archive with `make backup`:
+
+```sh
+make down
+make backup
+# Or write to a custom path outside the checkout:
+make backup BACKUP_FILE=/path/to/private-hermes-backup.tar.gz
+```
+
+`make backup` creates a `0700` `backups/` directory (Git-ignored) and writes a
+`0600` timestamped archive (`backups/<COMPOSE_PROJECT_NAME>-<UTC>.tar.gz`)
+containing:
 
 1. Root `.env` and `config/` (including `config/webapp/` and
    `config/x402_treazury/`).
-2. The `data/` directory tree (`data/executor/home/` and
-   `data/executor/workspace/`).
+2. The `data/executor/home/` and `data/executor/workspace/` directories (with
+   numeric ownership and Linux POSIX ACLs preserved).
 3. All seven persistent named volumes prefixed by `<COMPOSE_PROJECT_NAME>_`
    (default `private-hermes_`): `hermes-data`, `x402_treazury-data`,
    `ssh-agent`, `ssh-executor`, `x402_treazury-auth`, `tor-data` (including
    `onion-service/` key files), and `tailscale-data`.
-4. The Git commit hash of this repository so matching images and defaults can be
-   rebuilt.
+4. `manifest.json` recording the UTC timestamp, `COMPOSE_PROJECT_NAME`, and Git
+   commit hash so matching images and defaults can be rebuilt.
+
+Restore a stopped stack with `make restore` (selects the newest archive in
+`backups/`) or `make restore BACKUP_FILE=/path/to/archive.tar.gz`. `make restore`
+validates the archive and manifest before changing any live files or volumes,
+prints the manifest summary, and asks for confirmation. On a fresh checkout, run
+`make build` before `make restore`, then run `make up`.
 
 Back up the host sources listed in `CODE_EXECUTOR_BIND_MOUNTS` separately.
-Their files live outside the stack's `data/` directory and named volumes.
+Their files live outside the stack's `data/` directory and named volumes. Copy
+backup archives off-machine for disaster recovery; keeping backups only inside
+`backups/` protects against upgrades and configuration mistakes, not deleting
+the repository checkout. On WSL, `chmod 0600` on archives written to Windows
+NTFS paths under `/mnt/c/` depends on WSL's `metadata` mount option.
 
 Protect all of these artifacts as secrets: `.env` holds provider API keys and
 optional Tailscale keys, `tor-data` holds the onion identity private key,
