@@ -384,7 +384,13 @@ see
 
 ## Updates and Backups
 
-Update component images in place with:
+If your checkout predates `make backup`, run `make down` and follow its
+[manual backup instructions](docs/configuration.md#backup-scope) before
+`git pull`. Keep the entire `data/` tree, including the old service directories.
+Run `make up` after pulling to migrate them. Rolling back to that checkout
+requires the pre-upgrade backup.
+
+For releases with `make backup`, update in place with:
 
 ```bash
 make down

@@ -21,6 +21,7 @@ from storage import initialize as initialize_storage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from provisioning import initialize_setup, ensure_research_config_dir
+from backup import VOLUMES
 from deployment import compose_base, compose_files, engine, engine_command, inspect_launch, parse_launch, prepare_launch, remove_networks
 
 NETWORK_PREFIX = os.environ.get('NETWORK_PREFIX', '').strip() or '10.203'
@@ -92,8 +93,19 @@ def offline_tor_fixture():
                 os.environ['OFFLINE_TOR_TORRC'] = previous
 
 
+def require_empty_project(project):
+    # A temporary bind fixture does not protect an existing project's volumes.
+    volumes = subprocess.check_output([*engine_command(), 'volume', 'ls', '-q'], text=True)
+    containers = subprocess.check_output(
+        [*engine_command(), 'ps', '-aq', '--filter', f'label=com.docker.compose.project={project}'], text=True)
+    targets = {f'{project}_{name}' for name in (*VOLUMES, 'tor-x402_treazury')}
+    if containers.strip() or targets.intersection(volumes.splitlines()):
+        raise RuntimeError(f'Refusing to reuse test project {project!r} with existing containers or volumes.')
+
+
 @contextmanager
-def storage_fixture(root=None):
+def storage_fixture(root=None, *, project=None):
+    require_empty_project(project or COMPOSE[COMPOSE.index('-p') + 1])
     if root is None:
         root = Path(tempfile.mkdtemp(prefix='private-hermes-storage-'))
     else:

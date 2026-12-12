@@ -1,6 +1,7 @@
 """Persistent bind and volume layout; trusted init prepares ownership and migrates legacy dirs."""
 from datetime import datetime, timezone
 import fcntl
+import filecmp
 import os
 from pathlib import Path
 import shutil
@@ -91,19 +92,29 @@ def require_migrated_legacy(root, paths=None, *, action=None):
                        f'Run make up first to migrate persistent state{suffix}.')
 
 
-def _clear_directory(path):
-    for entry in os.scandir(path):
-        target = Path(entry.path)
-        if entry.is_dir(follow_symlinks=False):
-            shutil.rmtree(target)
-        else:
-            target.unlink()
+def _matches_copy(source, target):
+    if not os.path.lexists(source):
+        return False
+    left, right = source.lstat(), target.lstat()
+    if (left.st_mode, left.st_uid, left.st_gid) != (right.st_mode, right.st_uid, right.st_gid):
+        return False
+    if stat.S_ISLNK(left.st_mode):
+        return os.readlink(source) == os.readlink(target)
+    if stat.S_ISREG(left.st_mode):
+        return filecmp.cmp(source, target, shallow=False)
+    if stat.S_ISDIR(left.st_mode):
+        names = set(os.listdir(source))
+        return names == set(os.listdir(target)) and all(
+            _matches_copy(source / name, target / name) for name in names)
+    return False
 
 
-def _copy_tree_preserving_metadata(source, destination):
+def _copy_tree_preserving_metadata(source, destination, skip=()):
     """Copy a directory tree preserving numeric UID/GID, modes, symlinks, and mtimes."""
     dir_metadata = []
     for entry in os.scandir(source):
+        if entry.name in skip:
+            continue
         src = Path(entry.path)
         dst = destination / entry.name
         info = src.lstat()
@@ -158,7 +169,13 @@ def _archive_legacy_directory(root, legacy, relative):
 def migrate_legacy_directory(data_root, volume_root, relative):
     """Migrate a non-empty legacy data/<relative> directory into its named volume."""
     legacy = _inspect_legacy_path(data_root, relative)
+    volume_root = Path(volume_root)
+    directory(volume_root)
+    staging = volume_root / STAGING_NAME
     if legacy is None:
+        # A crash after archiving can leave only the empty staging directory.
+        if os.path.lexists(staging):
+            staging.rmdir()
         return False
     if not os.listdir(legacy):
         legacy.rmdir()
@@ -168,25 +185,29 @@ def migrate_legacy_directory(data_root, volume_root, relative):
             except OSError:
                 pass
         return False
-    volume_root = Path(volume_root)
-    directory(volume_root)
-    existing = os.listdir(volume_root)
+    existing = set(os.listdir(volume_root))
     if STAGING_NAME in existing:
-        # Prior migration was interrupted during copy or move; clear and retry.
-        _clear_directory(volume_root)
-        existing = []
-    if existing:
-        print(f'Warning: named volume for {relative} already contains data; '
-              f'preserving the named volume and leaving legacy data/{relative} untouched.',
-              file=sys.stderr)
-        return False
-    staging = volume_root / STAGING_NAME
-    staging.mkdir(mode=0o700)
-    _copy_tree_preserving_metadata(legacy, staging)
+        directory(staging)
+        existing.remove(STAGING_NAME)
+    # Promoted entries must match the original even on a retry. A staging
+    # directory alone never authorizes removing files from the volume.
+    if (os.path.lexists(legacy / STAGING_NAME)
+            or (existing and not staging.exists() and existing != set(os.listdir(legacy)))
+            or any(not _matches_copy(legacy / name, volume_root / name) for name in existing)):
+        raise RuntimeError(f'Conflicting data in data/{relative} and its named volume. '
+                           'Preserve both copies and resolve the conflict before running make up.')
+    # Keep the marker throughout cleanup so another interruption is retryable.
+    staging.mkdir(mode=0o700, exist_ok=True)
+    for entry in staging.iterdir():
+        if not entry.is_symlink() and entry.is_dir():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    _copy_tree_preserving_metadata(legacy, staging, existing)
     for entry in os.scandir(staging):
         os.replace(entry.path, volume_root / entry.name)
-    staging.rmdir()
     archived = _archive_legacy_directory(data_root, legacy, relative)
+    staging.rmdir()
     rel_archived = archived.relative_to(Path(data_root))
     print(f'Migrated legacy data/{relative} into its named volume; old files moved to '
           f'data/{rel_archived.as_posix()} (remove after verifying upgrade; on Linux, '

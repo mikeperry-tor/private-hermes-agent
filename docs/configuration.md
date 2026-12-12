@@ -633,8 +633,12 @@ ownership and [sets sharing ACLs](#shared-project-filesystem-permissions).
 Offline setup sets ownership and modes on service directories and volumes, and
 migrates any populated legacy `data/{ssh,tailscale,x402_treazury-auth,tor}`
 directories from earlier releases into their named volumes (moving the old
-copies under `data/.migrated/`). Restore backups with ownership and permissions
-intact.
+copies under `data/.migrated/`). Retry an interrupted migration with `make up`.
+If setup reports conflicting files, stop the stack with `make down` and preserve
+both copies. Compare the service identity with your pre-upgrade backup before
+moving any redundant legacy directory outside `data/`. If the volume contains
+the wrong identity, recover from the pre-upgrade backup before restarting.
+Neither backup nor restore proceeds while a populated legacy directory remains.
 
 - The `data/` parent directory has mode `0700`. Only offline `setup` and
   `setup-storage` mount the whole `data/` parent; runtime containers mount only
@@ -687,7 +691,13 @@ Never add `--volumes` (`-v`) during recovery.
 
 ## Backup scope
 
-With the stack stopped (`make down`), create a single archive with `make backup`:
+On releases without `make backup`, run `make down` and save the Git revision,
+`.env`, `config/`, the entire `data/` tree, and both project volumes
+(`hermes-data` and `x402_treazury-data`) before pulling the upgrade. Follow
+the [ownership and ACL rules](#consistent-backup-and-restore-rules) below.
+Keep this copy for rollback to the old bind layout.
+
+On releases with `make backup`, create a single archive while the stack is stopped.
 
 ```sh
 make down
@@ -711,11 +721,33 @@ containing:
 4. `manifest.json` recording the UTC timestamp, `COMPOSE_PROJECT_NAME`, and Git
    commit hash so matching images and defaults can be rebuilt.
 
+Keep archives outside `config/`, executor directories, and any host paths
+shared with the executor. Backup validates the archive before publishing it.
+Backup preserves symlinks to system interpreters in executor directories and
+Hermes plugin environments. Unsupported entries such as named pipes stop backup.
+
 Restore a stopped stack with `make restore` (selects the newest archive in
 `backups/`) or `make restore BACKUP_FILE=/path/to/archive.tar.gz`. `make restore`
 validates the archive and manifest before changing any live files or volumes,
-prints the manifest summary, and asks for confirmation. On a fresh checkout, run
-`make build` before `make restore`, then run `make up`.
+prints the manifest summary, and asks for confirmation. Verify the engine and
+target project. Restore replaces the included items in sequence. If it fails,
+keep the stack stopped, correct the error, and retry with the same archive.
+
+Restoring `config/` requires Python's `tarfile` extraction filters, available
+in Python 3.12 and newer and in patched releases of older versions.
+On a fresh Docker checkout, run `make build` before `make restore`, then run
+`make up`. For rootless Podman, select the engine before building or restoring.
+The checkout defaults to Docker until you configure it.
+
+```sh
+CONTAINER_ENGINE=podman make build
+CONTAINER_ENGINE=podman make restore BACKUP_FILE=/path/to/archive.tar.gz
+CONTAINER_ENGINE=podman make up
+```
+
+An exported engine or project name takes precedence over the archived `.env`.
+Keep the same overrides for subsequent commands. Restore stops before replacing
+state if the restored settings would switch engines.
 
 Back up the host sources listed in `CODE_EXECUTOR_BIND_MOUNTS` separately.
 Their files live outside the stack's `data/` directory and named volumes. Copy

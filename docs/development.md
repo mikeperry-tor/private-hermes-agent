@@ -125,7 +125,9 @@ ports that test overlays do not bind.
 
 Run tests against each engine by setting `CONTAINER_ENGINE=docker` or
 `CONTAINER_ENGINE=podman` (no `.env` edit needed). Tests always use isolated
-project volumes and temporary bind directories, never operator data.
+project volumes and temporary bind directories. Suites using the shared storage
+fixture refuse to start if containers or volumes already exist for their test
+project. Inspect any retained project before removing its resources.
 
 - **`make check`:** Validates Docker and Podman Compose models, `make help`,
   Python syntax, and unit tests without requiring initialized operator state
@@ -140,6 +142,16 @@ project volumes and temporary bind directories, never operator data.
   separation in the executor, Tor vs. Teep egress, blocked host, VM, RPC, and
   private targets, Streamable HTTP MCP with SSE, blocked unselected ports, and
   Tor outage behavior.
+- **`make backup-test`:** Checks an offline restore into a fresh checkout with
+  empty volumes, including interpreter symlinks and Linux access and default
+  ACLs on both executor directories.
+- **`python3 tests/backup_lifecycle.py prior.tar`:** Use
+  `git archive 726d156 -o prior.tar` to supply the previous bind layout. The
+  test starts that revision, upgrades the stopped checkout, and starts a fresh
+  restore using the same project and engine. It compares the deployment
+  settings, WebApp credentials, and both SSH keys. Run with Docker and with
+  `CONTAINER_ENGINE=podman` on Linux. It uses live Tor and defaults to network
+  prefix `10.207`.
 - **`python3 tests/multi_instance_smoke.py`:** Launches two isolated checkouts
   concurrently with distinct `COMPOSE_PROJECT_NAME`, `NETWORK_PREFIX`
   (`10.205` and `10.206`), and host ports. Verifies independent SSH execution,
@@ -261,6 +273,16 @@ Compose providers.
 | macOS 26.7.1 ARM64, Linux `7.0.14-linuxkit` VM | Docker Desktop 29.9.3 and Compose 5.7.0 | Named volumes for Hermes and wallet databases; Playwright 1.64.1 (Chromium 156.0.8078.4, Firefox 157.0, WebKit 27.2) |
 | Debian 13 ARM64, kernel `6.12.116+deb13-arm64` | Rootless Podman 5.4.2 (netavark, overlay) and official Docker Compose 5.7.1 | ext4 binds and named volumes; same Playwright browser matrix |
 
+### Storage upgrades and recovery
+
+The upgrade from `726d156` and fresh restore pass on macOS ARM64 with Docker
+Desktop 29.9.3 and on Debian 13 ARM64 with Docker 29.10.0 and rootless Podman
+5.4.2. All three use Compose 5.7.1. The
+[storage and backup checks](#core-unit-and-smoke-suites) cover migration
+retries, Linux ACLs, and startup after restore. The Linux upgrade check uses
+ext4 under the host user's home directory.
+This storage workflow has no WSL runtime coverage.
+
 ### Native Linux Docker checks
 
 On Debian 13 ARM64:
@@ -372,7 +394,7 @@ ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 
 | Check or contract | Docker Desktop ARM64 | Native Linux Docker ARM64 | Rootless Podman ARM64 |
 | --- | --- | --- | --- |
-| `make check` (308 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
+| `make check` (332 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
 | Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
 | `make hermes-ui-test` (TypeScript and 439 Vitest renderer tests across 22 files) | Passed | Covered by shared build | Covered by shared build |
 | `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |

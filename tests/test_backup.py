@@ -163,27 +163,107 @@ class BackupValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'not listed in manifest.json'):
                 backup.validate_archive(unlisted)
 
-    def test_resolve_restore_target_project_precedence(self):
-        manifest = {'compose_project_name': 'from-manifest'}
-        with patch.dict(os.environ, {'COMPOSE_PROJECT_NAME': 'from-shell'}, clear=False):
-            self.assertEqual(
-                backup.resolve_restore_target_project(manifest, b'COMPOSE_PROJECT_NAME=from-env\n'),
-                'from-shell',
-            )
-        env_without = {k: v for k, v in os.environ.items() if k != 'COMPOSE_PROJECT_NAME'}
-        with patch.dict(os.environ, env_without, clear=True):
-            self.assertEqual(
-                backup.resolve_restore_target_project(manifest, b'COMPOSE_PROJECT_NAME=from-env # inline comment\n'),
-                'from-env',
-            )
-            self.assertEqual(
-                backup.resolve_restore_target_project(manifest, b'WEBAPP_PORT=9120\n'),
-                backup.DEFAULT_PROJECT,
-            )
-            self.assertEqual(
-                backup.resolve_restore_target_project(manifest, None),
-                backup.DEFAULT_PROJECT,
-            )
+    def test_manifest_requires_explicit_presence_flags(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'invalid.tar.gz'
+            for flags, error in [({}, 'Incomplete item list'), ({'host/env': 'false'}, 'Invalid presence flag')]:
+                _make_outer_archive(path, {}, manifest={
+                    'format_version': 1, 'created_utc': '2026-12-12T00:00:00Z',
+                    'compose_project_name': 'test', 'items': flags,
+                })
+                with self.assertRaisesRegex(ValueError, error):
+                    backup.validate_archive(path)
+
+    def test_restore_requires_extraction_filters_before_replacing_state(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            archive = root / 'snapshot.tar.gz'
+            _make_outer_archive(archive, {'host/config.tar': _make_inner_tar([]),
+                                          'volumes/hermes-data.tar': _make_inner_tar([])})
+            with patch.object(backup, 'require_engine_executable'), \
+                    patch.object(backup, 'tarfile', wraps=tarfile) as old_tarfile, \
+                    patch.object(backup, '_run_archive_helper') as run:
+                del old_tarfile.tar_filter
+                with self.assertRaisesRegex(RuntimeError, 'extraction filters'):
+                    backup.restore_backup(root, str(archive), assume_yes=True)
+                run.assert_not_called()
+                self.assertFalse((root / 'data').exists())
+
+    def test_restore_uses_retained_settings_and_rejects_engine_change(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True), \
+                patch.object(backup, 'engine', return_value='docker'):
+            root = Path(folder)
+            (root / '.env').write_text('COMPOSE_PROJECT_NAME=retained\n')
+            self.assertEqual(backup.resolve_restore_target_project(root, None), 'retained')
+            self.assertEqual(backup.resolve_restore_target_project(root, b''), backup.DEFAULT_PROJECT)
+            custom = b'COMPOSE_PROJECT_NAME=from-env # inline comment\n'
+            self.assertEqual(backup.resolve_restore_target_project(root, custom), 'from-env')
+            podman = custom + b'CONTAINER_ENGINE=podman\n'
+            archive = root / 'restore.tar.gz'
+            _make_outer_archive(archive, {'host/env': podman})
+            with patch.object(backup, 'require_engine_executable'), patch.object(backup, '_run_archive_helper') as run:
+                with self.assertRaisesRegex(RuntimeError, 'CONTAINER_ENGINE=podman make restore'):
+                    backup.restore_backup(root, str(archive), assume_yes=True)
+                run.assert_not_called()
+            self.assertFalse((root / 'data').exists())
+            with patch.dict(os.environ, COMPOSE_PROJECT_NAME='from-shell', CONTAINER_ENGINE='docker'):
+                self.assertEqual(backup.resolve_restore_target_project(root, podman), 'from-shell')
+
+    def test_volume_listing_is_checked_and_exact(self):
+        with patch.object(backup.subprocess, 'check_output') as listing:
+            listing.return_value = 'other_tor-data\nproj_ssh-agent\nproj_hermes-data2\n'
+            self.assertEqual(backup._existing_volumes('proj'), {'ssh-agent'})
+            listing.side_effect = subprocess.CalledProcessError(1, ['volume', 'ls'])
+            with self.assertRaisesRegex(RuntimeError, 'Cannot list'):
+                backup._existing_volumes('proj')
+
+    def test_backup_never_publishes_an_unsupported_archive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'config').mkdir()
+            (root / 'config/link').symlink_to('/unsupported')
+            with patch.object(backup, 'require_engine_executable'), \
+                    patch.object(backup, '_require_no_containers'), \
+                    patch.object(backup, '_resolve_storage_compose', return_value=([], 'image')), \
+                    patch.object(backup, '_existing_volumes', return_value=set()), \
+                    patch.object(backup.shared_permissions, 'enabled', return_value=False):
+                with self.assertRaisesRegex(ValueError, 'absolute target'):
+                    backup.create_backup(root)
+            self.assertEqual(list((root / 'backups').iterdir()), [])
+
+    def test_archive_paths_cannot_overlap_replaced_trees(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ('config', 'data/executor/workspace', 'data/executor/home'):
+                tree = root / name
+                tree.mkdir(parents=True)
+                alias = root / tree.name
+                if alias != tree:
+                    alias.symlink_to(tree)
+                with self.assertRaisesRegex(ValueError, 'outside'):
+                    backup._resolve_backup_output(root, 'proj', str(alias / 'file.tar.gz'))
+                alternate = root / name.upper()
+                if alternate.exists() and alternate.samefile(tree):
+                    with self.assertRaisesRegex(ValueError, 'outside'):
+                        backup._resolve_backup_output(root, 'proj', str(alternate / 'file.tar.gz'))
+                (tree / 'file.tar.gz').touch()
+                with self.assertRaisesRegex(ValueError, 'outside'):
+                    backup._resolve_restore_input(root, str(alias / 'file.tar.gz'))
+
+    def test_executor_interpreter_link_is_inert_in_either_archive_order(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / 'python.tar.gz'
+            link = tarfile.TarInfo('.venv/bin/python')
+            link.type = tarfile.SYMTYPE
+            link.linkname = '/usr/bin/python3'
+            key = 'executor/workspace.tar'
+            _make_outer_archive(archive, {key: _make_inner_tar([(link, None)])})
+            backup.validate_archive(archive)
+            entries = [(link, None), (tarfile.TarInfo('.venv/bin/python/file'), b'x')]
+            for order in (entries, entries[::-1]):
+                _make_outer_archive(archive, {key: _make_inner_tar(order)})
+                with self.assertRaisesRegex(ValueError, 'symlink parent'):
+                    backup.validate_archive(archive)
 
     def test_backup_refuses_unmigrated_legacy_directory_and_running_containers(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -193,6 +273,8 @@ class BackupValidationTests(unittest.TestCase):
             with patch.object(backup, 'require_engine_executable'):
                 with self.assertRaisesRegex(RuntimeError, 'Legacy data/tor/ has not been migrated'):
                     backup.create_backup(root)
+                with self.assertRaisesRegex(RuntimeError, 'Legacy data/tor/ has not been migrated'):
+                    backup.restore_backup(root, assume_yes=True)
 
             (root / 'data/tor/state').unlink()
             (root / 'data/tor').rmdir()
@@ -228,6 +310,22 @@ class BackupValidationTests(unittest.TestCase):
                 patch.object(backup, 'engine_image_available', side_effect=lambda img: img == 'private-hermes-agent:local'):
             _, image = backup._resolve_storage_compose('custom', allow_default_image_fallback=True)
             self.assertEqual(image, 'private-hermes-agent:local')
+
+    def test_restore_refuses_containers_in_current_or_target_project(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True), \
+                patch.object(backup, 'require_engine_executable'), patch.object(backup, 'engine', return_value='docker'):
+            root = Path(folder)
+            (root / '.env').write_text('COMPOSE_PROJECT_NAME=current\n')
+            archive = root / 'saved.tar.gz'
+            _make_outer_archive(archive, {'host/env': b'COMPOSE_PROJECT_NAME=target\n'})
+            for project in ('current', 'target'):
+                with self.subTest(project=project), patch.object(backup.subprocess, 'check_output') as command:
+                    command.side_effect = lambda args, **kw: (
+                        'container' if f'label=com.docker.compose.project={project}' in args else '')
+                    with self.assertRaisesRegex(RuntimeError, f"project '{project}'.*make down"):
+                        backup.restore_backup(root, str(archive), assume_yes=True)
+                    self.assertEqual((root / '.env').read_text(), 'COMPOSE_PROJECT_NAME=current\n')
+                    self.assertFalse((root / 'data').exists())
 
     def test_restore_refuses_non_interactive_without_yes(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -285,7 +285,7 @@ os.chown(legacy / 'x402_treazury-auth/token', 10003, 10003)
 (legacy / 'x402_treazury-auth/token').chmod(0o600)
 # Simulate an interrupted mid-move migration on ssh/agent.
 (internal / 'ssh/agent/.private-hermes-migration-staging').mkdir(mode=0o700)
-(internal / 'ssh/agent/stale-half-moved').write_text('stale')
+shutil.copy2(legacy / 'ssh/agent/id_ed25519', internal / 'ssh/agent/id_ed25519')
 """)
             smoke.initialize_setup(smoke.COMPOSE)
             assert identities() == original_identities
@@ -297,7 +297,7 @@ import stat
 internal = Path('/var/lib/private-hermes')
 legacy = Path('/persistent-data')
 assert not (internal / 'ssh/agent/.private-hermes-migration-staging').exists()
-assert not (internal / 'ssh/agent/stale-half-moved').exists()
+assert (internal / 'ssh/agent/id_ed25519').is_file()
 onion = internal / 'tor/onion-service/hostname'
 assert onion.read_text() == 'legacy-onion-marker\\n'
 assert (onion.stat().st_uid, onion.stat().st_gid) == (101, 102)

@@ -8,6 +8,22 @@ import smoke
 
 
 class FixtureCleanupTests(unittest.TestCase):
+    def test_existing_project_is_refused_before_creating_or_cleaning_a_fixture(self):
+        for volumes, containers in [('project_ssh-agent\n', ''), ('', 'existing\n')]:
+            with self.subTest(volumes=volumes), \
+                    patch.object(smoke.subprocess, 'check_output', side_effect=[volumes, containers]), \
+                    patch.object(smoke, 'initialize_storage') as create, \
+                    patch.object(smoke, 'remove_storage_fixture') as remove:
+                with self.assertRaisesRegex(RuntimeError, 'Refusing to reuse'):
+                    with smoke.storage_fixture(project='project'):
+                        self.fail('entered fixture with existing state')
+                create.assert_not_called()
+                remove.assert_not_called()
+
+    def test_unmounted_volume_with_same_prefix_does_not_block_tests(self):
+        with patch.object(smoke.subprocess, 'check_output', side_effect=['project_unrelated\n', '']):
+            smoke.require_empty_project('project')
+
     def test_cleanup_failure_is_visible_without_masking_original_failure(self):
         for check in (True, False):
             result = subprocess.CompletedProcess([], 1, 'cleanup stdout', 'cleanup stderr')

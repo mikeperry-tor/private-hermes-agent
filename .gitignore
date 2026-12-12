@@ -4,6 +4,10 @@
 /.executor-projects-*/
 /data/
 /backups/
+.backup-tmp-*
+/.restore-tmp-*
+/.config-restore-staging-*/
+/.config-restore-previous-*/
 __pycache__/
 reference_repos/
 /upstream_work/

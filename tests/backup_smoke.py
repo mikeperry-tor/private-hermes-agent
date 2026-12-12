@@ -16,25 +16,23 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 sys.path.insert(0, str(ROOT / 'tests'))
 from deployment import engine_command  # noqa: E402
 import smoke  # noqa: E402
+import shared_permissions  # noqa: E402
+from backup import VOLUMES  # noqa: E402
 
-PROJECT = 'private-hermes-backup-test'
-IMAGE_PREFIX = os.environ.get('IMAGE_PREFIX', '').strip() or PROJECT
+PROJECT = 'private-hermes-backup-' + secrets.token_hex(8)
+IMAGE_PREFIX = os.environ.get('IMAGE_PREFIX', '').strip() or 'private-hermes-test'
 
 
 def _copy_checkout(destination):
     for name in ('components', 'scripts'):
-        shutil.copytree(ROOT / name, destination / name, ignore=shutil.ignore_patterns('__pycache__'))
-    for name in [p.name for p in ROOT.glob('compose*.yaml')] + ['Makefile', '.env.example', '.gitignore']:
+        shutil.copytree(ROOT / name, destination / name, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__'))
+    for name in [p.name for p in ROOT.glob('compose*.yaml')] + ['Makefile', '.env.example', '.gitignore', '.dockerignore']:
         shutil.copy2(ROOT / name, destination / name)
 
 
-def _remove_project_volumes(project):
-    volumes = subprocess.check_output(
-        [*engine_command(), 'volume', 'ls', '-q', '--filter', f'label=com.docker.compose.project={project}'],
-        text=True,
-    ).splitlines()
-    if volumes:
-        subprocess.run([*engine_command(), 'volume', 'rm', '-f', *volumes], check=False, capture_output=True)
+def _project_volumes():
+    names = subprocess.check_output([*engine_command(), 'volume', 'ls', '-q'], text=True).splitlines()
+    return sorted(name for name in names if name.startswith(PROJECT + '_'))
 
 
 def _run_checkout(checkout, args, *, env, check=True):
@@ -56,6 +54,9 @@ def main():
         env = {
             **os.environ,
             'IMAGE_PREFIX': IMAGE_PREFIX,
+            'COMPOSE_ENV_FILES': '',
+            'CONTAINER_ENGINE': smoke.engine(),
+            'BACKUP_FILE': '',
             'NETWORK_PREFIX': os.environ.get('NETWORK_PREFIX', '10.203'),
         }
         env.pop('COMPOSE_PROJECT_NAME', None)
@@ -63,8 +64,10 @@ def main():
             (ROOT / '.env.example').read_text()
             + f'\nCOMPOSE_PROJECT_NAME={PROJECT}\nWEBAPP_PORT=19125\n'
         )
+        if _project_volumes():
+            raise RuntimeError('Refusing to reuse an existing test project.')
+        acls = shared_permissions.enabled()
         try:
-            _remove_project_volumes(PROJECT)
             _run_checkout(source_checkout, [sys.executable, 'scripts/init-config.py', '--host-only'], env=env)
             # Run offline setup and seed representative state across all 7 named
             # volumes and executor bind directories.
@@ -76,7 +79,7 @@ def main():
                 compose += ['-f', 'compose.podman.yaml']
             _run_checkout(source_checkout, [*compose, 'run', '--rm', '-T', '--no-deps', 'setup', 'init'], env=env)
             seed_script = f"""
-import os, sqlite3
+import os, sqlite3, subprocess, sys
 from pathlib import Path
 
 marker = {marker!r}
@@ -86,6 +89,9 @@ with sqlite3.connect('/opt/data/backup-check.sqlite') as db:
     db.execute('INSERT INTO proof VALUES(?)', (marker,))
     db.commit()
 Path('/opt/data/backup-link').symlink_to('backup-check.sqlite')
+python = Path('/opt/data/installs/fixture/venv/bin/python')
+python.parent.mkdir(parents=True)
+python.symlink_to('/opt/hermes/.venv/bin/python')
 Path('/var/lib/x402/wallet.key').write_text('wallet-' + marker)
 os.chown('/var/lib/x402/wallet.key', 10003, 10003)
 os.chmod('/var/lib/x402/wallet.key', 0o600)
@@ -107,6 +113,15 @@ os.chown(ws / 'work.txt', 10000, 10000)
 home = Path('/persistent-data/executor/home')
 (home / '.profile-marker').write_text('home-' + marker)
 os.chown(home / '.profile-marker', 10000, 10000)
+subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(ws / '.venv')], check=True)
+assert any(p.is_symlink() and os.path.isabs(os.readlink(p)) for p in (ws / '.venv/bin').glob('python*'))
+if {acls!r}:
+    from struct import pack
+    acl = pack('<I', 2) + b''.join(pack('<HHI', *entry) for entry in (
+        (1, 7, 0xffffffff), (2, 5, 10001), (4, 5, 0xffffffff), (16, 5, 0xffffffff), (32, 0, 0xffffffff)))
+    for path in (home, ws):
+        for kind in ('access', 'default'):
+            os.setxattr(path, 'system.posix_acl_' + kind, acl)
 """
             _run_checkout(source_checkout, [
                 *compose, 'run', '--rm', '-T', '--no-deps',
@@ -132,7 +147,7 @@ os.chown(home / '.profile-marker', 10000, 10000)
                 _run_checkout(source_checkout, [*engine_command(), 'rm', '-f', cid], env=env, check=False)
 
             # Take default backup into backups/ and verify permissions.
-            created = _run_checkout(source_checkout, [sys.executable, 'scripts/backup.py', 'backup'], env=env)
+            created = _run_checkout(source_checkout, ['make', 'backup'], env=env)
             backups_dir = source_checkout / 'backups'
             assert stat.S_IMODE(backups_dir.stat().st_mode) == 0o700
             archives = list(backups_dir.glob('*.tar.gz'))
@@ -157,7 +172,10 @@ os.chown(home / '.profile-marker', 10000, 10000)
             # Wipe all named volumes, then restore into a completely fresh checkout
             # (no .env, no config/, no data/) verifying custom COMPOSE_PROJECT_NAME
             # resolution from the restored .env.
-            _remove_project_volumes(PROJECT)
+            volumes = _project_volumes()
+            assert set(volumes) >= {f'{PROJECT}_{name}' for name in VOLUMES}, volumes
+            subprocess.run([*engine_command(), 'volume', 'rm', *volumes], check=True, capture_output=True)
+            assert not _project_volumes()
             _run_checkout(
                 fresh_checkout,
                 [sys.executable, 'scripts/backup.py', 'restore', str(archive), '--yes'],
@@ -174,6 +192,7 @@ marker = {marker!r}
 with sqlite3.connect('/opt/data/backup-check.sqlite') as db:
     assert db.execute('SELECT value FROM proof').fetchall() == [(marker,)]
 assert os.readlink('/opt/data/backup-link') == 'backup-check.sqlite'
+assert os.readlink('/opt/data/installs/fixture/venv/bin/python') == '/opt/hermes/.venv/bin/python'
 wkey = Path('/var/lib/x402/wallet.key')
 assert wkey.read_text() == 'wallet-' + marker
 assert (wkey.stat().st_uid, wkey.stat().st_gid) == (10003, 10003)
@@ -194,6 +213,13 @@ assert (ws / 'work.txt').stat().st_uid == 10000
 home = Path('/persistent-data/executor/home')
 assert (home / '.profile-marker').read_text() == 'home-' + marker
 assert (home / '.profile-marker').stat().st_uid == 10000
+assert any(p.is_symlink() and os.path.isabs(os.readlink(p)) for p in (ws / '.venv/bin').glob('python*'))
+if {acls!r}:
+    from struct import iter_unpack
+    for path in (home, ws):
+        for kind in ('access', 'default'):
+            acl = os.getxattr(path, 'system.posix_acl_' + kind)
+            assert (2, 5, 10001) in list(iter_unpack('<HHI', acl[4:]))
 """
             _run_checkout(fresh_checkout, [
                 *compose, 'run', '--rm', '-T', '--no-deps',
@@ -216,17 +242,10 @@ assert (home / '.profile-marker').stat().st_uid == 10000
                                    cwd=checkout, env=env, check=False, capture_output=True)
                 data_dir = checkout / 'data'
                 if data_dir.is_dir():
-                    # Remove container-owned (UID 10000) files inside data/ so
-                    # TemporaryDirectory cleanup succeeds on Linux Docker/Podman.
-                    subprocess.run(
-                        [*engine_command(), 'run', '--rm', '--network', 'none', '--user', '0:0',
-                         '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE', '--cap-add', 'FOWNER',
-                         '--mount', f'type=bind,source={data_dir},target=/cleanup',
-                         '--entrypoint', '/opt/hermes/.venv/bin/python', f'{IMAGE_PREFIX}-agent:local',
-                         '-c', 'import os, shutil; [shutil.rmtree(e.path) if e.is_dir(follow_symlinks=False) else os.unlink(e.path) for e in os.scandir("/cleanup")]'],
-                        check=False, capture_output=True,
-                    )
-            _remove_project_volumes(PROJECT)
+                    smoke.remove_storage_fixture(data_dir, marker, image=f'{IMAGE_PREFIX}-agent:local')
+            remaining = _project_volumes()
+            if remaining:
+                subprocess.run([*engine_command(), 'volume', 'rm', *remaining], check=True)
 
 
 if __name__ == '__main__':

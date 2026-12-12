@@ -1,5 +1,4 @@
 """Storage initialization, legacy migration, and mount boundaries for persistent data."""
-import io
 import json
 import os
 from pathlib import Path
@@ -151,12 +150,18 @@ class PersistentStorageTests(unittest.TestCase):
             (auth_legacy / 'token').write_text('secret-token\n')
             (auth_vol / STAGING_NAME).mkdir()
             (auth_vol / STAGING_NAME / 'partial').write_text('incomplete')
-            (auth_vol / 'stale-partial').write_text('half-moved')
+            (auth_vol / 'token').write_text('secret-token\n')
+            (auth_legacy / 'second').write_text('remaining')
+            with patch('storage.os.unlink', side_effect=InterruptedError):
+                with self.assertRaises(InterruptedError):
+                    migrate_legacy_directory(data_root, auth_vol, 'x402_treazury-auth')
+            self.assertTrue((auth_vol / STAGING_NAME).is_dir())
             with patch('storage.os.chown'), patch('storage.os.lchown'):
                 self.assertTrue(migrate_legacy_directory(data_root, auth_vol, 'x402_treazury-auth'))
+            self.assertEqual((auth_vol / 'second').read_text(), 'remaining')
             self.assertEqual((auth_vol / 'token').read_text(), 'secret-token\n')
             self.assertFalse((auth_vol / STAGING_NAME).exists())
-            self.assertFalse((auth_vol / 'stale-partial').exists())
+            self.assertFalse(auth_legacy.exists())
 
             # Non-empty volume without staging preserves existing volume and leaves legacy untouched.
             ts_legacy = data_root / 'tailscale'
@@ -165,12 +170,41 @@ class PersistentStorageTests(unittest.TestCase):
             ts_vol.mkdir()
             (ts_legacy / 'tailscaled.state').write_text('old-state')
             (ts_vol / 'tailscaled.state').write_text('current-state')
-            stderr = io.StringIO()
-            with patch('sys.stderr', stderr):
-                self.assertFalse(migrate_legacy_directory(data_root, ts_vol, 'tailscale'))
+            for retry in (False, True):
+                if retry:
+                    (ts_vol / STAGING_NAME).mkdir()
+                with self.assertRaisesRegex(RuntimeError, 'Conflicting data'):
+                    migrate_legacy_directory(data_root, ts_vol, 'tailscale')
             self.assertEqual((ts_vol / 'tailscaled.state').read_text(), 'current-state')
             self.assertEqual((ts_legacy / 'tailscaled.state').read_text(), 'old-state')
-            self.assertIn('already contains data', stderr.getvalue())
+
+    def test_retry_across_legacy_archive_rename(self):
+        for after in (False, True):
+            with self.subTest(after=after), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                legacy = root / 'tor'
+                volume = root / 'volume'
+                volume.mkdir()
+                (legacy / 'onion').mkdir(parents=True)
+                (legacy / 'onion/key').write_bytes(b'identity')
+                rename = os.replace
+
+                def interrupt(src, dst):
+                    if src == legacy:
+                        if after:
+                            rename(src, dst)
+                        raise InterruptedError()
+                    rename(src, dst)
+
+                with patch('storage.os.replace', side_effect=interrupt), patch('storage.os.chown'):
+                    with self.assertRaises(InterruptedError):
+                        migrate_legacy_directory(root, volume, 'tor')
+                migrate_legacy_directory(root, volume, 'tor')
+                self.assertFalse(legacy.exists())
+                self.assertFalse((volume / STAGING_NAME).exists())
+                for path in (volume, root / MIGRATED_DIR / 'tor'):
+                    self.assertEqual((path / 'onion/key').read_bytes(), b'identity')
+
 
     def test_onion_address_refuses_unmigrated_legacy_tor_directory(self):
         with tempfile.TemporaryDirectory() as folder:

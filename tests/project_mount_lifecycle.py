@@ -197,11 +197,12 @@ def managed_probe(scratch, backend, variant, prior, browser, reuse_current=False
         return stack(*command)
 
     def identities():
+        # Moving keys from binds to named volumes changes their inode numbers.
         agent = stack('exec', '-T', '--user', '10000:10000', 'hermes',
-                      'stat', '-c', '%i %u %g', '/run/agent-ssh/id_ed25519')
-        executor = stack('exec', '-T', 'executor', 'stat', '-c', '%i %u %g',
-                         '/run/executor-auth/ssh_host_ed25519_key', '/home/runner', '/workspace')
-        return agent, executor
+                      'sha256sum', '/run/agent-ssh/id_ed25519')
+        executor = stack('exec', '-T', 'executor', 'sha256sum', '/run/executor-auth/ssh_host_ed25519_key')
+        binds = stack('exec', '-T', 'executor', 'stat', '-c', '%i %u %g', '/home/runner', '/workspace')
+        return agent, executor, binds
 
     def start_inference():
         script = (checkout / 'tests/fixtures/webapp-inference.py').read_text()
