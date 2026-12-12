@@ -11,7 +11,8 @@ import threading
 import zlib
 from playwright.sync_api import Error, sync_playwright
 from browser_proxy import Observer, tunnels
-from browser_readiness import wait_for_chat_text
+from browser_readiness import (wait_for_chat_ready, wait_for_chat_text,
+                               wait_for_gateway_ready, watch_gateway_ready)
 
 password_path, mode = Path(sys.argv[1]), sys.argv[2]
 PASSWORD = password_path.read_text()
@@ -161,6 +162,7 @@ try:
                     context = browser.new_context(ignore_https_errors=True,
                         proxy={'server': f'http://127.0.0.1:{observer.server_port}', 'bypass': '127.0.0.1,localhost'})
                     page = context.new_page()
+                    gateway_frames = watch_gateway_ready(page)
                     login(page, origin)
                     if origin == PUBLIC and engine != 'chromium':
                         # Browser-specific secure navigation/auth transport check;
@@ -169,6 +171,8 @@ try:
                         context.close()
                         print(f'PASS: {engine} HTTPS navigation and authenticated API', flush=True)
                         continue
+                    wait_for_gateway_ready(page, gateway_frames, timeout_ms=30000)
+                    wait_for_chat_ready(page, timeout_ms=30000)
                     value = fetch(page, '/api/private-content/policy')
                     assert value['status'] == 200 and value['body']['mode'] == mode, value
                     for grant in value['body']['origins']:
@@ -192,10 +196,6 @@ try:
                     page.goto(origin + '/#/private-content-qualification')
                     wait_for_chat_text(page, 'Private content qualification message.', timeout_ms=30000)
                     page.locator('[data-slot="aui_markdown-image"]').first.wait_for(timeout=30000)
-                    page.wait_for_function("""() => {
-                      const overlay = document.querySelector('[data-glass-opaque][class*="z-(--z-connecting)"]');
-                      return !overlay || getComputedStyle(overlay).pointerEvents === 'none';
-                    }""", timeout=30000)
                     page.wait_for_timeout(1500)
                     if mode != 'browser_native':
                         assert len(requests) == begin and len(connections) == begin_connections, (engine,origin,mode,requests[begin:])

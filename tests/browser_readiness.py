@@ -64,9 +64,18 @@ def _dismiss_overlay(page, state, last_escape):
     if state['skipBtn']:
         skip = page.get_by_role('button', name='Continue without setup', exact=True)
         if skip.is_visible():
-            skip.click()
+            try:
+                skip.click(timeout=2000)
+            except Exception:
+                pass
             return True, last_escape
     if (state['splashAttr'] or state['routeCovered']) and time.monotonic() - last_escape >= 0.5:
+        page.evaluate("""() => {
+            const splash = document.querySelector('[data-slot="discovery-splash"]');
+            if (splash && typeof splash.focus === 'function') {
+                splash.focus({ preventScroll: true });
+            }
+        }""")
         page.keyboard.press('Escape')
         return True, time.monotonic()
     return False, last_escape
@@ -87,7 +96,7 @@ def wait_for_chat_ready(page, timeout_ms=30000):
             and not state['overlayBlocking']
         ):
             return page.locator('[data-slot="composer-rich-input"]').first
-        time.sleep(0.15)
+        page.wait_for_timeout(150)
     raise TimeoutError(f'Timed out waiting for Hermes WebApp composer readiness: {last_state}')
 
 
@@ -96,15 +105,42 @@ def wait_for_chat_text(page, text, timeout_ms=30000, *, exact=False):
     deadline = time.monotonic() + timeout_ms / 1000.0
     last_escape = 0.0
     last_state = None
-    locator = page.get_by_text(text, exact=exact).first
+    matches = page.get_by_text(text, exact=exact)
     while time.monotonic() < deadline:
-        if locator.is_visible():
-            return locator
+        for index in range(matches.count()):
+            candidate = matches.nth(index)
+            if candidate.is_visible():
+                return candidate
         state = _read_shell_state(page)
         last_state = state
         _, last_escape = _dismiss_overlay(page, state, last_escape)
-        time.sleep(0.15)
-    attached = page.get_by_text(text, exact=exact).count()
+        page.wait_for_timeout(150)
+    attached = matches.count()
+    hidden_info = None
+    if attached:
+        try:
+            hidden_info = matches.first.evaluate("""el => {
+                const chain = [];
+                let cur = el;
+                while (cur && cur.nodeType === 1) {
+                    const cs = getComputedStyle(cur);
+                    const r = cur.getBoundingClientRect();
+                    if (cs.display === 'none' || cs.visibility !== 'visible' || cs.contentVisibility === 'hidden'
+                        || cs.opacity === '0' || r.width === 0 || r.height === 0 || cur === el) {
+                        chain.push({
+                            tag: cur.tagName,
+                            slot: cur.getAttribute('data-slot'),
+                            cls: (cur.className || '').toString().slice(0, 60),
+                            display: cs.display, vis: cs.visibility, cv: cs.contentVisibility,
+                            op: cs.opacity, w: Math.round(r.width), h: Math.round(r.height),
+                        });
+                    }
+                    cur = cur.parentElement;
+                }
+                return chain;
+            }""")
+        except Exception as err:
+            hidden_info = str(err)
     raise TimeoutError(
-        f'Timed out waiting for visible chat text {text!r} (matched={attached}, shell={last_state})'
+        f'Timed out waiting for visible chat text {text!r} (matched={attached}, shell={last_state}, chain={hidden_info})'
     )
