@@ -74,7 +74,7 @@ Offline maintenance jobs use minimal mounts and have no network access (except
 | --- | --- |
 | `setup` | Full stack provisioning. Shares `<COMPOSE_PROJECT_NAME>-agent:local` with read-only root, no network, and `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Mounts persistent directories, `hermes-data`, `x402_treazury-data`, and the five internal service named volumes (`ssh-agent`, `ssh-executor`, `x402_treazury-auth`, `tor-data`, and `tailscale-data`) for ownership, lock checks, and legacy bind migration, without running the wallet CLI. |
 | `hermes-config` | Runs the Hermes configuration CLI as UID/GID 10000 with only `hermes-data` mounted and no startup validation. Repairs incompatible settings without touching webapp credentials, executor paths, or wallet state. |
-| `setup-storage` | Prepares storage outside the executor workspace and runs named-volume filesystem lock probes. |
+| `setup-storage` | Prepares storage outside the executor workspace, runs named-volume filesystem lock probes, and provides the offline container helper (with `FSETID` alongside `CHOWN`, `FOWNER`, and `DAC_OVERRIDE`) used by `make backup` and `make restore`. |
 | `mcp-config` | Publishes the MCP bearer token and Hermes registrations using `hermes-data` and `x402_treazury-auth` (no webapp credentials, wallet, or host `data/` mounts). Disconnection runs as UID 10000 via `hermes-config` so missing auth paths never block removal. |
 | `x402_treazury-inspect` | Reads wallet state using only `x402_treazury-data` (no serving policy bind mount). |
 | `x402_treazury-admin` | Runs offline, policy-aware treasury administration (`config show`, `wallet preview`, `wallet rename`). |

@@ -108,6 +108,13 @@ class BackupValidationTests(unittest.TestCase):
         esc_lnk.linkname = '../outside'
         cases.append(('hardlink escapes root', [(esc_lnk, None)]))
 
+        chain_sym = tarfile.TarInfo('a/b')
+        chain_sym.type = tarfile.SYMTYPE
+        chain_sym.linkname = '..'
+        chain_child = tarfile.TarInfo('a/b/c')
+        chain_child.type = tarfile.REGTYPE
+        cases.append(('traverses a symlink parent', [(chain_sym, None), (chain_child, b'x')]))
+
         with tempfile.TemporaryDirectory() as folder:
             for pattern, entries in cases:
                 archive = Path(folder) / f'{pattern.replace(" ", "_")}.tar.gz'
@@ -115,6 +122,29 @@ class BackupValidationTests(unittest.TestCase):
                 _make_outer_archive(archive, {'volumes/hermes-data.tar': inner})
                 with self.assertRaisesRegex(ValueError, pattern):
                     backup.validate_archive(archive)
+
+    def test_corrupt_outer_non_dict_manifest_and_unlisted_member_are_rejected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            corrupt = Path(folder) / 'corrupt.tar.gz'
+            corrupt.write_bytes(b'not a gzip archive')
+            with self.assertRaisesRegex(ValueError, 'Corrupt backup archive'):
+                backup.validate_archive(corrupt)
+
+            non_dict = Path(folder) / 'list-manifest.tar.gz'
+            _make_outer_archive(non_dict, {}, manifest=['not', 'a', 'dict'])
+            with self.assertRaisesRegex(ValueError, 'must be a JSON object'):
+                backup.validate_archive(non_dict)
+
+            unlisted = Path(folder) / 'unlisted.tar.gz'
+            manifest = {
+                'format_version': backup.FORMAT_VERSION,
+                'created_utc': '2026-12-12T00:00:00Z',
+                'compose_project_name': 'private-hermes',
+                'items': {},
+            }
+            _make_outer_archive(unlisted, {'host/env': b'WEBAPP_PORT=9120\n'}, manifest=manifest)
+            with self.assertRaisesRegex(ValueError, 'not listed in manifest.json'):
+                backup.validate_archive(unlisted)
 
     def test_resolve_restore_target_project_precedence(self):
         manifest = {'compose_project_name': 'from-manifest'}
@@ -126,7 +156,7 @@ class BackupValidationTests(unittest.TestCase):
         env_without = {k: v for k, v in os.environ.items() if k != 'COMPOSE_PROJECT_NAME'}
         with patch.dict(os.environ, env_without, clear=True):
             self.assertEqual(
-                backup.resolve_restore_target_project(manifest, b'COMPOSE_PROJECT_NAME=from-env\n'),
+                backup.resolve_restore_target_project(manifest, b'COMPOSE_PROJECT_NAME=from-env # inline comment\n'),
                 'from-env',
             )
             self.assertEqual(

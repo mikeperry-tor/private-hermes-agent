@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Back up and restore a stopped Private Hermes stack."""
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import io
 import json
@@ -8,7 +9,6 @@ import os
 from pathlib import Path, PurePosixPath
 import posixpath
 import shutil
-import stat
 import subprocess
 import sys
 import tarfile
@@ -16,8 +16,9 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'components/provisioning'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from deployment import (ROOT, check_bind_sources, engine, engine_command,
-                        engine_image_available, maintenance_compose,
+from deployment import (ROOT, check_bind_sources, configured_env_value, engine,
+                        engine_command, engine_image_available,
+                        maintenance_compose, parse_stream,
                         require_engine_executable)
 from project_mounts import mount_override
 import shared_permissions
@@ -50,34 +51,16 @@ ALLOWED_OUTER_MEMBERS = frozenset({
 
 def _parse_dotenv_project(text):
     value = None
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith('#'):
-            continue
-        if line.startswith('export '):
-            line = line[7:].strip()
-        if '=' not in line:
-            continue
-        key, val = line.split('=', 1)
-        if key.strip() != 'COMPOSE_PROJECT_NAME':
-            continue
-        val = val.strip()
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-            val = val[1:-1]
-        value = val.strip()
+    for binding in parse_stream(io.StringIO(text)):
+        if binding.key == 'COMPOSE_PROJECT_NAME' and binding.value is not None:
+            value = binding.value.strip()
     return value or None
 
 
 def _current_project_name(root):
-    env_override = os.environ.get('COMPOSE_PROJECT_NAME', '').strip()
-    if env_override:
-        return env_override
-    env_file = Path(root) / '.env'
-    if env_file.is_file():
-        saved = _parse_dotenv_project(env_file.read_text())
-        if saved:
-            return saved
-    return DEFAULT_PROJECT
+    root = Path(root)
+    path = None if root.resolve() == ROOT.resolve() else root / '.env'
+    return configured_env_value('COMPOSE_PROJECT_NAME', DEFAULT_PROJECT, path=path).strip() or DEFAULT_PROJECT
 
 
 def _git_metadata(root):
@@ -131,25 +114,17 @@ def _volume_exists(project, volume_name):
 
 
 def _run_archive_helper(command, helper_args, *, stdin_file=None, stdout_file=None, host_userns=False):
-    if host_userns and engine() == 'podman':
-        override_ctx = mount_override({'services': {'setup-storage': {'userns_mode': 'host'}}}, ROOT)
-    else:
-        override_ctx = None
-    if override_ctx is not None:
-        with override_ctx as override_path:
-            launch = [*command, '-f', str(override_path)]
-            action = ['run', '--rm', '-T', '--no-deps', '--pull', 'never',
-                      '--entrypoint', '/opt/hermes/.venv/bin/python',
-                      'setup-storage', '/opt/private-hermes/provisioning/archive.py', *helper_args]
-            check_bind_sources(launch, action)
-            result = subprocess.run([*launch, *action], cwd=ROOT, stdin=stdin_file,
-                                    stdout=stdout_file, stderr=subprocess.PIPE)
-    else:
+    override_ctx = (
+        mount_override({'services': {'setup-storage': {'userns_mode': 'host'}}}, ROOT)
+        if host_userns and engine() == 'podman' else nullcontext(None)
+    )
+    with override_ctx as override_path:
+        launch = [*command, '-f', str(override_path)] if override_path is not None else command
         action = ['run', '--rm', '-T', '--no-deps', '--pull', 'never',
                   '--entrypoint', '/opt/hermes/.venv/bin/python',
                   'setup-storage', '/opt/private-hermes/provisioning/archive.py', *helper_args]
-        check_bind_sources(command, action)
-        result = subprocess.run([*command, *action], cwd=ROOT, stdin=stdin_file,
+        check_bind_sources(launch, action)
+        result = subprocess.run([*launch, *action], cwd=ROOT, stdin=stdin_file,
                                 stdout=stdout_file, stderr=subprocess.PIPE)
     if result.returncode:
         message = result.stderr.decode(errors='replace').strip()
@@ -203,7 +178,7 @@ def _resolve_restore_input(root, explicit=None):
     return archives[0]
 
 
-def _validate_inner_tar_member(member):
+def _validate_inner_tar_member(member, seen_symlinks=None):
     name = member.name
     if not name:
         raise ValueError('Inner archive contains an empty member name.')
@@ -212,16 +187,25 @@ def _validate_inner_tar_member(member):
     parts = PurePosixPath(name).parts
     if '..' in parts:
         raise ValueError(f'Inner archive member traverses outside root: {name}')
-    if member.isdev() or member.isfifo():
+    if not (member.isreg() or member.isdir() or member.issym() or member.islnk()):
         raise ValueError(f'Inner archive contains disallowed special file: {name}')
+    normalized = posixpath.normpath(name)
+    if seen_symlinks is not None:
+        parent = posixpath.dirname(normalized)
+        while parent and parent not in ('.', '/'):
+            if parent in seen_symlinks:
+                raise ValueError(f'Inner archive member traverses a symlink parent: {name}')
+            parent = posixpath.dirname(parent)
     if member.issym():
         target = member.linkname
         if target.startswith('/'):
             raise ValueError(f'Inner archive symlink uses an absolute target: {name} -> {target}')
-        parent = posixpath.dirname(posixpath.normpath(name))
+        parent = posixpath.dirname(normalized)
         joined = posixpath.normpath(posixpath.join(parent, target))
         if joined == '..' or joined.startswith('../'):
             raise ValueError(f'Inner archive symlink escapes root: {name} -> {target}')
+        if seen_symlinks is not None and normalized != '.':
+            seen_symlinks.add(normalized)
     elif member.islnk():
         target = member.linkname
         if target.startswith('/'):
@@ -236,49 +220,65 @@ def validate_archive(archive_path):
     seen = set()
     manifest = None
     env_bytes = None
-    with tarfile.open(archive_path, 'r:gz') as outer:
-        members = outer.getmembers()
-        for member in members:
-            if member.name in seen:
-                raise ValueError(f'Duplicate archive member: {member.name}')
-            seen.add(member.name)
-            if member.name not in ALLOWED_OUTER_MEMBERS:
-                raise ValueError(f'Unexpected archive member: {member.name}')
-            if not member.isfile():
-                raise ValueError(f'Outer archive member must be a regular file: {member.name}')
-        if 'manifest.json' not in seen:
-            raise ValueError('Backup archive is missing manifest.json.')
-        manifest_raw = outer.extractfile('manifest.json').read()
-        try:
-            manifest = json.loads(manifest_raw.decode('utf-8'))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ValueError(f'Invalid manifest.json: {error}') from None
-        if not isinstance(manifest, dict) or manifest.get('format_version') != FORMAT_VERSION:
-            raise ValueError(f'Unsupported backup format_version: {manifest.get("format_version")!r}')
-        for required_key in ('created_utc', 'compose_project_name', 'items'):
-            if required_key not in manifest:
-                raise ValueError(f'manifest.json is missing required field: {required_key}')
-        if not isinstance(manifest['items'], dict):
-            raise ValueError('manifest.json items field must be an object.')
-        for item_name, present in manifest['items'].items():
-            if item_name not in ALLOWED_OUTER_MEMBERS or item_name == 'manifest.json':
-                raise ValueError(f'Unknown item listed in manifest.json: {item_name}')
-            if present and item_name not in seen:
-                raise ValueError(f'manifest.json lists {item_name} as present, but it is missing from the archive.')
-            if not present and item_name in seen:
-                raise ValueError(f'Archive contains {item_name}, but manifest.json marks it absent.')
-        if 'host/env' in seen:
-            env_bytes = outer.extractfile('host/env').read()
-        for name in sorted(seen):
-            if not name.endswith('.tar'):
-                continue
-            stream = outer.extractfile(name)
+    try:
+        outer_cm = tarfile.open(archive_path, 'r:gz')
+    except tarfile.TarError as error:
+        raise ValueError(f'Corrupt backup archive: {error}') from None
+    try:
+        with outer_cm as outer:
+            members = outer.getmembers()
+            for member in members:
+                if member.name in seen:
+                    raise ValueError(f'Duplicate archive member: {member.name}')
+                seen.add(member.name)
+                if member.name not in ALLOWED_OUTER_MEMBERS:
+                    raise ValueError(f'Unexpected archive member: {member.name}')
+                if not member.isfile():
+                    raise ValueError(f'Outer archive member must be a regular file: {member.name}')
+            if 'manifest.json' not in seen:
+                raise ValueError('Backup archive is missing manifest.json.')
+            manifest_raw = outer.extractfile('manifest.json').read()
             try:
-                with tarfile.open(fileobj=stream, mode='r:*') as inner:
-                    for inner_member in inner.getmembers():
-                        _validate_inner_tar_member(inner_member)
-            except tarfile.TarError as error:
-                raise ValueError(f'Corrupt inner tarball {name}: {error}') from None
+                manifest = json.loads(manifest_raw.decode('utf-8'))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ValueError(f'Invalid manifest.json: {error}') from None
+            if not isinstance(manifest, dict):
+                raise ValueError('manifest.json must be a JSON object.')
+            if manifest.get('format_version') != FORMAT_VERSION:
+                raise ValueError(f'Unsupported backup format_version: {manifest.get("format_version")!r}')
+            for required_key in ('created_utc', 'compose_project_name', 'items'):
+                if required_key not in manifest:
+                    raise ValueError(f'manifest.json is missing required field: {required_key}')
+            if not isinstance(manifest['items'], dict):
+                raise ValueError('manifest.json items field must be an object.')
+            expected_present = set()
+            for item_name, present in manifest['items'].items():
+                if item_name not in ALLOWED_OUTER_MEMBERS or item_name == 'manifest.json':
+                    raise ValueError(f'Unknown item listed in manifest.json: {item_name}')
+                if present:
+                    expected_present.add(item_name)
+                    if item_name not in seen:
+                        raise ValueError(f'manifest.json lists {item_name} as present, but it is missing from the archive.')
+                elif item_name in seen:
+                    raise ValueError(f'Archive contains {item_name}, but manifest.json marks it absent.')
+            unlisted = (seen - {'manifest.json'}) - expected_present
+            if unlisted:
+                raise ValueError(f'Archive contains items not listed in manifest.json: {", ".join(sorted(unlisted))}')
+            if 'host/env' in seen:
+                env_bytes = outer.extractfile('host/env').read()
+            for name in sorted(seen):
+                if not name.endswith('.tar'):
+                    continue
+                stream = outer.extractfile(name)
+                try:
+                    with tarfile.open(fileobj=stream, mode='r:*') as inner:
+                        seen_symlinks = set()
+                        for inner_member in inner.getmembers():
+                            _validate_inner_tar_member(inner_member, seen_symlinks)
+                except tarfile.TarError as error:
+                    raise ValueError(f'Corrupt inner tarball {name}: {error}') from None
+    except tarfile.TarError as error:
+        raise ValueError(f'Corrupt backup archive: {error}') from None
     return manifest, env_bytes, seen
 
 
@@ -302,6 +302,14 @@ def _write_atomic_bytes(path, data, mode=0o600):
         temporary.unlink(missing_ok=True)
 
 
+def _remove_path(path):
+    if path.exists() or path.is_symlink():
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+
+
 def _restore_host_directory(target_dir, tar_stream):
     target_dir = Path(target_dir)
     parent = target_dir.parent
@@ -309,24 +317,22 @@ def _restore_host_directory(target_dir, tar_stream):
     previous = parent / f'.config-restore-previous-{os.getpid()}'
     try:
         with tarfile.open(fileobj=tar_stream, mode='r:*') as inner:
+            seen_symlinks = set()
             for member in inner.getmembers():
-                _validate_inner_tar_member(member)
+                _validate_inner_tar_member(member, seen_symlinks)
             inner.extractall(path=staging, filter='tar')
         if target_dir.exists() or target_dir.is_symlink():
-            if previous.exists() or previous.is_symlink():
-                shutil.rmtree(previous) if previous.is_dir() and not previous.is_symlink() else previous.unlink()
+            _remove_path(previous)
             os.replace(target_dir, previous)
         try:
             os.replace(staging, target_dir)
         except BaseException:
-            if previous.exists() and not target_dir.exists():
+            if (previous.exists() or previous.is_symlink()) and not (target_dir.exists() or target_dir.is_symlink()):
                 os.replace(previous, target_dir)
             raise
-        if previous.exists() or previous.is_symlink():
-            shutil.rmtree(previous) if previous.is_dir() and not previous.is_symlink() else previous.unlink()
+        _remove_path(previous)
     finally:
-        if staging.exists():
-            shutil.rmtree(staging)
+        _remove_path(staging)
 
 
 def create_backup(root=ROOT, backup_file=None):
@@ -337,6 +343,9 @@ def create_backup(root=ROOT, backup_file=None):
         project = _current_project_name(root)
         _require_no_containers(project, 'make backup')
         command, _ = _resolve_storage_compose(project)
+        # Snapshot existing volumes before launching setup-storage, which mounts
+        # all seven volumes and causes the engine to auto-create absent ones.
+        existing_volumes = {name for name in VOLUMES if _volume_exists(project, name)}
         destination = _resolve_backup_output(root, project, backup_file)
         acls = shared_permissions.enabled()
         commit, dirty = _git_metadata(root)
@@ -386,7 +395,7 @@ def create_backup(root=ROOT, backup_file=None):
 
             for name, container_path in VOLUMES.items():
                 key = f'volumes/{name}.tar'
-                if _volume_exists(project, name):
+                if name in existing_volumes:
                     if not data_dir.is_dir():
                         directory(data_dir, create=True, mode=0o700)
                     out_tar = scratch_path / f'volume-{name}.tar'
@@ -479,10 +488,8 @@ def restore_backup(root=ROOT, backup_file=None, *, assume_yes=False):
         acls = shared_permissions.enabled() and bool(manifest.get('workspace_acls'))
 
         with tarfile.open(archive_path, 'r:gz') as outer:
-            if 'host/env' in present:
-                _write_atomic_bytes(root / '.env', outer.extractfile('host/env').read(), mode=0o600)
-            if 'host/config.tar' in present:
-                _restore_host_directory(root / 'config', outer.extractfile('host/config.tar'))
+            # Restore container-managed directories and volumes before replacing
+            # host .env so setup-storage runs against the validated .env.
             with tempfile.TemporaryDirectory(prefix='private-hermes-restore-') as scratch:
                 scratch_path = Path(scratch)
                 for name, container_path in EXECUTOR_DIRS.items():
@@ -505,6 +512,10 @@ def restore_backup(root=ROOT, backup_file=None, *, assume_yes=False):
                         shutil.copyfileobj(reader, writer)
                     with tmp_tar.open('rb') as stream:
                         _run_archive_helper(command, ['restore-volume', container_path], stdin_file=stream)
+            if 'host/config.tar' in present:
+                _restore_host_directory(root / 'config', outer.extractfile('host/config.tar'))
+            if 'host/env' in present:
+                _write_atomic_bytes(root / '.env', outer.extractfile('host/env').read(), mode=0o600)
 
         print(f'Restore complete for project {target_project!r}.')
         print(f'If rolling back across versions, check out commit {manifest.get("git_commit", "unknown")} first, then run make up.')

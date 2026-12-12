@@ -44,14 +44,21 @@ def restore_volume(target):
     raise SystemExit(result.returncode)
 
 
+def _remove_path(path):
+    if path.exists() or path.is_symlink():
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+
+
 def restore_dir(target, *, acls=False):
     path = Path(target)
     parent = path.parent
     _require_directory(parent)
     staging = parent / f'.restore-staging-{os.getpid()}'
     previous = parent / f'.restore-previous-{os.getpid()}'
-    if staging.exists() or staging.is_symlink():
-        shutil.rmtree(staging) if staging.is_dir() and not staging.is_symlink() else staging.unlink()
+    _remove_path(staging)
     staging.mkdir(mode=0o700)
     try:
         command = ['tar', '--extract', '--numeric-owner', '--preserve-permissions',
@@ -63,20 +70,17 @@ def restore_dir(target, *, acls=False):
         if result.returncode:
             raise SystemExit(result.returncode)
         if path.exists() or path.is_symlink():
-            if previous.exists() or previous.is_symlink():
-                shutil.rmtree(previous) if previous.is_dir() and not previous.is_symlink() else previous.unlink()
+            _remove_path(previous)
             os.replace(path, previous)
         try:
             os.replace(staging, path)
         except BaseException:
-            if previous.exists() and not path.exists():
+            if (previous.exists() or previous.is_symlink()) and not (path.exists() or path.is_symlink()):
                 os.replace(previous, path)
             raise
-        if previous.exists() or previous.is_symlink():
-            shutil.rmtree(previous) if previous.is_dir() and not previous.is_symlink() else previous.unlink()
+        _remove_path(previous)
     finally:
-        if staging.exists() or staging.is_symlink():
-            shutil.rmtree(staging) if staging.is_dir() and not staging.is_symlink() else staging.unlink()
+        _remove_path(staging)
 
 
 def main():

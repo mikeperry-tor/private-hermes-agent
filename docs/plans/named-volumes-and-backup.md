@@ -2,8 +2,9 @@
 
 ## Objective and status
 
-Status: proposed. Independent design and plan review are complete;
-implementation and runtime qualification are pending.
+Status: in progress. Phase 1 and Phase 2 are implemented and qualified on macOS
+Docker Desktop ARM64; Linux rootless Podman runtime qualification remains
+pending on a Linux host.
 
 Move internal service state (`data/ssh/`, `data/tailscale/`,
 `data/x402_treazury-auth/`, and `data/tor/`) from host bind mounts into
@@ -31,13 +32,17 @@ Working branch: `main`. Starting commit:
 
 | Phase or item | Target | Commit or ref | Validation | Review | Status |
 | --- | --- | --- | --- | --- | --- |
-| Design | Volume layout, upgrade migration, and backup and restore design | `886d6b3` | Plan links, ASCII, and `git diff --check` | Independent design reviews passed (clean after Round 2 revisions) | Done |
-| P1 | Named volumes for internal state and in-place upgrade migration | Pending | `make check`, `make storage-test`, `make test`, `make webapp-test`, `make onion-test`, and populated upgrade fixture on Docker and rootless Podman | Pending implementation and security review | Pending |
-| P2 | `make backup` and `make restore` commands, archive verification, and docs | Pending | `make check`, backup and restore qualification (including ACLs, onion, wallet, and failure paths) on Docker and rootless Podman | Pending final combined review over net diff | Pending |
+| Design | Volume layout, upgrade migration, and backup and restore design | `2522cf0` | Plan links, ASCII, and `git diff --check` | Independent design reviews passed (clean after Round 2 revisions) | Done |
+| P1 | Named volumes for internal state and in-place upgrade migration | `7b1d710`, `3fcb39c` | macOS Docker Desktop ARM64 passed `make check` (313 tests), `make storage-test`, `make test`, `make webapp-test`, and `make onion-test`; Podman Compose models validated (Podman runtime pending on Linux host) | Phase 1 review findings fixed in `3fcb39c` | In progress |
+| P2 | `make backup` and `make restore` commands, archive verification, and docs | `f06e60f` (revising) | macOS Docker Desktop ARM64 passed `make check` (322 tests) and `make backup-test`; Podman Compose models validated (Podman runtime and workspace ACL qualification pending on Linux host) | Combined review findings fixed; pending fresh clean re-review | In progress |
 
 #### Open findings and next action
 
-- Resume at P1 when implementation is authorized.
+- Complete fresh combined re-review after the Phase 2 fixup commit.
+- Run Linux rootless Podman runtime qualification (`make check`,
+  `make storage-test`, `make backup-test`, `make test`, `make webapp-test`,
+  and `make onion-test` with `CONTAINER_ENGINE=podman`) on a Linux host, then
+  remove this plan per [planning workflow](../planning-workflow.md#resolve-findings-and-finish).
 
 ## Current behavior
 
