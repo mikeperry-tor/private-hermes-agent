@@ -371,17 +371,17 @@ ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 
 | Check or contract | Docker Desktop ARM64 | Native Linux Docker ARM64 | Rootless Podman ARM64 |
 | --- | --- | --- | --- |
-| `make check` (308 unit tests, 4 Compose models, compilation) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
-| Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
+| `make check` (308 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
+| Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
 | `make hermes-ui-test` (TypeScript and 439 Vitest renderer tests across 22 files) | Passed | Covered by shared build | Covered by shared build |
-| `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
-| `make webapp-test` (4 content modes across Chromium, Firefox, WebKit, Code and Agent terminals, stale-document restart, logout, and off, DNS canary, 12-endpoint MCP) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
-| `make computer-use-test` (SSH desktop CUA, takeover leases, Chromium sandbox, idle stop, variant switching) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
-| `make browser-use-test` (executor browser harness, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
-| `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
-| `make images-test`, `make plugins-test` | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
-| `make storage-test`, `make x402_treazury-test`, `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Not re-run on v1.0.2 | Pending (`debvml` offline) | Pending (`debvml` offline) |
-| `make podman-paths-test` (39 allowed and forbidden path checks on live stack) | n/a | n/a | Pending (`debvml` offline) |
+| `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |
+| `make webapp-test` (4 content modes across Chromium, Firefox, WebKit, Code and Agent terminals, stale-document restart, logout, and off, DNS canary, 12-endpoint MCP) | Passed | Passed | Passed |
+| `make computer-use-test` (SSH desktop CUA, takeover leases, Chromium sandbox, idle stop, variant switching) | Passed | Passed | Passed |
+| `make browser-use-test` (executor browser harness, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Passed | Passed |
+| `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Passed | Passed | Passed |
+| `make images-test`, `make plugins-test` | Passed | Passed | Passed |
+| `make storage-test`, `make x402_treazury-test`, `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Not re-run on v1.0.2 | Not re-run on v1.0.2 | Not re-run on v1.0.2 |
+| `make podman-paths-test` (39 allowed and forbidden path checks on live stack) | n/a | n/a | Passed |
 
 Simulated TLS covers authenticated HTTPS checks, Tor routing is verified
 separately from browser containment, and `make onion-test` runs offline with
@@ -588,7 +588,7 @@ upstream candidate topics.
 | `W2-1`: explicit SSH client config (`feat/ssh-client-config`) | 25/25 `scripts/check`, 6 focused SSH and Doctor tests | Pinned `terminal.ssh_config` options across terminal, workspace, streams, and Doctor |
 | `W2-2`: selectable URL context (`feat/url-reference-fetching`) | 25/25 `scripts/check`, 69 reference and gateway-turn tests across 3 files | Managed `context_references.fetch_urls: false` in normal and bypass sessions, validated snapshots, fail-closed malformed config handling |
 | `W2-3`: managed tool denials (`feat/managed-tool-denials`) | 25/25 `scripts/check`, 128 policy, prompt-surface, and skill-gating tests across 5 files | CLI readiness, catalogs, prompt guidance, skill gating, `focus_pane` schema rewriting, connectors, background review, direct and deferred schemas, dispatch enforcement |
-| `W3-1`: executor desktop and browser (`feat/executor-desktop-placement`) | 25/25 `scripts/check`, 100 Python tests across 5 files, plus v1.0.2 live SSH desktop and Chromium E2E on Docker Desktop ARM64 | `browser.require_sandbox`, executor browser harness, `computer_use` element-tree spill translation, managed `bot_desktop.executor_only`, owner binding, raw CDP refusal, vault lease checks |
+| `W3-1`: executor desktop and browser (`feat/executor-desktop-placement`) | 25/25 `scripts/check`, 100 Python tests across 5 files, plus v1.0.2 live SSH desktop and Chromium E2E across all 3 engines | `browser.require_sandbox`, executor browser harness, `computer_use` element-tree spill translation, managed `bot_desktop.executor_only`, owner binding, raw CDP refusal, vault lease checks |
 | `W3-2`: operator shells and terminals (`feat/webapp-executor-terminals`) | 25/25 `scripts/check`, 117 Python tests across 7 files, Desktop UI Vitest tests | Placement pinning, viewer ownership, relayed `terminal.read` scoping, managed `!` shell and `shell.cwd` routing, TUI paste, queue, and cancel, CLI reconnects |
 | `W3-3`: managed SSH isolation (`feat/ssh-executor-isolation`) | 25/25 `scripts/check`, 134 Python tests across 9 files, Desktop UI Vitest tests | Applied SSH write roots, project selection, context files, `@` references, `/init`, `/diff`, WebApp files and Git, delegation, Kanban, gateway media and active-profile media caches, remote Python `cwd`, project skills and inline shells, and managed cron execution |
 | `W4-1`: MCP probe redirect boundary (`fix/mcp-probe-redirects`) | 25/25 `scripts/check`, 12 tests across 2 files | Leaves HTTP redirects to the MCP SDK and treats redirected diagnostic `initialize` probes as inconclusive |

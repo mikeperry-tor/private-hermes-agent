@@ -119,17 +119,16 @@ Update this table in place as each phase and branch completes.
 | `W4-5` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `v1.0.2` (`750c82d8c6`) | `436377c908` (1 commit, from `0013` frontend and `0018`) | `scripts/check` 25/25 ok; 28/28 `ui-node` Vitest passed (`W4-5-vitest.log`) | `W4-5-webapp-technical-json-highlighting.md` | Clean (fresh subagent) | Done |
 | `W4-6` Matrix WebApp card and E2EE setup | `feat/matrix-advanced-card-env` | `v1.0.2` (`750c82d8c6`) | `a4ea23fca0` (1 commit, from `0019`) | `scripts/check` 25/25 ok; 5/5 passed across 2 files (`W4-6.log` + `combined-recheck.log`) | `W4-6-matrix-advanced-card-env.md` | Clean (fresh subagent; nit fixed) | Done |
 | Phase 2: Combined `v1.0.2` replay, `stack-patches/v1.0.2/combined`, and review | `stack-patches/v1.0.2/combined` | `v1.0.2` (`750c82d8c6`) | `a61a967fbe` (526 files) | `scripts/check` 25/25 ok (484 files, 0 blocking, 2 advisory); 46 Python files (619/619, 3 skipped), 15 recheck files (172/172, 1 skipped), and 9/9 updated `W1-2` and `W1-3` browser tests; 10 Desktop and Electron Vitest files (303/303, 4 skipped); `ui-tui` `tsc` and 44/44; OpenRPC and ledger zero diff | n/a | Clean (fresh subagent; 3 findings and 2 nits fixed and re-verified) | Done |
-| Pause: Private Hermes `v1.0.2` stack upgrade and cross-engine qualification | `0001-upstream-candidates.patch` and wrapper pin | `v1.0.2` (`750c82d8c6`) | `a61a967fbe` -> `0001` (`aff9d95af7e8`) | macOS Docker Desktop ARM64 passed `make check` (308 tests), `tests/hermes_build.py`, `make hermes-ui-test` (439 tests across 22 files), `make test`, `make webapp-test`, `make images-test`, `make onion-test`, `make computer-use-test`, `make browser-use-test`, and `make plugins-test`; Debian 13 native Docker and rootless Podman pending (`debvml` offline) | n/a | Clean (fresh subagent; 2 doc findings and 3 nits fixed) | Done (macOS); Linux and Podman pending |
+| Pause: Private Hermes `v1.0.2` stack upgrade and cross-engine qualification | `0001-upstream-candidates.patch` and wrapper pin | `v1.0.2` (`750c82d8c6`) | `a61a967fbe` -> `0001` (`aff9d95af7e8`) | macOS Docker Desktop ARM64, Debian 13 native Linux Docker ARM64, and Debian 13 rootless Podman ARM64 passed `make check` (308 tests), `tests/hermes_build.py`, `make test`, `make webapp-test`, `make images-test`, `make onion-test`, `make computer-use-test`, `make browser-use-test`, and `make plugins-test`; macOS passed `make hermes-ui-test` (439 tests across 22 files); rootless Podman passed `make podman-paths-test` (39/39) | n/a | Clean (fresh subagent) | Done |
 | Phase 3: Verify wave sync, clean history, and hop `W1-1` through `W4-6` onto `origin/main` | `W1-1` through `W4-6` plus combined check | Latest `origin/main` | Pending | Pending | Pending | Pending | Pending |
 
 #### Open findings and next action
 
 - **Next action:** The Private Hermes `v1.0.2` stack upgrade (`stack-patches/v1.0.2/combined`
   `a61a967fbe`, `0001-upstream-candidates.patch` `aff9d95af7e8`) is qualified on
-  macOS Docker Desktop ARM64 and independently reviewed. Debian 13 ARM64 native
-  Linux Docker and rootless Podman qualification remains pending while `debvml`
-  is offline. Proceed to Phase 3 (hop `W1-1` through `W4-6` onto latest
-  `origin/main`).
+  macOS Docker Desktop ARM64, Debian 13 native Linux Docker ARM64, and Debian 13
+  rootless Podman ARM64, and independently reviewed. Proceed to Phase 3 (hop
+  `W1-1` through `W4-6` onto latest `origin/main`).
 
 ## 1. Branches to submit
 
