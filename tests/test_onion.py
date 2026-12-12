@@ -99,44 +99,45 @@ class OnionTests(unittest.TestCase):
         compose_cmd = ['env', 'TOR_ONION_ENABLED=false', 'docker', 'compose', '-f', 'compose.yaml']
         config_json = json.dumps({'services': {'tor': {'image': 'custom-proj-network:local'}}})
 
-        # build_missing=True with absent image builds tor before inspecting.
-        with patch.object(onion_address, 'require_engine_executable'), \
-                patch.object(onion_address, 'maintenance_compose', return_value=compose_cmd) as mc, \
-                patch.object(onion_address.subprocess, 'check_output', return_value=config_json) as check_out, \
-                patch.object(onion_address, 'engine_image_available', return_value=False) as available, \
-                patch.object(onion_address.subprocess, 'run') as run_cmd, \
-                patch.object(onion_address, 'inspect_address', return_value=host):
-            self.assertEqual(onion_address.ensure_address(build_missing=True), host)
-        mc.assert_called_once_with(validate_project=True)
-        check_out.assert_called_once()
-        available.assert_called_once_with('custom-proj-network:local')
-        run_cmd.assert_called_once_with([*compose_cmd, 'build', 'tor'], cwd=onion_address.ROOT, check=True)
+        with tempfile.TemporaryDirectory() as folder, patch.object(onion_address, 'ROOT', Path(folder)):
+            # build_missing=True with absent image builds tor before inspecting.
+            with patch.object(onion_address, 'require_engine_executable'), \
+                    patch.object(onion_address, 'maintenance_compose', return_value=compose_cmd) as mc, \
+                    patch.object(onion_address.subprocess, 'check_output', return_value=config_json) as check_out, \
+                    patch.object(onion_address, 'engine_image_available', return_value=False) as available, \
+                    patch.object(onion_address.subprocess, 'run') as run_cmd, \
+                    patch.object(onion_address, 'inspect_address', return_value=host):
+                self.assertEqual(onion_address.ensure_address(build_missing=True), host)
+            mc.assert_called_once_with(validate_project=True)
+            check_out.assert_called_once()
+            available.assert_called_once_with('custom-proj-network:local')
+            run_cmd.assert_called_once_with([*compose_cmd, 'build', 'tor'], cwd=onion_address.ROOT, check=True)
 
-        # build_missing=True with present image skips build.
-        with patch.object(onion_address, 'require_engine_executable'), \
-                patch.object(onion_address, 'maintenance_compose', return_value=compose_cmd), \
-                patch.object(onion_address.subprocess, 'check_output', return_value=config_json), \
-                patch.object(onion_address, 'engine_image_available', return_value=True), \
-                patch.object(onion_address.subprocess, 'run') as run_cmd, \
-                patch.object(onion_address, 'inspect_address', return_value=host):
-            self.assertEqual(onion_address.ensure_address(build_missing=True), host)
-        run_cmd.assert_not_called()
+            # build_missing=True with present image skips build.
+            with patch.object(onion_address, 'require_engine_executable'), \
+                    patch.object(onion_address, 'maintenance_compose', return_value=compose_cmd), \
+                    patch.object(onion_address.subprocess, 'check_output', return_value=config_json), \
+                    patch.object(onion_address, 'engine_image_available', return_value=True), \
+                    patch.object(onion_address.subprocess, 'run') as run_cmd, \
+                    patch.object(onion_address, 'inspect_address', return_value=host):
+                self.assertEqual(onion_address.ensure_address(build_missing=True), host)
+            run_cmd.assert_not_called()
 
-        # build_missing=False (make onion-address) never resolves or builds.
-        with patch.object(onion_address, '_ensure_network_image') as ensure_img, \
-                patch.object(onion_address, 'inspect_address', return_value=host):
-            self.assertEqual(onion_address.ensure_address(build_missing=False), host)
-        ensure_img.assert_not_called()
+            # build_missing=False (make onion-address) never resolves or builds.
+            with patch.object(onion_address, '_ensure_network_image') as ensure_img, \
+                    patch.object(onion_address, 'inspect_address', return_value=host):
+                self.assertEqual(onion_address.ensure_address(build_missing=False), host)
+            ensure_img.assert_not_called()
 
-        # Build failure surfaces a concise RuntimeError without raw traceback.
-        with patch.object(onion_address, 'require_engine_executable'), \
-                patch.object(onion_address, 'maintenance_compose', return_value=compose_cmd), \
-                patch.object(onion_address.subprocess, 'check_output', return_value=config_json), \
-                patch.object(onion_address, 'engine_image_available', return_value=False), \
-                patch.object(onion_address.subprocess, 'run',
-                             side_effect=subprocess.CalledProcessError(1, ['docker', 'compose', 'build', 'tor'])):
-            with self.assertRaisesRegex(RuntimeError, r'Failed to build local tor image \(custom-proj-network:local\)'):
-                onion_address.ensure_address(build_missing=True)
+            # Build failure surfaces a concise RuntimeError without raw traceback.
+            with patch.object(onion_address, 'require_engine_executable'), \
+                    patch.object(onion_address, 'maintenance_compose', return_value=compose_cmd), \
+                    patch.object(onion_address.subprocess, 'check_output', return_value=config_json), \
+                    patch.object(onion_address, 'engine_image_available', return_value=False), \
+                    patch.object(onion_address.subprocess, 'run',
+                                 side_effect=subprocess.CalledProcessError(1, ['docker', 'compose', 'build', 'tor'])):
+                with self.assertRaisesRegex(RuntimeError, r'Failed to build local tor image \(custom-proj-network:local\)'):
+                    onion_address.ensure_address(build_missing=True)
 
     def test_init_config_initializes_onion_when_enabled_and_skips_otherwise(self):
         spec = importlib.util.spec_from_file_location('init_config_onion_test', ROOT / 'scripts/init-config.py')

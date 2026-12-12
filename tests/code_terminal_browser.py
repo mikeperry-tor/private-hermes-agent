@@ -179,7 +179,7 @@ def change_identity(action):
 from pathlib import Path
 root=Path('/persistent-data')
 assert (root/'.test-storage').is_file()
-folder=root/'ssh/agent'
+folder=Path('/var/lib/private-hermes/ssh/agent')
 key,known=folder/'id_ed25519',folder/'known_hosts'
 paths=(key,known)
 action=sys.argv[1]

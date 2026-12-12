@@ -29,10 +29,7 @@ services:
       TS_AUTHKEY: ${TS_AUTHKEY:-}
       TS_ACCEPT_DNS: "false"
     volumes:
-      - type: bind
-        source: ./data/tailscale
-        target: /var/lib/tailscale
-        bind: {create_host_path: false}
+      - tailscale-data:/var/lib/tailscale
     networks:
       funnel-link:
         ipv4_address: ${NETWORK_PREFIX:-10.203}.87.2

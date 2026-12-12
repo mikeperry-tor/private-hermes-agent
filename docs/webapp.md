@@ -140,12 +140,12 @@ dig @1.1.1.1 +short A private-hermes.your-tailnet.ts.net
 - Startup begins with an empty forwarding config, waits for an authenticated
   node, checks that its assigned DNS name matches `TAILSCALE_FUNNEL_HOST`, and
   fails closed on a mismatch.
-- Node identity persists in `data/tailscale/`, so you can remove `TS_AUTHKEY`
-  after enrollment (re-enrolling a new node requires a fresh key).
+- Node identity persists in the `tailscale-data` named volume, so you can remove
+  `TS_AUTHKEY` after enrollment (re-enrolling a new node requires a fresh key).
 - To disable Funnel while keeping localhost access, set
   `TAILSCALE_FUNNEL_ENABLED=false` and run `make up`. The workflow resets Funnel
   forwarding, removes the Tailscale container, and keeps node state in
-  `data/tailscale/`. If reset cannot be confirmed, the container stops and
+  `tailscale-data`. If reset cannot be confirmed, the container stops and
   reports an error; any subsequent start begins with empty forwarding.
 
 ## Optional onion ingress
@@ -184,9 +184,9 @@ never builds or pulls images implicitly).
 
 ### Onion identity and security
 
-`data/tor/onion-service/` holds `hostname`, `hs_ed25519_secret_key`, and
-`hs_ed25519_public_key`. Back up the entire directory with UID 101 / GID 102 and
-private permissions intact:
+`onion-service/` inside the `tor-data` named volume holds `hostname`,
+`hs_ed25519_secret_key`, and `hs_ed25519_public_key`. Back up the volume with
+UID 101 / GID 102 and private permissions intact:
 
 - After `make down`, `make onion-address` rebuilds missing `hostname` and
   `hs_ed25519_public_key` files from an intact secret key. (If only the public
@@ -202,7 +202,7 @@ private permissions intact:
   frontend (`<prefix>.86.3:8080`), which accepts only the saved onion hostname
   (with optional `:80`), strips forwarded headers, and passes HTTP as the
   trusted scheme. Neither Hermes nor the executor joins this network, and
-  HAProxy never mounts `data/tor/`.
+  HAProxy never mounts `tor-data`.
 - Onion HTTP uses host-only `HttpOnly; SameSite=Lax` cookies (without `Secure`,
   unlike Funnel HTTPS). All ingress hostnames share the same credentials and
   signing key, while image consent is scoped per exact browser origin. Onion

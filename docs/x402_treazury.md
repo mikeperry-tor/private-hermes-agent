@@ -372,16 +372,17 @@ Helper containers keep minimal privileges and mounts:
 - `x402_treazury-setup`: one-shot container in `agent-net` (no restart policy)
   for Tor-routed wallet init and preparation.
 - `mcp-config`: networkless job mounting `hermes-data` and
-  `data/x402_treazury-auth/` (never the wallet or WebApp credentials) to install
-  the bearer token and twelve MCP registrations. Disconnection runs as UID 10000
-  with only `hermes-data`, so missing auth files cannot block removal.
+  `x402_treazury-auth` (never the wallet, WebApp credentials, or host `data/`)
+  to install the bearer token and twelve MCP registrations. Disconnection runs
+  as UID 10000 with only `hermes-data`, so missing auth files cannot block
+  removal.
 
 ## Secrets and execution boundary
 
 - **Process and filesystem isolation:** `x402_treazury` runs as UID 10003 with
   its own PID and mount namespaces, empty capability sets, read-only root
   filesystem, and private `x402_treazury-data` volume. Hermes mounts neither the
-  wallet volume nor `data/x402_treazury-auth/`.
+  wallet volume nor `x402_treazury-auth`.
 - **Tor SOCKS isolation:** Tor exposes a group-restricted Unix SOCKS socket only
   to `x402_treazury` (keeping Tor's control socket and cookie private to Tor).
   `x402_treazury`'s Tor policy and SOCKS auth stay enabled, and the shared
@@ -403,7 +404,7 @@ Helper containers keep minimal privileges and mounts:
 ## Shutdown and testing
 
 Run `make down` to stop the stack gracefully while preserving
-`x402_treazury-data` and `data/x402_treazury-auth/` (never use `down -v` on a
+`x402_treazury-data` and `x402_treazury-auth` (never use `down -v` on a
 deployment whose wallet you need). Because `wallet.key` sits alongside the
 encrypted wallet in `x402_treazury-data` (and is included in `wallet backup`),
 treat both full volume backups and native wallet backups as secrets. A missing

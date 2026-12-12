@@ -184,9 +184,9 @@ network membership or Compose overlays.
   other internal bridges.
 
 `onion-inspect` and `onion-init` are networkless maintenance jobs that reuse the
-network image and mount only `data/tor/`:
+network image and mount only the `tor-data` named volume:
 
-- `onion-inspect` mounts `data/tor/` read-only.
+- `onion-inspect` mounts `tor-data` read-only.
 - `onion-init` runs Tor with `DisableNetwork=1` and drops all child
   capabilities. Its parent process retains `KILL` only to stop and reap the
   UID-101 child; serving Tor receives no extra capabilities.
@@ -198,7 +198,7 @@ network image and mount only `data/tor/`:
   secret key header and length before repair or enabled startup to protect the
   saved identity from silent rotation.
 
-No serving component other than Tor mounts `data/tor/`. For operator commands
+No serving component other than Tor mounts `tor-data`. For operator commands
 and recovery steps, see [optional onion ingress](webapp.md#optional-onion-ingress).
 
 ## Rootless Podman

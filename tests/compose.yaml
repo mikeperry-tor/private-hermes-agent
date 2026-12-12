@@ -1,24 +1,5 @@
 services:
-  onion-inspect:
-    volumes:
-      - type: bind
-        source: ${TEST_DATA_DIR:?disposable test data required}/tor
-        target: /var/lib/tor
-        read_only: true
-        bind: {create_host_path: false}
-  onion-init:
-    volumes:
-      - type: bind
-        source: ${TEST_DATA_DIR:?disposable test data required}/tor
-        target: /var/lib/tor
-        bind: {create_host_path: false}
   setup-storage:
-    volumes:
-      - type: bind
-        source: ${TEST_DATA_DIR:?disposable test data required}
-        target: /persistent-data
-        bind: {create_host_path: false}
-  mcp-config:
     volumes:
       - type: bind
         source: ${TEST_DATA_DIR:?disposable test data required}
@@ -46,11 +27,6 @@ services:
       AGENT_ONLY_SENTINEL: must-not-reach-executor
       PRIVATE_HERMES_EXECUTOR_ROOTS: '["/workspace"]'
     volumes:
-      - type: bind
-        source: ${TEST_DATA_DIR:?disposable test data required}/ssh/agent
-        target: /run/agent-ssh
-        read_only: true
-        bind: {create_host_path: false}
       - type: bind
         source: ${TEST_DATA_DIR:?disposable test data required}/hermes-resolv.conf
         target: /etc/resolv.conf
@@ -111,24 +87,8 @@ services:
         bind: {create_host_path: false}
       - ./tests/fixtures/x402_treazury.py:/opt/x402_treazury-fixture.py:ro
       - ./components/x402_treazury/endpoints.py:/opt/endpoints.py:ro
-      - type: bind
-        source: ${TEST_DATA_DIR:?disposable test data required}/x402_treazury-auth
-        target: /run/x402_treazury-auth
-        read_only: true
-        bind: {create_host_path: false}
-  tor:
-    volumes:
-      - type: bind
-        source: ${TEST_DATA_DIR:?disposable test data required}/tor
-        target: /var/lib/tor
-        bind: {create_host_path: false}
   executor:
     volumes:
-      - type: bind
-        source: ${TEST_DATA_DIR:?disposable test data required}/ssh/executor
-        target: /run/executor-auth
-        read_only: true
-        bind: {create_host_path: false}
       - type: bind
         source: ${TEST_DATA_DIR:?disposable test data required}/executor/home
         target: /home/runner

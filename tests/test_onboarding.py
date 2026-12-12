@@ -389,11 +389,19 @@ class ActivationTests(unittest.TestCase):
     def test_absent_init_starts_network_but_invalid_state_does_not(self):
         controller = self.controller()
         controller.inspect = lambda: {'wallet_absent': True, 'wallet_valid': False}
-        with patch('x402_treazury.subprocess.run'), patch('x402_treazury.ensure_research_config_dir'):
-            controller.initialize()
-        self.assertEqual(controller.events, [('up', '-d', '--wait', '--no-deps', '--no-recreate', 'tor', 'agent-net'),
-                                             ('wallet', 'init')])
-        controller.events.clear()
+        with tempfile.TemporaryDirectory() as folder:
+            controller.root = Path(folder)
+            with patch('x402_treazury.subprocess.run'), patch('x402_treazury.ensure_research_config_dir'):
+                controller.initialize()
+            self.assertEqual(controller.events, [('up', '-d', '--wait', '--no-deps', '--no-recreate', 'tor', 'agent-net'),
+                                                 ('wallet', 'init')])
+            controller.events.clear()
+            (Path(folder) / 'data/tor').mkdir(parents=True)
+            (Path(folder) / 'data/tor/state').write_text('legacy')
+            with patch('x402_treazury.subprocess.run'), patch('x402_treazury.ensure_research_config_dir'):
+                with self.assertRaisesRegex(RuntimeError, 'Run make up first to migrate'):
+                    controller.initialize()
+            self.assertEqual(controller.events, [])
         controller.inspect = lambda: {'wallet_absent': False, 'wallet_valid': False, 'reason': 'unreadable wallet'}
         with self.assertRaisesRegex(RuntimeError, 'unreadable wallet'):
             controller.initialize()

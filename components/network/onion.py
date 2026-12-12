@@ -29,7 +29,7 @@ def require_secret(state=STATE):
     try:
         value = path.read_bytes()
     except FileNotFoundError:
-        raise ValueError('Onion secret key is missing; restore data/tor/onion-service from backup. '
+        raise ValueError('Onion secret key is missing; restore the tor-data volume (onion-service) from backup. '
                          'Use make onion-address only for a new identity or repair from an intact secret.') from None
     if len(value) != 96 or value[:32] != SECRET_HEADER:
         # Tor silently regenerates malformed keys. Refuse that native behavior

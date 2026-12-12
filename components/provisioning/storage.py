@@ -1,18 +1,25 @@
-"""Persistent bind/volume layout; trusted init sets directory ownership only."""
-import os
+"""Persistent bind and volume layout; trusted init prepares ownership and migrates legacy dirs."""
+from datetime import datetime, timezone
 import fcntl
+import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
 
-# Keep application identities unchanged. Parent directories belong to the host
-# operator and are never mounted into application containers.
+# Host-visible executor directories remain bind mounts under data/.
+# Parent directories belong to the host operator and are never mounted into
+# runtime application containers.
 LAYOUT = {
     'executor/home': (10000, 10000, 0o755),
     'executor/workspace': (10000, 10000, 0o755),
+}
+# Internal service state lives in Compose named volumes mounted under
+# /var/lib/private-hermes/<relative> inside setup and setup-storage.
+INTERNAL_VOLUMES = {
     'ssh/agent': (10000, 10000, 0o700),
     'ssh/executor': (0, 0, 0o755),
     'x402_treazury-auth': (10003, 10003, 0o700),
@@ -20,6 +27,8 @@ LAYOUT = {
     'tailscale': (0, 0, 0o700),
 }
 WORKSPACE = 'executor/workspace'
+STAGING_NAME = '.private-hermes-migration-staging'
+MIGRATED_DIR = '.migrated'
 
 
 def directory(path, create=False, mode=0o700):
@@ -30,6 +39,140 @@ def directory(path, create=False, mode=0o700):
             pass
     if not stat.S_ISDIR(path.lstat().st_mode):
         raise ValueError(f'Persistent storage path must be a directory, not a symlink: {path}')
+
+
+def _inspect_legacy_path(root, relative):
+    """Return the legacy leaf Path if it exists as a real directory, or None if absent.
+
+    Rejects symlinks and non-directories at root, intermediate parents, and leaf.
+    """
+    root = Path(root)
+    try:
+        info = root.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError(f'Persistent storage path must be a directory, not a symlink: {root}')
+    current = root
+    for part in Path(relative).parts:
+        current /= part
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError(f'Legacy persistent storage path must be a directory, not a symlink: {current}')
+    return current
+
+
+def legacy_state_present(root, relative):
+    """Return True if a legacy bind directory exists and is non-empty or unreadable."""
+    leaf = _inspect_legacy_path(root, relative)
+    if leaf is None:
+        return False
+    try:
+        return bool(os.listdir(leaf))
+    except PermissionError:
+        # Container-owned 0700 directories (such as data/tor owned by 101:102)
+        # are unreadable by the unprivileged host operator on Linux.
+        return True
+
+
+def _clear_directory(path):
+    for entry in os.scandir(path):
+        target = Path(entry.path)
+        if entry.is_dir(follow_symlinks=False):
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+
+
+def _copy_tree_preserving_metadata(source, destination):
+    """Copy a directory tree preserving numeric UID/GID, modes, symlinks, and mtimes."""
+    dir_metadata = []
+    for entry in os.scandir(source):
+        src = Path(entry.path)
+        dst = destination / entry.name
+        info = src.lstat()
+        mode = info.st_mode
+        if stat.S_ISLNK(mode):
+            os.symlink(os.readlink(src), dst)
+            os.lchown(dst, info.st_uid, info.st_gid)
+            try:
+                os.utime(dst, ns=(info.st_atime_ns, info.st_mtime_ns), follow_symlinks=False)
+            except NotImplementedError:
+                pass
+        elif stat.S_ISDIR(mode):
+            dst.mkdir(mode=0o700)
+            _copy_tree_preserving_metadata(src, dst)
+            dir_metadata.append((dst, info))
+        elif stat.S_ISREG(mode):
+            with src.open('rb') as reader, dst.open('wb') as writer:
+                shutil.copyfileobj(reader, writer)
+            os.chown(dst, info.st_uid, info.st_gid, follow_symlinks=False)
+            os.chmod(dst, stat.S_IMODE(mode))
+            os.utime(dst, ns=(info.st_atime_ns, info.st_mtime_ns))
+        else:
+            raise ValueError(f'Unsupported file type during legacy migration: {src}')
+    for dst, info in dir_metadata:
+        os.chown(dst, info.st_uid, info.st_gid, follow_symlinks=False)
+        os.chmod(dst, stat.S_IMODE(info.st_mode))
+        os.utime(dst, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+
+def _archive_legacy_directory(root, legacy, relative):
+    migrated_root = Path(root) / MIGRATED_DIR
+    directory(migrated_root, create=True, mode=0o700)
+    base_name = relative.replace('/', '-')
+    destination = migrated_root / base_name
+    if destination.exists() or destination.is_symlink():
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        destination = migrated_root / f'{base_name}-{stamp}'
+        counter = 1
+        while destination.exists() or destination.is_symlink():
+            destination = migrated_root / f'{base_name}-{stamp}-{counter}'
+            counter += 1
+    os.replace(legacy, destination)
+    if '/' in relative:
+        parent = legacy.parent
+        try:
+            parent.rmdir()
+        except OSError:
+            pass
+    return destination
+
+
+def migrate_legacy_directory(data_root, volume_root, relative):
+    """Migrate a non-empty legacy data/<relative> directory into its named volume."""
+    legacy = _inspect_legacy_path(data_root, relative)
+    if legacy is None:
+        return False
+    if not os.listdir(legacy):
+        return False
+    volume_root = Path(volume_root)
+    directory(volume_root)
+    existing = os.listdir(volume_root)
+    if STAGING_NAME in existing:
+        # Prior migration was interrupted during copy or move; clear and retry.
+        _clear_directory(volume_root)
+        existing = []
+    if existing:
+        print(f'Warning: named volume for {relative} already contains data; '
+              f'preserving the named volume and leaving legacy data/{relative} untouched.',
+              file=sys.stderr)
+        return False
+    staging = volume_root / STAGING_NAME
+    staging.mkdir(mode=0o700)
+    _copy_tree_preserving_metadata(legacy, staging)
+    for entry in os.scandir(staging):
+        os.replace(entry.path, volume_root / entry.name)
+    staging.rmdir()
+    archived = _archive_legacy_directory(data_root, legacy, relative)
+    rel_archived = archived.relative_to(Path(data_root))
+    print(f'Migrated legacy data/{relative} into its named volume; old files moved to '
+          f'data/{rel_archived.as_posix()} (remove after verifying upgrade; on Linux, '
+          'use sudo or podman unshare if needed).')
+    return True
 
 
 def initialize(root, ownership=False, paths=None, *, host_workspace=False):
@@ -77,19 +220,29 @@ def verify_filesystem(root):
                 raise RuntimeError('Persistent filesystem does not enforce SQLite writer locks; live state cannot start here.')
 
 
-def initialize_volume(root, uid, gid, mode):
+def initialize_volume(root, uid, gid, mode, *, verify_locks=True):
     root = Path(root)
     directory(root)
-    verify_filesystem(root)
-    os.chown(root, uid, gid, follow_symlinks=False)
-    root.chmod(mode)
+    if verify_locks:
+        verify_filesystem(root)
+    current = root.stat()
+    if (current.st_uid, current.st_gid) != (uid, gid):
+        os.chown(root, uid, gid, follow_symlinks=False)
+    if stat.S_IMODE(current.st_mode) != mode:
+        root.chmod(mode)
 
 
-def prepare(root, hermes, wallet, *, host_workspace=False, paths=None):
+def prepare(root, hermes, wallet, internal_root=None, *, host_workspace=False, paths=None):
     initialize(root, ownership=True, paths=paths, host_workspace=host_workspace)
+    if internal_root is not None:
+        internal_root = Path(internal_root)
+        for relative, (uid, gid, mode) in INTERNAL_VOLUMES.items():
+            target = internal_root / relative
+            migrate_legacy_directory(root, target, relative)
+            initialize_volume(target, uid, gid, mode, verify_locks=False)
     initialize_volume(hermes, 10000, 10000, 0o755)
     initialize_volume(wallet, 10003, 10003, 0o700)
-    print('Persistent bind directories and database volumes prepared; existing files were not changed.')
+    print('Persistent bind directories and named volumes prepared; existing files were not changed.')
 
 
 if __name__ == '__main__':

@@ -75,7 +75,7 @@ Offline maintenance jobs use minimal mounts and have no network access (except
 | `setup` | Full stack provisioning. Shares `<COMPOSE_PROJECT_NAME>-agent:local` with read-only root, no network, and `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Mounts persistent directories, `hermes-data`, and `x402_treazury-data` for ownership and lock checks, without running the wallet CLI. |
 | `hermes-config` | Runs the Hermes configuration CLI as UID/GID 10000 with only `hermes-data` mounted and no startup validation. Repairs incompatible settings without touching webapp credentials, executor paths, or wallet state. |
 | `setup-storage` | Prepares storage outside the executor workspace and runs named-volume filesystem lock probes. |
-| `mcp-config` | Publishes the MCP bearer token and Hermes registrations using `hermes-data` and `data/x402_treazury-auth/` (no webapp credentials or wallet mounts). Disconnection runs as UID 10000 via `hermes-config` so missing auth paths never block removal. |
+| `mcp-config` | Publishes the MCP bearer token and Hermes registrations using `hermes-data` and `x402_treazury-auth` (no webapp credentials, wallet, or host `data/` mounts). Disconnection runs as UID 10000 via `hermes-config` so missing auth paths never block removal. |
 | `x402_treazury-inspect` | Reads wallet state using only `x402_treazury-data` (no serving policy bind mount). |
 | `x402_treazury-admin` | Runs offline, policy-aware treasury administration (`config show`, `wallet preview`, `wallet rename`). |
 | `x402_treazury-setup` | Runs Tor-routed wallet initialization and preparation in `agent-net`. |
@@ -604,9 +604,11 @@ and run `make up`.
 
 ## Persistent data layout
 
-Hermes state (`hermes-data`) and `x402_treazury` wallet state
-(`x402_treazury-data`) live in container-engine named volumes; other persistent
-files live in bind directories under `data/` and `config/`.
+Hermes state (`hermes-data`), `x402_treazury` wallet state
+(`x402_treazury-data`), and internal service state (`ssh-agent`,
+`ssh-executor`, `x402_treazury-auth`, `tor-data`, and `tailscale-data`) live in
+container-engine named volumes; host-visible executor files and editable
+configuration live in bind directories under `data/` and `config/`.
 
 When working with files from the executor workspace or home on the host,
 review the [risks of opening executor-written files](#security-considerations-for-shared-projects).
@@ -615,26 +617,29 @@ review the [risks of opening executor-written files](#security-considerations-fo
 | --- | --- |
 | `hermes-data` (named volume) | Profiles, settings, credentials, conversations, memory, skills, plugins, uploads, cron jobs and history, legacy profile `scripts/`, and `webapp-image-consent.sqlite3` |
 | `x402_treazury-data` (named volume) | Treasury home: encrypted wallet state, decryption key, financial journals, catalog cache, and onboarding record |
+| `ssh-agent` (named volume) | Hermes SSH client key and pinned executor host key |
+| `ssh-executor` (named volume) | Executor SSH host key and authorized client key |
+| `x402_treazury-auth` (named volume) | Persistent MCP bearer token, kept separate from wallet state |
+| `tor-data` (named volume) | Tor guard state and optional onion identity under `onion-service/` |
+| `tailscale-data` (named volume) | Optional Tailscale Funnel enrollment and node identity |
 | `data/executor/workspace/` | Repositories, documents, and active cron scripts under `cron/<profile>/scripts/` |
 | `data/executor/home/` | Executor home directory, shell and tool config, browser profile, and caches |
-| `data/ssh/agent/` | Hermes SSH client key and pinned executor host key |
-| `data/ssh/executor/` | Executor SSH host key and authorized client key |
-| `data/x402_treazury-auth/` | Persistent MCP bearer token, kept separate from wallet state |
-| `data/tor/` | Tor guard state and optional onion identity under `onion-service/` |
-| `data/tailscale/` | Optional Tailscale Funnel enrollment and node identity |
 | `config/x402_treazury/` | Optional opt-in research desk policy (`research_desk.toml`), base snapshot (`.research_desk.toml.base`), and any reset backups |
 
 `make init` creates missing directories without overwriting files. On Linux,
 it creates a new executor workspace as the host user with that user's
 umask. On native Docker and rootless Podman, `make up` preserves workspace
 ownership and [sets sharing ACLs](#shared-project-filesystem-permissions).
-Offline setup sets ownership and modes on service directories. Restore
-backups with ownership and permissions intact.
+Offline setup sets ownership and modes on service directories and volumes, and
+migrates any populated legacy `data/{ssh,tailscale,x402_treazury-auth,tor}`
+directories from earlier releases into their named volumes (moving the old
+copies under `data/.migrated/`). Restore backups with ownership and permissions
+intact.
 
-- The `data/` parent directory has mode `0700`. Only offline `setup`,
-  `setup-storage`, and `mcp-config` mount the whole `data/` parent; runtime
-  containers mount only their own leaf directories. The executor never mounts
-  Hermes state, wallet files, or the MCP token.
+- The `data/` parent directory has mode `0700`. Only offline `setup` and
+  `setup-storage` mount the whole `data/` parent; runtime containers mount only
+  their own directories or named volumes. The executor never mounts Hermes
+  state, wallet files, the MCP token, or the agent SSH key.
 - The Tor SOCKS Unix socket directory is a runtime IPC named volume and does not
   need backup. `/tmp` is ephemeral; `/workspace` is durable.
 - `.env`, `config/`, and `data/` are Git-ignored and excluded from container
@@ -686,11 +691,12 @@ A complete backup covers:
 
 1. Root `.env` and `config/` (including `config/webapp/` and
    `config/x402_treazury/`).
-2. The `data/` directory tree, including `data/tor/onion-service/` with all key
-   files (`hs_ed25519_secret_key`, `hs_ed25519_public_key`, and `hostname`).
-3. Both application named volumes: `<COMPOSE_PROJECT_NAME>_hermes-data` and
-   `<COMPOSE_PROJECT_NAME>_x402_treazury-data` (default
-   `private-hermes_hermes-data` and `private-hermes_x402_treazury-data`).
+2. The `data/` directory tree (`data/executor/home/` and
+   `data/executor/workspace/`).
+3. All seven persistent named volumes prefixed by `<COMPOSE_PROJECT_NAME>_`
+   (default `private-hermes_`): `hermes-data`, `x402_treazury-data`,
+   `ssh-agent`, `ssh-executor`, `x402_treazury-auth`, `tor-data` (including
+   `onion-service/` key files), and `tailscale-data`.
 4. The Git commit hash of this repository so matching images and defaults can be
    rebuilt.
 
@@ -698,8 +704,8 @@ Back up the host sources listed in `CODE_EXECUTOR_BIND_MOUNTS` separately.
 Their files live outside the stack's `data/` directory and named volumes.
 
 Protect all of these artifacts as secrets: `.env` holds provider API keys and
-optional Tailscale keys, `data/tor/onion-service/` holds the onion identity
-private key, `hermes-data` holds the MCP token and Hermes's own profile `.env`
+optional Tailscale keys, `tor-data` holds the onion identity private key,
+`hermes-data` holds the MCP token and Hermes's own profile `.env`
 (distinct from the root deployment `.env`), and `x402_treazury-data` stores
 `wallet.key` alongside the encrypted wallet (the `wallet backup` command also
 includes that key).
@@ -732,12 +738,12 @@ includes that key).
 
 - **Exclude runtime IPC:** The Tor socket volume and the project-root
   `.operation.lock` concurrency lock file do not need backup.
-- **Onion identity recovery:** Restore `data/tor/onion-service/` with UID 101 /
-  GID 102 and its private permissions. After `make down`, `make onion-address`
-  can rebuild a missing `hostname` and public key from an intact secret key (if
-  only the public key is missing, `make onion-address` still prints the address
-  and enabled Tor regenerates the public key on startup); a missing or damaged
-  secret key requires restoring from backup. See
+- **Onion identity recovery:** Restore `onion-service/` in the `tor-data` named
+  volume with UID 101 / GID 102 and its private permissions. After `make down`,
+  `make onion-address` can rebuild a missing `hostname` and public key from an
+  intact secret key (if only the public key is missing, `make onion-address`
+  still prints the address and enabled Tor regenerates the public key on
+  startup); a missing or damaged secret key requires restoring from backup. See
   [optional onion ingress](webapp.md#optional-onion-ingress).
 
 `x402_treazury-data` also contains onboarding records and the catalog cache,

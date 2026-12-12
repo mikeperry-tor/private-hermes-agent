@@ -47,13 +47,17 @@ def run_suite(folder, data):
             raise RuntimeError(result.stderr)
         return result
 
+    tor_volume = f'{PROJECT}_tor-data'
+
     def state(code):
         return subprocess.check_output([*engine_command(), 'run', '--rm', '--network', 'none',
             '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE', '--cap-add', 'CHOWN',
-            '--entrypoint', 'python3', '-v', f'{data / "tor"}:/var/lib/tor',
+            '--entrypoint', 'python3', '-v', f'{tor_volume}:/var/lib/tor',
             project_network_image, '-c', 'from pathlib import Path; import hashlib,os; '
             'p=Path("/var/lib/tor/onion-service"); ' + code], text=True).strip()
 
+    # Ensure the test project's tor-data named volume exists with Compose labels.
+    smoke.compose('run', '--rm', '-T', '--no-deps', '--entrypoint', 'true', 'onion-init')
     # A first-run interruption before writing any identity may leave only the
     # native clients directory; it must not be mistaken for an orphaned key.
     state('p.mkdir(mode=0o700); os.chown(p,101,102); (p/"authorized_clients").mkdir(mode=0o700); '
@@ -79,7 +83,7 @@ def run_suite(folder, data):
     guarded = subprocess.run([*engine_command(), 'run', '--rm', '--network', 'none',
         '--sysctl', 'net.ipv4.ip_forward=0',
         '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE', '-e', 'TOR_ONION_ENABLED=true',
-        '-v', f'{data / "tor"}:/var/lib/tor', '--entrypoint', 'python3',
+        '-v', f'{tor_volume}:/var/lib/tor', '--entrypoint', 'python3',
         project_network_image, '/opt/network.py', 'router'], text=True, capture_output=True)
     assert guarded.returncode and 'invalid native format' in guarded.stderr, guarded.stderr
     state('assert (p/"hs_ed25519_secret_key").read_bytes()==b"invalid"; '
@@ -104,32 +108,37 @@ def run_suite(folder, data):
     init_env = {**os.environ, 'IMAGE_PREFIX': image_prefix}
     init_env.pop('COMPOSE_PROJECT_NAME', None)
     init_env.pop('TOR_ONION_ENABLED', None)
-    with smoke.storage_fixture(init_checkout / 'data') as init_data:
-        first_init = subprocess.run([sys.executable, 'scripts/init-config.py'], cwd=init_checkout,
-                                    env=init_env, text=True, capture_output=True)
-        assert first_init.returncode == 0, first_init.stderr
-        onion_lines = [line for line in first_init.stdout.splitlines() if line.startswith('Onion address: http://')]
-        assert len(onion_lines) == 1, first_init.stdout
-        init_host = onion_lines[0].removeprefix('Onion address: http://')
-        assert len(init_host) == 62 and init_host.endswith('.onion'), init_host
-        assert init_host in (init_checkout / 'config/webapp/proxy.cfg').read_text()
-        init_identity = subprocess.check_output([*engine_command(), 'run', '--rm', '--network', 'none',
-            '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE',
-            '--entrypoint', 'python3', '-v', f'{init_data / "tor"}:/var/lib/tor:ro',
-            project_network_image, '-c', 'from pathlib import Path; import hashlib; '
-            'print(hashlib.sha256(Path("/var/lib/tor/onion-service/hs_ed25519_secret_key").read_bytes()).hexdigest())'],
-            text=True).strip()
-        second_init = subprocess.run([sys.executable, 'scripts/init-config.py'], cwd=init_checkout,
-                                     env=init_env, text=True, capture_output=True)
-        assert second_init.returncode == 0, second_init.stderr
-        assert f'Onion address: http://{init_host}' in second_init.stdout, second_init.stdout
-        init_identity_after = subprocess.check_output([*engine_command(), 'run', '--rm', '--network', 'none',
-            '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE',
-            '--entrypoint', 'python3', '-v', f'{init_data / "tor"}:/var/lib/tor:ro',
-            project_network_image, '-c', 'from pathlib import Path; import hashlib; '
-            'print(hashlib.sha256(Path("/var/lib/tor/onion-service/hs_ed25519_secret_key").read_bytes()).hexdigest())'],
-            text=True).strip()
-        assert init_identity_after == init_identity
+    init_tor_volume = f'{PROJECT}-init_tor-data'
+    with smoke.storage_fixture(init_checkout / 'data'):
+        try:
+            first_init = subprocess.run([sys.executable, 'scripts/init-config.py'], cwd=init_checkout,
+                                        env=init_env, text=True, capture_output=True)
+            assert first_init.returncode == 0, first_init.stderr
+            onion_lines = [line for line in first_init.stdout.splitlines() if line.startswith('Onion address: http://')]
+            assert len(onion_lines) == 1, first_init.stdout
+            init_host = onion_lines[0].removeprefix('Onion address: http://')
+            assert len(init_host) == 62 and init_host.endswith('.onion'), init_host
+            assert init_host in (init_checkout / 'config/webapp/proxy.cfg').read_text()
+            init_identity = subprocess.check_output([*engine_command(), 'run', '--rm', '--network', 'none',
+                '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE',
+                '--entrypoint', 'python3', '-v', f'{init_tor_volume}:/var/lib/tor:ro',
+                project_network_image, '-c', 'from pathlib import Path; import hashlib; '
+                'print(hashlib.sha256(Path("/var/lib/tor/onion-service/hs_ed25519_secret_key").read_bytes()).hexdigest())'],
+                text=True).strip()
+            second_init = subprocess.run([sys.executable, 'scripts/init-config.py'], cwd=init_checkout,
+                                         env=init_env, text=True, capture_output=True)
+            assert second_init.returncode == 0, second_init.stderr
+            assert f'Onion address: http://{init_host}' in second_init.stdout, second_init.stdout
+            init_identity_after = subprocess.check_output([*engine_command(), 'run', '--rm', '--network', 'none',
+                '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE',
+                '--entrypoint', 'python3', '-v', f'{init_tor_volume}:/var/lib/tor:ro',
+                project_network_image, '-c', 'from pathlib import Path; import hashlib; '
+                'print(hashlib.sha256(Path("/var/lib/tor/onion-service/hs_ed25519_secret_key").read_bytes()).hexdigest())'],
+                text=True).strip()
+            assert init_identity_after == init_identity
+        finally:
+            subprocess.run([*engine_command(), 'volume', 'rm', '-f', init_tor_volume],
+                           check=False, capture_output=True)
     print('PASS: first-run init-config with TOR_ONION_ENABLED=true creates and preserves onion identity', flush=True)
 
     password = secrets.token_urlsafe(32)

@@ -143,7 +143,7 @@ with TemporaryDirectory(dir='/tmp') as folder:
             snapshot = """import hashlib,json
 from pathlib import Path
 import hermes_yaml as yaml
-root=Path('/persistent-data')
+root=Path('/var/lib/private-hermes')
 config=Path('/opt/data/config.yaml')
 assert config.stat().st_uid==10000
 assert yaml.safe_load(config.read_text())['model']['default']=='setup-qualification-model'
@@ -180,7 +180,7 @@ for section in ('terminal', 'model'):
             print('PASS: populated schema-54 profile migrates natively, preserving operator timeout, SSH/Teep configuration and identities', flush=True)
             smoke.compose('run', '--rm', '-T', '--no-deps', '--entrypoint',
                           '/opt/hermes/.venv/bin/python', 'setup', '-c',
-                          "from pathlib import Path; root=Path('/persistent-data'); (root/'ssh/agent/id_ed25519.pub').write_bytes(b''); (root/'ssh/executor/ssh_host_ed25519_key.pub').write_bytes(b'ssh-ed25519 partial')")
+                          "from pathlib import Path; root=Path('/var/lib/private-hermes'); (root/'ssh/agent/id_ed25519.pub').write_bytes(b''); (root/'ssh/executor/ssh_host_ed25519_key.pub').write_bytes(b'ssh-ed25519 partial')")
             smoke.initialize_setup(smoke.COMPOSE)
             assert identities() == original_identities
             print('PASS: real setup reconstructs incomplete SSH public sidecars without replacing private identities', flush=True)
@@ -233,7 +233,8 @@ with sqlite3.connect(root/'persistence-test.sqlite') as db:
                 smoke.compose('run', '--rm', '-T', '--no-deps', '--user', '10000:10000' if service=='setup' else '10003:10003', '--entrypoint', interpreter,
                               service, '-c', script, root, marker)
             smoke.compose('down', '--timeout', '-1')
-            for name in ('hermes-data', 'x402_treazury-data'):
+            for name in ('hermes-data', 'x402_treazury-data', 'ssh-agent', 'ssh-executor',
+                         'x402_treazury-auth', 'tor-data', 'tailscale-data'):
                 result = subprocess.run([*engine_command(), 'volume', 'inspect',
                                          'private-hermes-storage-test_' + name],
                                         text=True, capture_output=True, check=True)
@@ -252,6 +253,64 @@ with sqlite3.connect(root/'persistence-test.sqlite') as db:
                 smoke.compose('run', '--rm', '-T', '--no-deps', '--entrypoint', interpreter,
                               service, '-c', script, root, marker)
             print('PASS: native volume locks enforced; files and SQLite data survive Compose down and container recreation', flush=True)
+            # Live populated legacy-migration qualification: seed legacy bind
+            # directories, clear internal volumes, inject an interrupted staging
+            # directory on one volume, and verify setup migrates all identities
+            # and preserves ownership/modes without regenerating keys.
+            smoke.compose('run', '--rm', '-T', '--no-deps', '--entrypoint',
+                          '/opt/hermes/.venv/bin/python', 'setup', '-c', """
+import os, shutil
+from pathlib import Path
+
+internal = Path('/var/lib/private-hermes')
+legacy = Path('/persistent-data')
+for rel in ('ssh/agent', 'ssh/executor', 'x402_treazury-auth', 'tor', 'tailscale'):
+    src = internal / rel
+    dst = legacy / rel
+    if dst.exists():
+        shutil.rmtree(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, dst)
+    for child in list(src.iterdir()):
+        shutil.rmtree(child) if child.is_dir() and not child.is_symlink() else child.unlink()
+(legacy / 'tor/onion-service').mkdir(mode=0o700, exist_ok=True)
+(legacy / 'tor/onion-service/hostname').write_text('legacy-onion-marker\\n')
+os.chown(legacy / 'tor/onion-service', 101, 102)
+os.chown(legacy / 'tor/onion-service/hostname', 101, 102)
+(legacy / 'tor/onion-service/hostname').chmod(0o600)
+(legacy / 'tailscale/tailscaled.state').write_text('legacy-tailscale-marker')
+(legacy / 'tailscale/tailscaled.state').chmod(0o600)
+(legacy / 'x402_treazury-auth/token').write_text('legacy-mcp-token\\n')
+os.chown(legacy / 'x402_treazury-auth/token', 10003, 10003)
+(legacy / 'x402_treazury-auth/token').chmod(0o600)
+# Simulate an interrupted mid-move migration on ssh/agent.
+(internal / 'ssh/agent/.private-hermes-migration-staging').mkdir(mode=0o700)
+(internal / 'ssh/agent/stale-half-moved').write_text('stale')
+""")
+            smoke.initialize_setup(smoke.COMPOSE)
+            assert identities() == original_identities
+            smoke.compose('run', '--rm', '-T', '--no-deps', '--entrypoint',
+                          '/opt/hermes/.venv/bin/python', 'setup', '-c', """
+from pathlib import Path
+import stat
+
+internal = Path('/var/lib/private-hermes')
+legacy = Path('/persistent-data')
+assert not (internal / 'ssh/agent/.private-hermes-migration-staging').exists()
+assert not (internal / 'ssh/agent/stale-half-moved').exists()
+onion = internal / 'tor/onion-service/hostname'
+assert onion.read_text() == 'legacy-onion-marker\\n'
+assert (onion.stat().st_uid, onion.stat().st_gid) == (101, 102)
+assert stat.S_IMODE(onion.stat().st_mode) == 0o600
+assert (internal / 'tailscale/tailscaled.state').read_text() == 'legacy-tailscale-marker'
+token = internal / 'x402_treazury-auth/token'
+assert token.read_text() == 'legacy-mcp-token\\n'
+assert (token.stat().st_uid, token.stat().st_gid) == (10003, 10003)
+assert not (legacy / 'ssh').exists()
+for archived in ('ssh-agent', 'ssh-executor', 'x402_treazury-auth', 'tor', 'tailscale'):
+    assert (legacy / '.migrated' / archived).is_dir(), archived
+""")
+            print('PASS: live legacy bind migration preserves SSH, MCP token, Tor onion, and Tailscale state and recovers interrupted staging', flush=True)
         except subprocess.CalledProcessError as error:
             print(error.stderr or '', flush=True)
             print(smoke.compose('logs', '--tail', '30', 'setup', check=False).stdout, flush=True)

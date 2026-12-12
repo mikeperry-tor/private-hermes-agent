@@ -10,6 +10,13 @@ from deployment import (ROOT, check_bind_sources, engine_image_available,
 sys.path.insert(0, str(ROOT / 'components/network'))
 sys.path.insert(0, str(ROOT / 'components/provisioning'))
 from onion import hostname
+from storage import legacy_state_present
+
+
+def _require_migrated_tor():
+    if legacy_state_present(ROOT / 'data', 'tor'):
+        raise RuntimeError('Legacy data/tor/ has not been migrated to the tor-data named volume yet. '
+                           'Run make up first to migrate persistent state.')
 
 
 def maintenance(arguments, *, check=True):
@@ -40,8 +47,7 @@ def _ensure_network_image():
 
 
 def inspect_address():
-    if not (ROOT / 'data/tor').exists():
-        return None
+    _require_migrated_tor()
     result = maintenance(['run', '--rm', '--no-deps', '--pull', 'never', 'onion-inspect'], check=False)
     if result.returncode == 3:
         return None
@@ -59,12 +65,12 @@ def saved_address():
 
 
 def ensure_address(*, build_missing=False):
+    _require_migrated_tor()
     if build_missing:
         _ensure_network_image()
     address = inspect_address()
     if address is None:
         from x402_treazury import operation_lock
-        from storage import initialize
         with operation_lock(ROOT):
             # Another completed operation may have published the hostname.
             address = inspect_address()
@@ -76,7 +82,6 @@ def ensure_address(*, build_missing=False):
                 if result.stdout.strip():
                     raise RuntimeError('Stop runtime Tor with make down before creating or repairing the onion identity; '
                                        'remove its container even if it is paused, restarting or stopped.')
-                initialize(ROOT / 'data', paths=('tor',))
                 result = maintenance(['run', '--rm', '--no-deps', '--pull', 'never', 'onion-init'], check=False)
                 if result.returncode:
                     raise RuntimeError('Offline onion initialization failed. Build the local image with '

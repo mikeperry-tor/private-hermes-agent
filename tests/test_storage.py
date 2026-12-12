@@ -1,7 +1,9 @@
-"""Storage initialization and mount boundaries for host-visible persistent data."""
+"""Storage initialization, legacy migration, and mount boundaries for persistent data."""
+import io
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -10,9 +12,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'components/provisioning'))
-from storage import initialize, verify_filesystem, LAYOUT
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+from storage import (INTERNAL_VOLUMES, LAYOUT, MIGRATED_DIR, STAGING_NAME,
+                     initialize, legacy_state_present, migrate_legacy_directory,
+                     verify_filesystem)
+sys.path.insert(0, str(ROOT / 'scripts'))
 from deployment import compose_base  # noqa: E402
+import onion_address  # noqa: E402
 
 
 class PersistentStorageTests(unittest.TestCase):
@@ -26,23 +31,26 @@ class PersistentStorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / 'data'
             initialize(root)
-            key = root / 'x402_treazury-auth/token'
-            key.write_text('test-only private data')
-            key.chmod(0o600)
-            before = key.stat()
+            self.assertEqual(set(LAYOUT), {'executor/home', 'executor/workspace'})
+            for legacy in ('ssh', 'x402_treazury-auth', 'tor', 'tailscale'):
+                self.assertFalse((root / legacy).exists())
+            sentinel = root / 'executor/home/sentinel'
+            sentinel.write_text('test-only private data')
+            sentinel.chmod(0o600)
+            before = sentinel.stat()
             with patch('storage.os.chown') as chown:
                 initialize(root)
                 chown.assert_not_called()
-            self.assertEqual(key.read_text(), 'test-only private data')
-            self.assertEqual(key.stat().st_uid, before.st_uid)
-            self.assertEqual(key.stat().st_mode, before.st_mode)
+            self.assertEqual(sentinel.read_text(), 'test-only private data')
+            self.assertEqual(sentinel.stat().st_uid, before.st_uid)
+            self.assertEqual(sentinel.stat().st_mode, before.st_mode)
             self.assertEqual(root.stat().st_mode & 0o777, 0o700)
 
     def test_container_initialization_changes_only_declared_directory_metadata(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / 'data'
             initialize(root)
-            private_file = root / 'x402_treazury-auth/token'
+            private_file = root / 'executor/home/sentinel'
             private_file.write_text('test-only key')
             private_file.chmod(0o600)
             with patch('storage.os.chown') as chown:
@@ -65,10 +73,113 @@ class PersistentStorageTests(unittest.TestCase):
                 initialize(root)
             root.unlink()
             root.mkdir()
-            (root / 'ssh').symlink_to(outside, target_is_directory=True)
+            (root / 'executor').symlink_to(outside, target_is_directory=True)
             with self.assertRaises(ValueError):
                 initialize(root)
-            self.assertFalse((outside / 'agent').exists())
+            self.assertFalse((outside / 'home').exists())
+            (root / 'executor').unlink()
+            (root / 'ssh').symlink_to(outside, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                legacy_state_present(root, 'ssh/agent')
+            volume = parent / 'vol'
+            volume.mkdir()
+            with self.assertRaises(ValueError):
+                migrate_legacy_directory(root, volume, 'ssh/agent')
+
+    def test_legacy_state_present_handles_missing_empty_populated_and_permission_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / 'data'
+            self.assertFalse(legacy_state_present(root, 'tor'))
+            (root / 'tor').mkdir(parents=True)
+            self.assertFalse(legacy_state_present(root, 'tor'))
+            (root / 'tor/state').write_text('guard')
+            self.assertTrue(legacy_state_present(root, 'tor'))
+            with patch('storage.os.listdir', side_effect=PermissionError('denied')):
+                self.assertTrue(legacy_state_present(root, 'tor'))
+
+    def test_legacy_migration_copies_archives_retries_and_preserves_conflicts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            data_root = base / 'data'
+            volumes = base / 'volumes'
+            for relative in ('ssh/agent', 'ssh/executor', 'tor'):
+                (data_root / relative).mkdir(parents=True)
+                (volumes / relative).mkdir(parents=True)
+            (data_root / 'ssh/agent/id_ed25519').write_text('agent-key')
+            (data_root / 'ssh/agent/id_ed25519').chmod(0o600)
+            (data_root / 'ssh/executor/ssh_host_ed25519_key').write_text('host-key')
+            (data_root / 'tor/onion-service').mkdir(mode=0o700)
+            (data_root / 'tor/onion-service/hostname').write_text('example.onion\n')
+            (data_root / 'tor/link').symlink_to('onion-service/hostname')
+
+            with patch('storage.os.chown'), patch('storage.os.lchown'):
+                self.assertTrue(migrate_legacy_directory(data_root, volumes / 'ssh/agent', 'ssh/agent'))
+                self.assertTrue(migrate_legacy_directory(data_root, volumes / 'ssh/executor', 'ssh/executor'))
+                self.assertTrue(migrate_legacy_directory(data_root, volumes / 'tor', 'tor'))
+
+            self.assertEqual((volumes / 'ssh/agent/id_ed25519').read_text(), 'agent-key')
+            self.assertEqual(stat.S_IMODE((volumes / 'ssh/agent/id_ed25519').stat().st_mode), 0o600)
+            self.assertEqual((volumes / 'ssh/executor/ssh_host_ed25519_key').read_text(), 'host-key')
+            self.assertEqual((volumes / 'tor/onion-service/hostname').read_text(), 'example.onion\n')
+            self.assertEqual(os.readlink(volumes / 'tor/link'), 'onion-service/hostname')
+            self.assertFalse((data_root / 'ssh').exists())
+            self.assertTrue((data_root / MIGRATED_DIR / 'ssh-agent/id_ed25519').is_file())
+            self.assertTrue((data_root / MIGRATED_DIR / 'ssh-executor/ssh_host_ed25519_key').is_file())
+            self.assertTrue((data_root / MIGRATED_DIR / 'tor/onion-service/hostname').is_file())
+
+            # Interrupted migration (both copy-stage and mid-move with partial files) clears and retries.
+            auth_legacy = data_root / 'x402_treazury-auth'
+            auth_vol = volumes / 'x402_treazury-auth'
+            auth_legacy.mkdir()
+            auth_vol.mkdir()
+            (auth_legacy / 'token').write_text('secret-token\n')
+            (auth_vol / STAGING_NAME).mkdir()
+            (auth_vol / STAGING_NAME / 'partial').write_text('incomplete')
+            (auth_vol / 'stale-partial').write_text('half-moved')
+            with patch('storage.os.chown'), patch('storage.os.lchown'):
+                self.assertTrue(migrate_legacy_directory(data_root, auth_vol, 'x402_treazury-auth'))
+            self.assertEqual((auth_vol / 'token').read_text(), 'secret-token\n')
+            self.assertFalse((auth_vol / STAGING_NAME).exists())
+            self.assertFalse((auth_vol / 'stale-partial').exists())
+
+            # Non-empty volume without staging preserves existing volume and leaves legacy untouched.
+            ts_legacy = data_root / 'tailscale'
+            ts_vol = volumes / 'tailscale'
+            ts_legacy.mkdir()
+            ts_vol.mkdir()
+            (ts_legacy / 'tailscaled.state').write_text('old-state')
+            (ts_vol / 'tailscaled.state').write_text('current-state')
+            stderr = io.StringIO()
+            with patch('sys.stderr', stderr):
+                self.assertFalse(migrate_legacy_directory(data_root, ts_vol, 'tailscale'))
+            self.assertEqual((ts_vol / 'tailscaled.state').read_text(), 'current-state')
+            self.assertEqual((ts_legacy / 'tailscaled.state').read_text(), 'old-state')
+            self.assertIn('already contains data', stderr.getvalue())
+
+    def test_onion_address_refuses_unmigrated_legacy_tor_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'data/tor').mkdir(parents=True)
+            (root / 'data/tor/state').write_text('legacy')
+            with patch.object(onion_address, 'ROOT', root):
+                with self.assertRaisesRegex(RuntimeError, 'Run make up first to migrate'):
+                    onion_address.inspect_address()
+                with self.assertRaisesRegex(RuntimeError, 'Run make up first to migrate'):
+                    onion_address.ensure_address()
+
+    def test_init_config_wallet_only_does_not_create_executor_directories(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('init_config', ROOT / 'scripts/init-config.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / '.env.example').write_text((ROOT / '.env.example').read_text())
+            (root / 'components/network').mkdir(parents=True)
+            (root / 'components/network/mcp-allowlist.json').write_text('[]\n')
+            module.initialize(root, wallet_only=True)
+            self.assertFalse((root / 'data').exists())
+            self.assertTrue((root / 'config/x402_treazury').is_dir())
 
     def test_persistent_mounts_preserve_wallet_and_executor_separation(self):
         env = {k: v for k, v in os.environ.items() if k not in ('COMPOSE_PROJECT_NAME', 'NETWORK_PREFIX')}
@@ -84,7 +195,39 @@ class PersistentStorageTests(unittest.TestCase):
             self.assertEqual(job['cap_drop'], ['ALL'])
             self.assertEqual([(m['type'], m['source']) for m in job['volumes']], [('volume', volume)])
             self.assertFalse(job.get('depends_on'))
-        self.assertEqual(set(config['volumes']), {'tor-x402_treazury', 'hermes-data', 'x402_treazury-data'})
+        self.assertEqual(
+            set(config['volumes']),
+            {'tor-x402_treazury', 'hermes-data', 'x402_treazury-data',
+             'ssh-agent', 'ssh-executor', 'x402_treazury-auth', 'tor-data', 'tailscale-data'},
+        )
+        # Verify least-privilege volume mounts on mcp-config, hermes, executor, tor, onion-*, tailscale.
+        mcp_volumes = {m['source'] for m in config['services']['mcp-config']['volumes'] if m['type'] == 'volume'}
+        self.assertEqual(mcp_volumes, {'hermes-data', 'x402_treazury-auth'})
+        self.assertEqual(
+            {m['source'] for m in config['services']['onion-inspect']['volumes'] if m['type'] == 'volume'},
+            {'tor-data'},
+        )
+        self.assertEqual(
+            {m['source'] for m in config['services']['onion-init']['volumes'] if m['type'] == 'volume'},
+            {'tor-data'},
+        )
+        self.assertEqual(
+            {(m['source'], bool(m.get('read_only'))) for m in config['services']['hermes']['volumes'] if m['type'] == 'volume'},
+            {('hermes-data', False), ('ssh-agent', True)},
+        )
+        self.assertEqual(
+            {(m['source'], bool(m.get('read_only'))) for m in config['services']['executor']['volumes'] if m['type'] == 'volume'},
+            {('ssh-executor', True)},
+        )
+        self.assertEqual(
+            {(m['source'], bool(m.get('read_only'))) for m in config['services']['x402_treazury']['volumes'] if m['type'] == 'volume'},
+            {('tor-x402_treazury', True), ('x402_treazury-auth', True), ('x402_treazury-data', False)},
+        )
+        self.assertEqual(
+            {m['source'] for m in config['services']['tailscale']['volumes'] if m['type'] == 'volume'},
+            {'tailscale-data'},
+        )
+
         wallet_readers = set()
         config_readers = set()
         root = ROOT / 'data'
@@ -101,17 +244,16 @@ class PersistentStorageTests(unittest.TestCase):
                     self.assertTrue(mount['read_only'])
                     self.assertFalse(mount['bind']['create_host_path'])
                 if source == root:
-                    self.assertIn(name, ('setup', 'setup-storage', 'mcp-config'))
+                    self.assertIn(name, ('setup', 'setup-storage'))
                     self.assertEqual(service['network_mode'], 'none')
                 elif source.is_relative_to(root):
                     self.assertFalse(mount['bind']['create_host_path'])
-                    if name == 'executor':
-                        self.assertIn(source.relative_to(root).as_posix(),
-                                      ('ssh/executor', 'executor/home', 'executor/workspace'))
-                    if name == 'hermes':
-                        self.assertEqual(source.relative_to(root).as_posix(), 'ssh/agent')
+                    self.assertEqual(name, 'executor')
+                    self.assertIn(source.relative_to(root).as_posix(),
+                                  ('executor/home', 'executor/workspace'))
         self.assertEqual(config_readers, {'x402_treazury', 'x402_treazury-setup', 'x402_treazury-admin'})
         self.assertEqual(wallet_readers, {'setup', 'setup-storage', 'x402_treazury', 'x402_treazury-setup', 'x402_treazury-admin', 'x402_treazury-inspect'})
+        self.assertEqual(set(INTERNAL_VOLUMES), {'ssh/agent', 'ssh/executor', 'x402_treazury-auth', 'tor', 'tailscale'})
 
 
 if __name__ == '__main__':

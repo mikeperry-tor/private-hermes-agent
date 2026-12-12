@@ -258,14 +258,15 @@ def start_stack(config, prefix, command, mounts, original_sources):
     # config checks need it.
     build = [service for service in selected if service not in network_endpoints] + ['x402_treazury']
     run(command + ['build', *build])
-    render(config)
     if not funnel:
         stop_funnel(prefix + compose(config, all_ingress=True))
     # A changed bind-mounted credential file does not itself recreate a
-    # completed container. Always apply current settings before startup.
+    # completed container. Always apply current settings and migrate legacy
+    # directories before rendering ingress configuration or starting services.
     ensure_research_config_dir(ROOT)
     workspace_acls = shared_permissions.enabled()
     initialize_setup(command, workspace_acls=workspace_acls)
+    render(config)
     model = check_bind_sources(command, ['up', '--no-deps', *selected])
     if mounts:
         check_project_model(model, mounts)
