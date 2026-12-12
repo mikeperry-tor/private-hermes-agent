@@ -61,11 +61,11 @@ New Hermes profiles disable Hermes Tool Search while keeping
 ### Upstream pin and deferred funding policy
 
 The image builds unmodified upstream commit
-`3135f5cbc8494eb5bbbf154625ec2e75833c3dae` (Rust 1.99.1, locked dependencies).
+`b16d5df2e0a1ad13b054ff39de4f8cf8d82fe5c9` (Rust 1.99.1, locked dependencies).
 The wrapper overrides only the Tor SOCKS socket path, persistent state path, and
 HTTP `Host` allowlists; wallet groups, rotation, funding, payment caps, and tool
 lists follow upstream policy
-([upstream wallet rotation guide](https://github.com/mikeperry-tor/x402_treazury/blob/3135f5cbc8494eb5bbbf154625ec2e75833c3dae/docs/wallet-rotation.md)).
+([upstream wallet rotation guide](https://github.com/mikeperry-tor/x402_treazury/blob/b16d5df2e0a1ad13b054ff39de4f8cf8d82fe5c9/docs/wallet-rotation.md)).
 
 The packaged `research_desk.toml` sets `[wallet_bootstrap]` with
 `bootstrap_group = "general"` and
@@ -193,6 +193,12 @@ make x402_treazury-config-reset
 
 ### Tool names on upgrade
 
+The `x402_treazury_toolbox` server drops the `_remote` suffix from two tools.
+Update callers to use `x402_treazury_providers_search` and
+`x402_treazury_provider_details`. The server rejects the old names.
+The tool arguments and the `providers_search_remote_tool_instructions_text`
+setting stay the same.
+
 The catalog collapses repeated adjacent path segments in tool names. For
 example, `lonestar_rates_rates` becomes `lonestar_rates`. Before restarting,
 update custom `include_tools`, `recommended_tools`, tool overrides, and
@@ -203,7 +209,7 @@ In `x402_treazury`, routing rules (`send_tools`) and `exclude_tools`
 recognize both forms. Check the order of custom `send_tools` rules.
 An earlier rule that matches the shorter name can route the tool to a
 different listener and wallet group. Only the published name is callable.
-See the [upstream tool filter rules](https://github.com/mikeperry-tor/x402_treazury/blob/3135f5cbc8494eb5bbbf154625ec2e75833c3dae/docs/configuration.md#source-selection-and-tool-filters).
+See the [upstream tool filter rules](https://github.com/mikeperry-tor/x402_treazury/blob/b16d5df2e0a1ad13b054ff39de4f8cf8d82fe5c9/docs/configuration.md#source-selection-and-tool-filters).
 
 ### Applying edits
 
@@ -250,7 +256,7 @@ Renaming preserves the group's UUID, payer keys, funds, history, and pending
 work (as well as its historical payer correlation). The destination name must be
 unused. Changing the name only in TOML creates a brand-new empty group on
 startup and leaves the old group's funds unused. See the
-[upstream wallet rename guide](https://github.com/mikeperry-tor/x402_treazury/blob/3135f5cbc8494eb5bbbf154625ec2e75833c3dae/docs/wallet-cli.md#rename-a-managed-wallet-group).
+[upstream wallet rename guide](https://github.com/mikeperry-tor/x402_treazury/blob/b16d5df2e0a1ad13b054ff39de4f8cf8d82fe5c9/docs/wallet-cli.md#rename-a-managed-wallet-group).
 
 ## Create the wallet and deposit when ready
 
@@ -292,7 +298,7 @@ python3 scripts/stack.py compose run --rm --no-deps --entrypoint /usr/local/bin/
 ```
 
 See the
-[upstream wallet CLI guide](https://github.com/mikeperry-tor/x402_treazury/blob/3135f5cbc8494eb5bbbf154625ec2e75833c3dae/docs/wallet-cli.md)
+[upstream wallet CLI guide](https://github.com/mikeperry-tor/x402_treazury/blob/b16d5df2e0a1ad13b054ff39de4f8cf8d82fe5c9/docs/wallet-cli.md)
 for `wallet preview` and `wallet rename` constraints.
 
 ## Prepare and connect research tools
