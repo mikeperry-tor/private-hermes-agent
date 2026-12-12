@@ -81,7 +81,10 @@ class ManagedPolicyTests(unittest.TestCase):
             hint = env["HERMES_ENVIRONMENT_HINT"]
             self.assertNotIn("\n", hint)
             self.assertIn("isolated Linux SSH executor", hint)
-            self.assertIn("/workspace/...", hint)
+            self.assertIn("/workspace/... or a mounted project root", hint)
+            for tool in ("session_search", "cronjob_manage", "memory", "skill_view", "skill_manage"):
+                self.assertIn(tool, hint)
+            self.assertIn("do not sync back", hint)
         self.assertNotIn("computer_use", off_env["HERMES_ENVIRONMENT_HINT"])
         self.assertIn("computer_use and browser_exec drive the isolated Linux executor desktop",
                       on_env["HERMES_ENVIRONMENT_HINT"])

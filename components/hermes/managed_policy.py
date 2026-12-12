@@ -63,9 +63,14 @@ def policy(env):
         "terminal, execute_code, read_file, write_file, patch, and search_files run on an isolated "
         "Linux SSH executor without the hermes CLI, HERMES_HOME, or access to the user's browser "
         "(open, xdg-open, and executor localhost are unreachable from the user's browser). "
+        "Hermes state (sessions, cron runs and logs, memory, config, and canonical skills) lives in "
+        "the Hermes container, not on the executor; executor ~/.hermes/ holds only one-way synced "
+        "copies (skills, caches, and declared credentials) and local executor runtime files that "
+        "do not sync back, so use session_search, cronjob_manage, memory, skill_view, and "
+        "skill_manage instead of inspecting or editing ~/.hermes/ on the executor. "
         "write_file, patch, vision_analyze, video_analyze, and MEDIA: on executor-created files "
-        "require paths inside the selected workspace (/workspace/...), not ~/..., ~/.hermes/..., "
-        "or /tmp/...."
+        "require paths inside the selected workspace (/workspace/... or a mounted project root), "
+        "not ~/..., ~/.hermes/..., or /tmp/...."
     )
     if desktop == "true":
         hint += (
