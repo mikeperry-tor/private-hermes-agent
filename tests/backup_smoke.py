@@ -207,6 +207,18 @@ assert (home / '.profile-marker').stat().st_uid == 10000
                     subprocess.run([*smoke.compose_base(), '-p', PROJECT, '-f', 'compose.yaml',
                                     '--profile', '*', 'down', '--volumes', '--remove-orphans'],
                                    cwd=checkout, env=env, check=False, capture_output=True)
+                data_dir = checkout / 'data'
+                if data_dir.is_dir():
+                    # Remove container-owned (UID 10000) files inside data/ so
+                    # TemporaryDirectory cleanup succeeds on Linux Docker/Podman.
+                    subprocess.run(
+                        [*engine_command(), 'run', '--rm', '--network', 'none', '--user', '0:0',
+                         '--cap-drop', 'ALL', '--cap-add', 'DAC_OVERRIDE', '--cap-add', 'FOWNER',
+                         '--mount', f'type=bind,source={data_dir},target=/cleanup',
+                         '--entrypoint', '/opt/hermes/.venv/bin/python', f'{IMAGE_PREFIX}-agent:local',
+                         '-c', 'import os, shutil; [shutil.rmtree(e.path) if e.is_dir(follow_symlinks=False) else os.unlink(e.path) for e in os.scandir("/cleanup")]'],
+                        check=False, capture_output=True,
+                    )
             _remove_project_volumes(PROJECT)
 
 
