@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'components/provisioning'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -210,9 +211,17 @@ def _validate_inner_tar_member(member, seen_symlinks=None):
         target = member.linkname
         if target.startswith('/'):
             raise ValueError(f'Inner archive hardlink uses an absolute target: {name} -> {target}')
+        if '..' in PurePosixPath(target).parts:
+            raise ValueError(f'Inner archive hardlink escapes root: {name} -> {target}')
         joined = posixpath.normpath(target)
         if joined == '..' or joined.startswith('../'):
             raise ValueError(f'Inner archive hardlink escapes root: {name} -> {target}')
+        if seen_symlinks is not None:
+            current = joined
+            while current and current not in ('.', '/'):
+                if current in seen_symlinks:
+                    raise ValueError(f'Inner archive hardlink traverses a symlink: {name} -> {target}')
+                current = posixpath.dirname(current)
 
 
 def validate_archive(archive_path):
@@ -222,7 +231,7 @@ def validate_archive(archive_path):
     env_bytes = None
     try:
         outer_cm = tarfile.open(archive_path, 'r:gz')
-    except tarfile.TarError as error:
+    except (tarfile.TarError, EOFError, zlib.error) as error:
         raise ValueError(f'Corrupt backup archive: {error}') from None
     try:
         with outer_cm as outer:
@@ -275,9 +284,12 @@ def validate_archive(archive_path):
                         seen_symlinks = set()
                         for inner_member in inner.getmembers():
                             _validate_inner_tar_member(inner_member, seen_symlinks)
-                except tarfile.TarError as error:
+                except (tarfile.TarError, EOFError, zlib.error) as error:
                     raise ValueError(f'Corrupt inner tarball {name}: {error}') from None
-    except tarfile.TarError as error:
+            # Drain the gzip stream to EOF to verify the CRC and end-of-stream marker.
+            while outer.fileobj.read(65536):
+                pass
+    except (tarfile.TarError, EOFError, zlib.error) as error:
         raise ValueError(f'Corrupt backup archive: {error}') from None
     return manifest, env_bytes, seen
 

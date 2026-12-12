@@ -12,7 +12,7 @@ Compose named volumes with automatic, retry-safe migration on `make up`, and
 add `make backup` and `make restore` commands so operators can back up and
 restore a stopped deployment in one step.
 
-Working branch: `main`. Starting commit:
+Working branch: `remove-bind-mounts`. Starting commit:
 `8dbe762e16f25feadce366db3b3b57cc468ad785`. Plan path:
 `docs/plans/named-volumes-and-backup.md`.
 
@@ -34,11 +34,10 @@ Working branch: `main`. Starting commit:
 | --- | --- | --- | --- | --- | --- |
 | Design | Volume layout, upgrade migration, and backup and restore design | `2522cf0` | Plan links, ASCII, and `git diff --check` | Independent design reviews passed (clean after Round 2 revisions) | Done |
 | P1 | Named volumes for internal state and in-place upgrade migration | `7b1d710`, `3fcb39c` | macOS Docker Desktop ARM64 passed `make check` (313 tests), `make storage-test`, `make test`, `make webapp-test`, and `make onion-test`; Podman Compose models validated (Podman runtime pending on Linux host) | Phase 1 review findings fixed in `3fcb39c` | In progress |
-| P2 | `make backup` and `make restore` commands, archive verification, and docs | `f06e60f` (revising) | macOS Docker Desktop ARM64 passed `make check` (322 tests) and `make backup-test`; Podman Compose models validated (Podman runtime and workspace ACL qualification pending on Linux host) | Combined review findings fixed; pending fresh clean re-review | In progress |
+| P2 | `make backup` and `make restore` commands, archive verification, and docs | `f06e60f`, `cb25ef6` | macOS Docker Desktop ARM64 passed `make check` (322 tests) and `make backup-test`; Podman Compose models validated (Podman runtime and workspace ACL qualification pending on Linux host) | Combined re-review findings fixed (hardlink symlink/dotdot and truncated gzip checks) | In progress |
 
 #### Open findings and next action
 
-- Complete fresh combined re-review after the Phase 2 fixup commit.
 - Run Linux rootless Podman runtime qualification (`make check`,
   `make storage-test`, `make backup-test`, `make test`, `make webapp-test`,
   and `make onion-test` with `CONTAINER_ENGINE=podman`) on a Linux host, then

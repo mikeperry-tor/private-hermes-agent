@@ -115,6 +115,16 @@ class BackupValidationTests(unittest.TestCase):
         chain_child.type = tarfile.REGTYPE
         cases.append(('traverses a symlink parent', [(chain_sym, None), (chain_child, b'x')]))
 
+        lnk_dotdot = tarfile.TarInfo('leak')
+        lnk_dotdot.type = tarfile.LNKTYPE
+        lnk_dotdot.linkname = 'a/b/../../etc/passwd'
+        cases.append(('hardlink escapes root', [(chain_sym, None), (lnk_dotdot, None)]))
+
+        lnk_sym = tarfile.TarInfo('leak2')
+        lnk_sym.type = tarfile.LNKTYPE
+        lnk_sym.linkname = 'a/b/target'
+        cases.append(('hardlink traverses a symlink', [(chain_sym, None), (lnk_sym, None)]))
+
         with tempfile.TemporaryDirectory() as folder:
             for pattern, entries in cases:
                 archive = Path(folder) / f'{pattern.replace(" ", "_")}.tar.gz'
@@ -129,6 +139,13 @@ class BackupValidationTests(unittest.TestCase):
             corrupt.write_bytes(b'not a gzip archive')
             with self.assertRaisesRegex(ValueError, 'Corrupt backup archive'):
                 backup.validate_archive(corrupt)
+
+            valid = Path(folder) / 'valid.tar.gz'
+            _make_outer_archive(valid, {'host/env': b'WEBAPP_PORT=9120\n' * 100})
+            truncated = Path(folder) / 'truncated.tar.gz'
+            truncated.write_bytes(valid.read_bytes()[:-12])
+            with self.assertRaisesRegex(ValueError, 'Corrupt backup archive'):
+                backup.validate_archive(truncated)
 
             non_dict = Path(folder) / 'list-manifest.tar.gz'
             _make_outer_archive(non_dict, {}, manifest=['not', 'a', 'dict'])
