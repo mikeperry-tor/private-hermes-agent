@@ -905,16 +905,45 @@ when enabling E2EE:
   the access token from Element Web (**Help & About -> Access Token**) shares
   Element's `device_id` with Hermes while both clients keep separate Olm and
   Megolm crypto stores, causing key conflicts and decryption failures.
-- **Use password login or a dedicated token:** Sign in with `MATRIX_USER_ID`
-  and `MATRIX_PASSWORD` (leaving `MATRIX_ACCESS_TOKEN` empty, with an optional
-  fresh `MATRIX_DEVICE_ID`), or mint a standalone access token exclusively for
-  Hermes via `POST /_matrix/client/v3/login` that no other client uses.
+- **Dedicated access token (recommended):** Mint a standalone device and access
+  token exclusively for Hermes with a one-time `POST /_matrix/client/v3/login`
+  request:
+
+  ```bash
+  curl -sS -X POST "https://<your-homeserver>/_matrix/client/v3/login" \
+    -H "Content-Type: application/json" \
+    -d '{
+      "type": "m.login.password",
+      "identifier": {"type": "m.id.user", "user": "@you:example.org"},
+      "password": "<your-password>",
+      "initial_device_display_name": "Hermes Agent"
+    }'
+  ```
+
+  Store the returned `access_token` in `MATRIX_ACCESS_TOKEN` (optionally also
+  setting `MATRIX_DEVICE_ID` to the returned `device_id`, though Hermes
+  resolves it via `whoami()`) and leave `MATRIX_PASSWORD` unset. On restart,
+  Hermes reuses the same device without calling `/login`, your Matrix password
+  does not remain in Hermes's configuration, and standalone sends such as cron
+  delivery work because they require `MATRIX_ACCESS_TOKEN`.
+- **Password login with a fixed `MATRIX_DEVICE_ID`:** Sign in with
+  `MATRIX_USER_ID`, `MATRIX_PASSWORD`, and a fixed `MATRIX_DEVICE_ID` (such as
+  `HERMES_AGENT`), leaving `MATRIX_ACCESS_TOKEN` empty. Passing a fixed
+  `MATRIX_DEVICE_ID` tells the homeserver to reuse that device on each restart
+  so Hermes keeps its local Olm crypto store; omitting `MATRIX_DEVICE_ID` with
+  password login causes the homeserver to create a new `Hermes Agent` device on
+  every restart and resets the local crypto store each time. With password
+  login, your password stays in Hermes's configuration, each restart re-runs
+  `/login` to issue a fresh token for that device, and standalone sends such as
+  cron delivery remain unavailable without `MATRIX_ACCESS_TOKEN`.
 - **Enabling and switching devices:** Set `MATRIX_E2EE_MODE=required` (and
   `MATRIX_RECOVERY_KEY` so Hermes self-signs its device under cross-signing) in
   the profile's `.env` or under **Channels -> Matrix -> Advanced** (see
   [per-profile Hermes environment variables](#per-profile-hermes-environment-variables)).
-  When switching away from a shared Element session token, remove that profile's
-  old `platforms/matrix/store/crypto.db*` before restarting, then run
+  When switching to a new device or away from a shared Element session token,
+  sign out any old orphan `Hermes Agent` devices in Element (**Settings ->
+  Sessions**), remove that profile's old `platforms/matrix/store/crypto.db*`
+  before restarting if you previously shared Element's token, and run
   `/discardsession` in existing Element rooms so Element starts a fresh Megolm
   session with the bot's device.
 
