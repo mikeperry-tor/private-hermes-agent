@@ -295,6 +295,8 @@ def check_model_terminal_read(page, mode, gateway_frames):
 
     read(1, second, first_visible, first_history, 'viewport')
     previous_tab.click()
+    expect(previous_tab).to_have_attribute('aria-selected', 'true')
+    page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     read(2, first_visible, second, first_history, 'viewport')
     read(3, first_history, second, first_visible, 'scrollback')
     print(f'PASS: {mode} model terminal read checks the selected tab for viewport and scrollback', flush=True)

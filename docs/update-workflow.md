@@ -118,7 +118,7 @@ replay or cherry-pick the needed topics onto `<release-commit>` from
    `<release-commit>..stack-patches/<release>/combined` as
    `components/hermes/patches/0001-upstream-candidates.patch`. Exclude upstream
    Python and TUI tests (`tests/`, `ui-tui/src/__tests__/`), `website/`,
-   `contributors/`, `apps/desktop/electron/`, `scripts/`, and
+   `apps/docs/`, `contributors/`, `apps/desktop/electron/`, `scripts/`, and
    `cli-config.yaml.example`, while keeping renderer tests used by
    `make hermes-ui-test`. Drop the standalone `00NN` patch files whose changes
    are now exported in `0001-upstream-candidates.patch`. If upstream has adopted
@@ -342,6 +342,7 @@ docker run --rm --init --entrypoint "" --network none \
     cp -a /src/apps/shared/src /opt/hermes/apps/shared/src &&
     cp /src/apps/shared/package.json /opt/hermes/apps/shared/package.json &&
     cp -a /src/ui-tui/src /opt/hermes/ui-tui/src &&
+    pnpm --dir /opt/hermes/ui-tui/packages/hermes-ink run build &&
     cd /opt/hermes/ui-tui &&
     /opt/hermes/node_modules/.bin/tsc -p tsconfig.json --noEmit &&
     /opt/hermes/.build/webapp-workspace/apps/desktop/node_modules/.bin/vitest run <TUI_TEST_PATHS...>

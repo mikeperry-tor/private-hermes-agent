@@ -133,9 +133,10 @@ diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
 index d3dee137a6..79c6f6b5b3 100644
 --- a/hermes_cli/web_server.py
 +++ b/hermes_cli/web_server.py
-@@ -839,6 +839,9 @@ import hermes_cli.web_routers.uploads as _upload_routes
+@@ -841,6 +841,9 @@ import hermes_cli.web_routers.desktop_plugins as _desktop_plugin_routes
+ import hermes_cli.web_routers.uploads as _upload_routes
  from fastapi import Depends as _Depends
- from hermes_cli.web_server_surface import route_on as _route_on
+ from hermes_cli.web_server_surface import private_launch, route_on as _route_on
  
 +from hermes_cli.private_external_content import mount_content_routes
 +mount_content_routes(app)

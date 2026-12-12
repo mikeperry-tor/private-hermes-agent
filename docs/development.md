@@ -344,17 +344,18 @@ Debian 13 ARM64 rootless Podman 5.4.2 (Compose 5.7.1) includes:
 
 ## Packaged Hermes qualification
 
-The derived Hermes image builds from official Hermes v1.0.0
-(`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`, multiarch index
-`sha256:0e964bd756f03328d591d12e5457259fdc494f014defc800dfe36798f9d392a8`). The
+The derived Hermes image builds from official Hermes v1.0.2
+(`750c82d8c6ea29fe0d431cd71d4baef86692eb64`, multiarch index
+`sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a`). The
 build verifies the ARM64 source stamp and renderer receipt against official
-source hash `72372e272567b35899fa2ad30b02b728512c3d0681d23ac46533e050d3f544fe`
+source hash `46ef4edb54d30977826cc23a23141441f46180bd2f059d19f40e5c4310f19242`
 before applying the [downstream patches](updates-and-plugins.md#downstream-responsibility-inventory).
 The packaged candidate patch (`0001-upstream-candidates.patch`, SHA-256
-`a2f4e5bb75c1c7f887ef27ff1db5c9f0962fc35495f4ff35b8e693c59ee89ab7`) is exported
-from `stack-patches/v1.0.0/combined` (`8785b73a14bc0c4c3471e1f4e6177f09c5d5468e`).
-Downstream patches `0002` through `0004` and `0008` through `0013` target the
-`v1.0.0` package layout (`terminal_backends/`, `bots/desktop/`, `browser/`, and
+`aff9d95af7e8ba12f54fb24b04d5715a6f7382ecb91bd70f379bfad3e78a055f`) is exported
+from `stack-patches/v1.0.2/combined` (`a61a967fbe16208f55cb1457fc5a7b54d4aedc23`)
+and consolidates all 17 wave branches (`W1-1` through `W4-6`). Downstream
+patches `0002` through `0004` and `0008` through `0010` target the `v1.0.2`
+package layout (`terminal_backends/`, `bots/desktop/`, `browser/`, and
 `tools/mcp/`). `0008` gates `/api/git/github-pr` and `/api/linear/issue` link
 previews in private content modes; `0009` adds `X-Private-Hermes-Trusted-Page`
 to `/webapp/launch` and `/webapp/window` and strips Google Fonts links and
@@ -365,22 +366,22 @@ gates `media-attachment`, `library-collections`, `library-image-view`,
 See [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
 for the local topic and replay record.
 
-The table records the v1.0.0 qualification matrix across macOS Docker Desktop
+The table records the v1.0.2 qualification matrix across macOS Docker Desktop
 ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 
 | Check or contract | Docker Desktop ARM64 | Native Linux Docker ARM64 | Rootless Podman ARM64 |
 | --- | --- | --- | --- |
-| `make check` (299 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
-| Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
-| `make hermes-ui-test` (TypeScript and 383 Vitest renderer tests across 17 files) | Passed | Covered by shared build | Covered by shared build |
-| `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |
-| `make webapp-test` (4 content modes across Chromium, Firefox, WebKit, Code and Agent terminals, stale-document restart, logout, and off, DNS canary, 12-endpoint MCP) | Passed | Passed | Passed |
-| `make computer-use-test` (SSH desktop CUA, takeover leases, Chromium sandbox, idle stop, variant switching) | Passed | Passed | Passed |
-| `make browser-use-test` (executor browser harness, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Passed | Passed |
-| `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Passed | Passed | Passed |
-| `make storage-test` (including schema 54 to 57 migration), `make images-test`, `make plugins-test`, `make x402_treazury-test` | Passed | Passed | Passed |
-| `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Passed | Passed | Passed |
-| `make podman-paths-test` (39 allowed and forbidden path checks on live stack) | n/a | n/a | Passed |
+| `make check` (308 unit tests, 4 Compose models, compilation) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
+| Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
+| `make hermes-ui-test` (TypeScript and 439 Vitest renderer tests across 22 files) | Passed | Covered by shared build | Covered by shared build |
+| `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
+| `make webapp-test` (4 content modes across Chromium, Firefox, WebKit, Code and Agent terminals, stale-document restart, logout, and off, DNS canary, 12-endpoint MCP) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
+| `make computer-use-test` (SSH desktop CUA, takeover leases, Chromium sandbox, idle stop, variant switching) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
+| `make browser-use-test` (executor browser harness, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
+| `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
+| `make images-test`, `make plugins-test` | Passed | Pending (`debvml` offline) | Pending (`debvml` offline) |
+| `make storage-test`, `make x402_treazury-test`, `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Not re-run on v1.0.2 | Pending (`debvml` offline) | Pending (`debvml` offline) |
+| `make podman-paths-test` (39 allowed and forbidden path checks on live stack) | n/a | n/a | Pending (`debvml` offline) |
 
 Simulated TLS covers authenticated HTTPS checks, Tor routing is verified
 separately from browser containment, and `make onion-test` runs offline with
@@ -570,26 +571,33 @@ and [hermes-upstream-prep.md](plans/hermes-upstream-prep.md).
 Candidate tests run inside temporary Docker Desktop Linux ARM64 containers
 with isolated homes, `--init`, no engine socket, and no private mounts (using
 `scripts/check` and containerized Python and Node toolchains). The packaged
-release replay targets Hermes v1.0.0 (`2e0157dd930767521e3f9ed1a7f61a7b59a0576d`,
-`stack-patches/v1.0.0/combined` at `8785b73a14bc0c4c3471e1f4e6177f09c5d5468e`),
-while the 11 submission branches are rebased onto `origin/main` (`0b92776a3d`).
-The [submission plan](plans/hermes-upstream-prep.md#1-branches-to-submit) records
-the local submission branches and bases for all upstream candidate topics.
+release replay targets Hermes v1.0.2 (`750c82d8c6ea29fe0d431cd71d4baef86692eb64`,
+`stack-patches/v1.0.2/combined` at `a61a967fbe16208f55cb1457fc5a7b54d4aedc23`),
+covering all 17 submission branches (`W1-1` through `W4-6`). The
+[submission plan](plans/hermes-upstream-prep.md#1-branches-to-submit) records
+the local submission branches, bases, and verification checkpoints for all
+upstream candidate topics.
 
-| Candidate | Recorded passing checks (`origin/main` `0b92776a3d`) | Scope |
+| Candidate | Recorded passing checks (`v1.0.2` `750c82d8c6`) | Scope |
 | --- | --- | --- |
-| `W1-1`: managed configuration (`fix/managed-config`) | 25/25 `scripts/check` (0 blocking, 1 advisory), 302 tests across 13 config, dotenv, and managed-scope files | Strict reads, dotenv bootstrap and reload precedence, routed interpolation, secret ownership |
-| `W1-2`: SSH workspace fixes (`fix/ssh-workspace`) | 25/25 `scripts/check`, 248 Python tests across 13 files, `ui-tui` `tsc` and 28 Vitest tests | Browser-profile sync exclusion, checkpoint host refusal, read baselines, search filtering, executor version and path checks before edits |
-| `W1-3`: desktop and browser fixes (`fix/executor-desktop-browser`) | 25/25 `scripts/check`, 202 Python tests across 14 files, 32 Desktop UI Vitest tests | Dependency probe vs. screen liveness, active desktop and permission-mode pinning, Chromium ownership and restart recovery |
-| `W1-4`: literal SSH and OSC 7 `cwd` (`fix/terminal-ssh-cwd`) | 25/25 `scripts/check`, Python test, 23 UI, 3 `ui-node`, and 117 Electron Vitest tests | Literal working-directory preservation across OSC 7, shell quoting, and SSH terminal launches |
-| `W1-5`: speech output placement (`fix/tts-output-placement`) | 25/25 `scripts/check`, 3/3 `test_tts_output_placement.py` tests | Profile cache placement, gateway audio attachments, and explicit internal playback destinations |
-| `W2-1`: explicit SSH client config (`feat/ssh-client-config`) | 25/25 `scripts/check`, 50 focused SSH, Doctor, and managed-scope tests | Pinned `terminal.ssh_config` options across terminal, workspace, streams, and Doctor |
-| `W2-2`: selectable URL context (`feat/url-reference-fetching`) | 25/25 `scripts/check`, 67 reference and gateway-turn tests | Managed `context_references.fetch_urls: false` in normal and bypass sessions, validated snapshots, fail-closed malformed config handling |
-| `W2-3`: managed tool denials (`feat/managed-tool-denials`) | 25/25 `scripts/check`, 464 policy, prompt-refresh, fork, and background-review tests across 16 files | CLI readiness, catalogs, prompt guidance, connectors, background review, direct and deferred schemas, dispatch enforcement |
-| `W3-1`: executor desktop and browser (`feat/executor-desktop-placement`) | 25/25 `scripts/check` (0 blocking, 1 advisory), 340 Python tests across 19 files, plus v1.0.0 live SSH desktop and Chromium E2E across all 3 engines | `browser.require_sandbox`, executor browser harness, managed `bot_desktop.executor_only`, owner binding, raw CDP refusal, vault lease checks |
-| `W3-2`: operator shells and terminals (`feat/webapp-executor-terminals`) | 25/25 `scripts/check`, 343 Python tests across 22 files, 198 Desktop UI Vitest tests across 6 files | Placement pinning, viewer ownership, relayed `terminal.read` scoping, managed `!` shell and `shell.cwd` routing, TUI paste/queue/cancel, CLI reconnects |
-| `W3-3`: managed SSH isolation (`feat/ssh-executor-isolation`) | 25/25 `scripts/check`, 406 Python tests across 30 files, 53 Desktop UI Vitest tests across 4 files | Applied SSH write roots, project selection, context files, `@` references, `/init`, `/diff`, WebApp files and Git, delegation, Kanban, gateway media, remote Python `cwd`, project skills and inline shells, and managed cron execution |
-| Combined 11-branch merge on `0b92776a3d` | 25/25 `scripts/check` (451 files, 0 blocking, 2 advisory), 322 cross-topic Python tests across 14 files, 239 UI, 3 `ui-node`, and 117 Electron Vitest tests, `ui-tui` `tsc` and 28 Vitest tests | Full cross-wave compatibility check before upstream submission |
+| `W1-1`: managed configuration (`fix/managed-config`) | 25/25 `scripts/check`, 119 Python tests across 14 config, dotenv, and managed-scope files (2 skipped) | Strict reads, dotenv bootstrap and reload precedence, routed interpolation, secret ownership |
+| `W1-2`: SSH workspace fixes (`fix/ssh-workspace`) | 25/25 `scripts/check`, 14 Python files plus `test_ssh_sync_browser_profile.py` lockfile exclusion, `ui-tui` `tsc` and 28 Vitest tests | Browser-profile and launch-lock sync exclusion, checkpoint host refusal, read baselines, search filtering, executor version and path checks before edits |
+| `W1-3`: desktop and browser fixes (`fix/executor-desktop-browser`) | 25/25 `scripts/check`, 145 Python tests across 8 files plus `test_browser_sandbox_stop_identity.py` flattened-cmdline fix | Dependency probe vs. screen liveness, active desktop and permission-mode pinning, Chromium ownership, singleton cleanup, and restart recovery |
+| `W1-4`: literal SSH and OSC 7 `cwd` (`fix/terminal-ssh-cwd`) | 25/25 `scripts/check`, Desktop UI and Electron Vitest tests | Literal working-directory preservation across OSC 7, shell quoting, and SSH terminal launches |
+| `W1-5`: speech output placement (`fix/tts-output-placement`) | 25/25 `scripts/check`, 18 tests across 5 files | Profile cache placement, gateway audio attachments, and explicit internal playback destinations |
+| `W2-1`: explicit SSH client config (`feat/ssh-client-config`) | 25/25 `scripts/check`, 6 focused SSH and Doctor tests | Pinned `terminal.ssh_config` options across terminal, workspace, streams, and Doctor |
+| `W2-2`: selectable URL context (`feat/url-reference-fetching`) | 25/25 `scripts/check`, 69 reference and gateway-turn tests across 3 files | Managed `context_references.fetch_urls: false` in normal and bypass sessions, validated snapshots, fail-closed malformed config handling |
+| `W2-3`: managed tool denials (`feat/managed-tool-denials`) | 25/25 `scripts/check`, 128 policy, prompt-surface, and skill-gating tests across 5 files | CLI readiness, catalogs, prompt guidance, skill gating, `focus_pane` schema rewriting, connectors, background review, direct and deferred schemas, dispatch enforcement |
+| `W3-1`: executor desktop and browser (`feat/executor-desktop-placement`) | 25/25 `scripts/check`, 100 Python tests across 5 files, plus v1.0.2 live SSH desktop and Chromium E2E on Docker Desktop ARM64 | `browser.require_sandbox`, executor browser harness, `computer_use` element-tree spill translation, managed `bot_desktop.executor_only`, owner binding, raw CDP refusal, vault lease checks |
+| `W3-2`: operator shells and terminals (`feat/webapp-executor-terminals`) | 25/25 `scripts/check`, 117 Python tests across 7 files, Desktop UI Vitest tests | Placement pinning, viewer ownership, relayed `terminal.read` scoping, managed `!` shell and `shell.cwd` routing, TUI paste, queue, and cancel, CLI reconnects |
+| `W3-3`: managed SSH isolation (`feat/ssh-executor-isolation`) | 25/25 `scripts/check`, 134 Python tests across 9 files, Desktop UI Vitest tests | Applied SSH write roots, project selection, context files, `@` references, `/init`, `/diff`, WebApp files and Git, delegation, Kanban, gateway media and active-profile media caches, remote Python `cwd`, project skills and inline shells, and managed cron execution |
+| `W4-1`: MCP probe redirect boundary (`fix/mcp-probe-redirects`) | 25/25 `scripts/check`, 12 tests across 2 files | Leaves HTTP redirects to the MCP SDK and treats redirected diagnostic `initialize` probes as inconclusive |
+| `W4-2`: MCP 2026-07-28 keepalive (`fix/mcp-stateless-keepalive`) | 25/25 `scripts/check`, 22 tests in `test_mcp_keepalive_probe.py` | Uses `list_tools()` directly for keepalive probes on MCP protocol version `2026-07-28` or later when `tools` are advertised |
+| `W4-3`: MCP server instructions (`feat/mcp-server-instructions`) | 25/25 `scripts/check`, 19 tests across 3 files | Surfaces eager MCP servers' `InitializeResult.instructions` in the volatile system-prompt tier with scope gating, Tool Search awareness, threat scanning, and caps |
+| `W4-4`: unwrapped model-facing MCP results (`feat/mcp-unwrap-result`) | 25/25 `scripts/check`, 129 tests across all 17 `tests/tools/mcp/` files (2 skipped) | Returns plain MCP `tools/call` results unwrapped when no non-duplicate `structuredContent` or `_meta` is present, tracks MCP errors out-of-band, and disables prose failure heuristics for MCP tools |
+| `W4-5`: WebApp Technical-mode JSON highlighting (`feat/webapp-technical-json-highlighting`) | 25/25 `scripts/check`, 28 `ui-node` Vitest tests | Pretty-prints embedded JSON lines and colorizes JSON tokens inside WebApp Technical-mode tool disclosures with light and dark theme classes |
+| `W4-6`: Matrix WebApp card and E2EE setup (`feat/matrix-advanced-card-env`) | 25/25 `scripts/check`, 5 tests across 2 files | Registers advanced Matrix room, session-scope, and E2EE env keys, unhides Matrix thread and mention keys, allows password-only Matrix card setup, and adds E2EE token reuse warnings |
+| Combined 17-branch merge on `v1.0.2` (`a61a967fbe`) | 25/25 `scripts/check` (484 files, 0 blocking, 2 advisory), 619 Python tests across 46 files (3 skipped) plus 181 recheck tests across 17 files, 303 Desktop and Electron Vitest tests across 10 files (4 skipped), `ui-tui` `tsc` and 44 Vitest tests, zero-diff OpenRPC and ledger | Full cross-wave compatibility check powering `0001-upstream-candidates.patch` |
 | Deferred: WebApp content privacy (`upstream-pr/webapp-content-privacy`) | Design review only | Shared renderer ownership and authenticated consent storage and API remain open |
 
 ### Limits and test ownership
@@ -613,6 +621,5 @@ the local submission branches and bases for all upstream candidate topics.
   OS clipboard integration, and financial operations are outside candidate
   evidence.
 - Detailed wave verification logs are stored locally in ignored
-  `upstream_work/wave-rebase-evidence/main/` (`origin/main` `0b92776a3d`) and
-  `upstream_work/wave-rebase-evidence/v1.0.0/` (with prior `v0.23.5` and
-  `v0.23.4` logs in sibling directories).
+  `upstream_work/wave-rebase-evidence/v1.0.2/` (with prior `main`, `v1.0.0`,
+  `v0.23.5`, and `v0.23.4` logs in sibling directories).

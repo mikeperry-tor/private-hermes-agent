@@ -9,7 +9,7 @@ from deployment import engine_command  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = 'private-hermes-webapp-build:qualification'
 # The runtime image omits this file, imported by an upstream TypeScript test.
-# Copied verbatim from source 2e0157dd930767521e3f9ed1a7f61a7b59a0576d (v1.0.0):
+# Copied verbatim from source 750c82d8c6ea29fe0d431cd71d4baef86692eb64 (v1.0.2):
 # tests/fixtures/session-resume-active-turn.json. Not used by runtime services.
 FIXTURE = ROOT / 'tests/fixtures/session-resume-active-turn.json'
 WORKSPACE = '/opt/hermes/.build/webapp-workspace/apps/desktop'

@@ -460,7 +460,7 @@ try:
     synced.parent.mkdir(parents=True, exist_ok=True)
     synced.write_text('initial fixture')
     env._sync_manager.sync(force=True)
-    pairs = [(host, path) for host, path in env._sync_manager._get_files_fn() if host == str(synced)]
+    pairs = [(entry.host_path, entry.remote_path) for entry in env._sync_manager._get_files_fn() if entry.host_path == str(synced)]
     assert len(pairs) == 1, pairs
     target = pairs[0][1]
     changed = streams.run_in(env, ['python3','-c',
