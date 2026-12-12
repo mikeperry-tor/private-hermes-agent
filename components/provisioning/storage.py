@@ -67,15 +67,28 @@ def _inspect_legacy_path(root, relative):
 
 def legacy_state_present(root, relative):
     """Return True if a legacy bind directory exists and is non-empty or unreadable."""
-    leaf = _inspect_legacy_path(root, relative)
-    if leaf is None:
-        return False
     try:
+        leaf = _inspect_legacy_path(root, relative)
+        if leaf is None:
+            return False
         return bool(os.listdir(leaf))
     except PermissionError:
         # Container-owned 0700 directories (such as data/tor owned by 101:102)
         # are unreadable by the unprivileged host operator on Linux.
         return True
+
+
+def require_migrated_legacy(root, paths=None, *, action=None):
+    """Refuse commands that would race or omit unmigrated legacy data/ directories."""
+    data_root = Path(root) / 'data'
+    targets = tuple(INTERNAL_VOLUMES) if paths is None else tuple(paths)
+    pending = [relative for relative in targets if legacy_state_present(data_root, relative)]
+    if not pending:
+        return
+    listed = ', '.join(f'data/{relative}/' for relative in pending)
+    suffix = f' before {action}' if action else ''
+    raise RuntimeError(f'Legacy {listed} has not been migrated to named volumes yet. '
+                       f'Run make up first to migrate persistent state{suffix}.')
 
 
 def _clear_directory(path):
@@ -148,6 +161,12 @@ def migrate_legacy_directory(data_root, volume_root, relative):
     if legacy is None:
         return False
     if not os.listdir(legacy):
+        legacy.rmdir()
+        if '/' in relative:
+            try:
+                legacy.parent.rmdir()
+            except OSError:
+                pass
         return False
     volume_root = Path(volume_root)
     directory(volume_root)

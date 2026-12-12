@@ -96,6 +96,22 @@ class PersistentStorageTests(unittest.TestCase):
             self.assertTrue(legacy_state_present(root, 'tor'))
             with patch('storage.os.listdir', side_effect=PermissionError('denied')):
                 self.assertTrue(legacy_state_present(root, 'tor'))
+            with patch('storage._inspect_legacy_path', side_effect=PermissionError('denied')):
+                self.assertTrue(legacy_state_present(root, 'ssh/agent'))
+
+    def test_empty_legacy_directories_are_removed_on_migration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            data_root = base / 'data'
+            volumes = base / 'volumes'
+            for relative in ('ssh/agent', 'ssh/executor', 'tor', 'tailscale'):
+                (data_root / relative).mkdir(parents=True)
+                (volumes / relative).mkdir(parents=True)
+                self.assertFalse(migrate_legacy_directory(data_root, volumes / relative, relative))
+            self.assertFalse((data_root / 'ssh').exists())
+            self.assertFalse((data_root / 'tor').exists())
+            self.assertFalse((data_root / 'tailscale').exists())
+            self.assertFalse((data_root / MIGRATED_DIR).exists())
 
     def test_legacy_migration_copies_archives_retries_and_preserves_conflicts(self):
         with tempfile.TemporaryDirectory() as folder:

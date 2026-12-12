@@ -261,10 +261,8 @@ class Controller:
         subprocess.run([sys.executable, str(self.root / 'scripts/init-config.py'), '--wallet'],
                        cwd=self.root, check=True)
         sys.path.insert(0, str(self.root / 'components/provisioning'))
-        from storage import legacy_state_present
-        if legacy_state_present(self.root / 'data', 'tor'):
-            raise RuntimeError('Legacy data/tor/ has not been migrated to the tor-data named volume yet. '
-                               'Run make up first to migrate persistent state.')
+        from storage import require_migrated_legacy
+        require_migrated_legacy(self.root, ('tor',))
         ensure_research_config_dir(self.root)
         try:
             subprocess.run(

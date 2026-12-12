@@ -10,13 +10,11 @@ from deployment import (ROOT, check_bind_sources, engine_image_available,
 sys.path.insert(0, str(ROOT / 'components/network'))
 sys.path.insert(0, str(ROOT / 'components/provisioning'))
 from onion import hostname
-from storage import legacy_state_present
+from storage import require_migrated_legacy
 
 
 def _require_migrated_tor():
-    if legacy_state_present(ROOT / 'data', 'tor'):
-        raise RuntimeError('Legacy data/tor/ has not been migrated to the tor-data named volume yet. '
-                           'Run make up first to migrate persistent state.')
+    require_migrated_legacy(ROOT, ('tor',))
 
 
 def maintenance(arguments, *, check=True):

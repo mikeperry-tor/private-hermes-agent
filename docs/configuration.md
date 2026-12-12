@@ -72,7 +72,7 @@ Offline maintenance jobs use minimal mounts and have no network access (except
 
 | Job | Purpose and mounts |
 | --- | --- |
-| `setup` | Full stack provisioning. Shares `<COMPOSE_PROJECT_NAME>-agent:local` with read-only root, no network, and `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Mounts persistent directories, `hermes-data`, and `x402_treazury-data` for ownership and lock checks, without running the wallet CLI. |
+| `setup` | Full stack provisioning. Shares `<COMPOSE_PROJECT_NAME>-agent:local` with read-only root, no network, and `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Mounts persistent directories, `hermes-data`, `x402_treazury-data`, and the five internal service named volumes (`ssh-agent`, `ssh-executor`, `x402_treazury-auth`, `tor-data`, and `tailscale-data`) for ownership, lock checks, and legacy bind migration, without running the wallet CLI. |
 | `hermes-config` | Runs the Hermes configuration CLI as UID/GID 10000 with only `hermes-data` mounted and no startup validation. Repairs incompatible settings without touching webapp credentials, executor paths, or wallet state. |
 | `setup-storage` | Prepares storage outside the executor workspace and runs named-volume filesystem lock probes. |
 | `mcp-config` | Publishes the MCP bearer token and Hermes registrations using `hermes-data` and `x402_treazury-auth` (no webapp credentials, wallet, or host `data/` mounts). Disconnection runs as UID 10000 via `hermes-config` so missing auth paths never block removal. |
@@ -718,11 +718,12 @@ includes that key).
   backups.
 - **Use `make down`, never `down -v`:** `make down` stops all profiles
   gracefully and preserves both bind directories and named volumes. Compose
-  `down -v` permanently deletes `hermes-data` and `x402_treazury-data`.
+  `down -v` permanently deletes all persistent named volumes (`hermes-data`,
+  `x402_treazury-data`, `ssh-agent`, `ssh-executor`, `x402_treazury-auth`,
+  `tor-data`, and `tailscale-data`).
 - **Preserve the Compose project name:** Restarting with the same
   `COMPOSE_PROJECT_NAME` (default `private-hermes`) reattaches existing named
-  volumes (`<COMPOSE_PROJECT_NAME>_hermes-data` and
-  `<COMPOSE_PROJECT_NAME>_x402_treazury-data`); changing `COMPOSE_PROJECT_NAME`
+  volumes (`<COMPOSE_PROJECT_NAME>_<volume>`); changing `COMPOSE_PROJECT_NAME`
   on an initialized instance detaches it from its existing volumes and creates a
   separate volume set.
 - **Preserve ownership, modes, and ACLs:** Use privileged access or a
@@ -1051,8 +1052,8 @@ values in `.env` for:
   enabled.
 
 Choose `COMPOSE_PROJECT_NAME` before the first `make up` and do not rename it
-on an initialized instance: named volumes (`<COMPOSE_PROJECT_NAME>_hermes-data`
-and `<COMPOSE_PROJECT_NAME>_x402_treazury-data`) are scoped to the project name.
+on an initialized instance: all seven persistent named volumes
+(`<COMPOSE_PROJECT_NAME>_<volume>`) are scoped to the project name.
 
 For lighter-weight separation among trusted contacts (such as separate
 messaging bots without separate checkouts), one instance can serve multiple
