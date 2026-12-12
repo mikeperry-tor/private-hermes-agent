@@ -186,7 +186,10 @@ project. Inspect any retained project before removing its resources.
 - **`make webapp-test` and `make webapp-live-test`:** Run serially.
   `make webapp-test` covers UI, auth, terminals, and content containment;
   `make webapp-live-test` verifies live Tor image retrieval, outage, and
-  recovery. See [webapp verification and qualification](webapp.md#verification-and-qualification).
+  recovery. When a browser keeps a page open across service changes, each
+  browser step has a separate deadline of 120 seconds for local checks or
+  600 seconds for live Tor checks. Service restarts and gateway readiness
+  checks run between steps. See [webapp verification and qualification](webapp.md#verification-and-qualification).
 
 ### Project mount tests
 
@@ -394,7 +397,7 @@ ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 
 | Check or contract | Docker Desktop ARM64 | Native Linux Docker ARM64 | Rootless Podman ARM64 |
 | --- | --- | --- | --- |
-| `make check` (332 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
+| `make check` (336 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
 | Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
 | `make hermes-ui-test` (TypeScript and 439 Vitest renderer tests across 22 files) | Passed | Covered by shared build | Covered by shared build |
 | `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |

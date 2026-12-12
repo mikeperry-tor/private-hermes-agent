@@ -27,14 +27,13 @@ def _read_shell_state(page):
         const root = document.documentElement;
         const splashAttr = root.hasAttribute('data-discovery-splash');
         const splashLayer = document.querySelector('[data-slot="discovery-splash-layer"]');
-        const routeCovered = root.hasAttribute('data-route-covered')
-            || Boolean(document.querySelector('[data-route-covered]'));
+        const composer = document.querySelector('[data-slot="composer-rich-input"]');
+        const routeCovered = Boolean(composer?.closest('[data-route-covered="true"], [inert]'));
         const overlay = document.querySelector('[data-glass-opaque][class*="z-(--z-connecting)"]');
         const overlayBlocking = Boolean(overlay && getComputedStyle(overlay).pointerEvents !== 'none');
         const skipBtn = [...document.querySelectorAll('button')].some(
             b => b.textContent && b.textContent.trim() === 'Continue without setup'
         );
-        const composer = document.querySelector('[data-slot="composer-rich-input"]');
         let topmost = false;
         const editable = Boolean(
             composer && composer.isContentEditable && composer.getAttribute('aria-disabled') !== 'true'
@@ -62,14 +61,15 @@ def _read_shell_state(page):
 
 def _dismiss_overlay(page, state, last_escape):
     if state['skipBtn']:
+        from playwright.sync_api import TimeoutError
         skip = page.get_by_role('button', name='Continue without setup', exact=True)
         if skip.is_visible():
             try:
                 skip.click(timeout=2000)
-            except Exception:
+            except TimeoutError:
                 pass
             return True, last_escape
-    if (state['splashAttr'] or state['routeCovered']) and time.monotonic() - last_escape >= 0.5:
+    if (state['splashAttr'] or state['splashLayer']) and time.monotonic() - last_escape >= 0.5:
         page.evaluate("""() => {
             const splash = document.querySelector('[data-slot="discovery-splash"]');
             if (splash && typeof splash.focus === 'function') {
@@ -81,6 +81,10 @@ def _dismiss_overlay(page, state, last_escape):
     return False, last_escape
 
 
+def _uncovered(state):
+    return not any(state[key] for key in ('splashAttr', 'splashLayer', 'routeCovered', 'overlayBlocking'))
+
+
 def wait_for_chat_ready(page, timeout_ms=30000):
     """Dismiss any discovery splash or route cover and wait until the composer is editable and topmost."""
     deadline = time.monotonic() + timeout_ms / 1000.0
@@ -90,11 +94,7 @@ def wait_for_chat_ready(page, timeout_ms=30000):
         state = _read_shell_state(page)
         last_state = state
         dismissed, last_escape = _dismiss_overlay(page, state, last_escape)
-        if not dismissed and (
-            state['topmost'] and state['editable']
-            and not state['splashAttr'] and not state['routeCovered']
-            and not state['overlayBlocking']
-        ):
+        if not dismissed and _uncovered(state) and state['topmost'] and state['editable']:
             return page.locator('[data-slot="composer-rich-input"]').first
         page.wait_for_timeout(150)
     raise TimeoutError(f'Timed out waiting for Hermes WebApp composer readiness: {last_state}')
@@ -105,15 +105,18 @@ def wait_for_chat_text(page, text, timeout_ms=30000, *, exact=False):
     deadline = time.monotonic() + timeout_ms / 1000.0
     last_escape = 0.0
     last_state = None
-    matches = page.get_by_text(text, exact=exact)
+    matches = page.get_by_text(text, exact=exact).and_(
+        page.locator(':not([inert], [inert] *, [data-route-covered="true"], [data-route-covered="true"] *)')
+    )
     while time.monotonic() < deadline:
-        for index in range(matches.count()):
-            candidate = matches.nth(index)
-            if candidate.is_visible():
-                return candidate
         state = _read_shell_state(page)
         last_state = state
-        _, last_escape = _dismiss_overlay(page, state, last_escape)
+        dismissed, last_escape = _dismiss_overlay(page, state, last_escape)
+        if not dismissed and _uncovered(state):
+            for index in range(matches.count()):
+                candidate = matches.nth(index)
+                if candidate.is_visible():
+                    return candidate
         page.wait_for_timeout(150)
     attached = matches.count()
     hidden_info = None

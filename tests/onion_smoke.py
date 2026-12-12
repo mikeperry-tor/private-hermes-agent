@@ -16,9 +16,11 @@ import smoke
 from deployment import compose_base, engine_command
 from settings import Settings, proxy_config
 from auth import hash_password
+from webapp_smoke import wait_ready
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = 'private-hermes-onion-test'
+PROJECT = 'private-hermes-onion-' + secrets.token_hex(8)
+os.environ.setdefault('IMAGE_PREFIX', 'private-hermes-test')
 smoke.COMPOSE = smoke.compose_command(
     PROJECT, funnel=True,
     extra=('tests/compose.yaml', 'tests/webapp-compose.yaml', 'tests/onion-compose.yaml'),
@@ -105,11 +107,11 @@ def run_suite(folder, data):
         (ROOT / '.env.example').read_text()
         + f'\nCOMPOSE_PROJECT_NAME={PROJECT}-init\nTOR_ONION_ENABLED=true\n'
     )
-    init_env = {**os.environ, 'IMAGE_PREFIX': image_prefix}
+    init_env = {**os.environ, 'IMAGE_PREFIX': image_prefix, 'CONTAINER_ENGINE': smoke.engine(), 'COMPOSE_ENV_FILES': ''}
     init_env.pop('COMPOSE_PROJECT_NAME', None)
     init_env.pop('TOR_ONION_ENABLED', None)
     init_tor_volume = f'{PROJECT}-init_tor-data'
-    with smoke.storage_fixture(init_checkout / 'data'):
+    with smoke.storage_fixture(init_checkout / 'data', project=PROJECT + '-init'):
         try:
             first_init = subprocess.run([sys.executable, 'scripts/init-config.py'], cwd=init_checkout,
                                         env=init_env, text=True, capture_output=True)
@@ -137,8 +139,8 @@ def run_suite(folder, data):
                 text=True).strip()
             assert init_identity_after == init_identity
         finally:
-            subprocess.run([*engine_command(), 'volume', 'rm', '-f', init_tor_volume],
-                           check=False, capture_output=True)
+            subprocess.run([*compose_base(), '-p', PROJECT + '-init', '-f', 'compose.yaml',
+                            '--profile', '*', 'down', '--volumes'], cwd=init_checkout, env=init_env, check=True)
     print('PASS: first-run init-config with TOR_ONION_ENABLED=true creates and preserves onion identity', flush=True)
 
     password = secrets.token_urlsafe(32)
@@ -165,45 +167,38 @@ def run_suite(folder, data):
                       TAILSCALE_FUNNEL_HOST=values['funnel_host'], TAILSCALE_FUNNEL_PORT='10000',
                       WEBAPP_TEST_CONFIG=str(folder), WEBAPP_TEST_PROXY=str(folder / 'proxy.cfg'),
                       WEBAPP_TEST_TLS=str(tls), ONION_TEST_TORRC=str(torrc))
-    try:
-        smoke.compose('up', '-d', '--no-build', '--wait', '--wait-timeout', '600')
-        from webapp_smoke import wait_ready
-        wait_ready()
-        assert state('print((p/"hs_ed25519_public_key").is_file())') == 'True'
-        # webapp_smoke import selects its own fixture project; restore ours.
-        smoke.COMPOSE = smoke.compose_command(
-            PROJECT, funnel=True,
-            extra=('tests/compose.yaml', 'tests/webapp-compose.yaml', 'tests/onion-compose.yaml'),
-        )
-        def tor_request(host=address):
-            return smoke.execute('tor', 'python3', '-c',
-                'import urllib.request; r=urllib.request.urlopen(urllib.request.Request('
-                '"http://10.203.86.3:8080/login",headers={"Host":'+repr(host)+'}),timeout=5); print(r.status)', user='101:102', check=False)
-        assert tor_request().stdout.strip() == '200'
-        assert tor_request(address + ':80').stdout.strip() == '200'
-        assert tor_request('a' * 56 + '.onion').returncode
-        if live:
-            subprocess.run([*engine_command(), 'run', '--rm', '-i', '--network', 'bridge',
-                '--user', '101:102', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-                '--read-only', '--tmpfs', '/tmp:mode=1777', '--entrypoint', 'python3',
-                project_network_image, '-c', (ROOT / 'tests/fixtures/onion-client.py').read_text()],
-                input=json.dumps([address, password]), text=True, check=True)
-        assert target().stdout.strip() == 'http://' + address
-        state('(p/"hostname").rename(p/"saved-hostname")')
-        refused = target(check=False)
-        assert refused.returncode and 'Stop runtime Tor' in refused.stderr, refused.stderr
-        # Missing hostname can put enabled Tor in a restart loop. Its engine
-        # restart policy must never race an offline identity writer.
-        smoke.compose('restart', 'tor')
-        refused = target(check=False)
-        assert refused.returncode and 'Stop runtime Tor' in refused.stderr, refused.stderr
-        smoke.compose('stop', 'tor')
-        refused = target(check=False)
-        assert refused.returncode and 'remove its container' in refused.stderr, refused.stderr
-        state('(p/"saved-hostname").rename(p/"hostname")')
-        smoke.compose('up', '-d', '--no-deps', '--wait', 'tor')
-        for service in ('hermes', 'executor'):
-            smoke.python(service, '''import socket
+    smoke.compose('up', '-d', '--no-build', '--wait', '--wait-timeout', '600')
+    wait_ready()
+    assert state('print((p/"hs_ed25519_public_key").is_file())') == 'True'
+    def tor_request(host=address):
+        return smoke.execute('tor', 'python3', '-c',
+            'import urllib.request; r=urllib.request.urlopen(urllib.request.Request('
+            '"http://10.203.86.3:8080/login",headers={"Host":'+repr(host)+'}),timeout=5); print(r.status)', user='101:102', check=False)
+    assert tor_request().stdout.strip() == '200'
+    assert tor_request(address + ':80').stdout.strip() == '200'
+    assert tor_request('a' * 56 + '.onion').returncode
+    if live:
+        subprocess.run([*engine_command(), 'run', '--rm', '-i', '--network', 'bridge',
+            '--user', '101:102', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+            '--read-only', '--tmpfs', '/tmp:mode=1777', '--entrypoint', 'python3',
+            project_network_image, '-c', (ROOT / 'tests/fixtures/onion-client.py').read_text()],
+            input=json.dumps([address, password]), text=True, check=True)
+    assert target().stdout.strip() == 'http://' + address
+    state('(p/"hostname").rename(p/"saved-hostname")')
+    refused = target(check=False)
+    assert refused.returncode and 'Stop runtime Tor' in refused.stderr, refused.stderr
+    # Missing hostname can put enabled Tor in a restart loop. Its engine
+    # restart policy must never race an offline identity writer.
+    smoke.compose('restart', 'tor')
+    refused = target(check=False)
+    assert refused.returncode and 'Stop runtime Tor' in refused.stderr, refused.stderr
+    smoke.compose('stop', 'tor')
+    refused = target(check=False)
+    assert refused.returncode and 'remove its container' in refused.stderr, refused.stderr
+    state('(p/"saved-hostname").rename(p/"hostname")')
+    smoke.compose('up', '-d', '--no-deps', '--wait', 'tor')
+    for service in ('hermes', 'executor'):
+        smoke.python(service, '''import socket
 from pathlib import Path
 assert not Path('/var/lib/tor/onion-service/hs_ed25519_secret_key').exists()
 for address in [('10.203.86.3',8080),('10.203.86.2',8080)]:
@@ -211,55 +206,53 @@ for address in [('10.203.86.3',8080),('10.203.86.2',8080)]:
  except OSError: pass
  else: raise AssertionError(address)
 ''')
-        smoke.python('webapp-proxy', '''import socket
+    smoke.python('webapp-proxy', '''import socket
 for address in [('10.203.86.2',8080),('10.203.86.2',19080),('1.1.1.1',443),('169.254.169.254',80),('10.203.83.3',8337)]:
  try: socket.create_connection(address,timeout=.5)
  except OSError: pass
  else: raise AssertionError(address)
 ''')
-        smoke.execute('tor', 'python3', '-c', '''import socket
+    smoke.execute('tor', 'python3', '-c', '''import socket
 for address in [('10.203.86.3',9120),('10.203.85.2',9120),('10.203.83.3',8337)]:
  try: socket.create_connection(address,timeout=.5)
  except OSError: pass
  else: raise AssertionError(address)
 ''', user='101:102')
-        print('PASS: actual Tor→HAProxy, exact Host, live inspection/writer refusal and forbidden ingress/private paths', flush=True)
-        identifier = smoke.compose('ps', '-q', 'tor').stdout.strip()
-        subprocess.run([os.environ.get('WEBAPP_BROWSER_PYTHON', sys.executable),
-                        str(ROOT / 'tests/onion_browser.py'), identifier, address, str(folder / 'password')], check=True)
-        smoke.python('hermes', 'import sqlite3; '
-            'db=sqlite3.connect("/opt/data/webapp-image-consent.sqlite3"); '
-            'assert db.execute("SELECT browser_origin FROM tor_images WHERE external_origin=?",'
-            '("https://public.test",)).fetchall()==[('+repr('http://' + address)+',)]')
-        if os.environ.get('TOR_BROWSER_PYTHON'):
-            subprocess.run([os.environ['TOR_BROWSER_PYTHON'], str(ROOT / 'tests/onion_tor_browser.py'),
-                            identifier, address, str(folder / 'password')], check=True)
-        # Reuse the maintained localhost/Funnel checks once while all three
-        # frontends coexist, before restart tests interrupt their connections.
-        subprocess.run([os.environ.get('WEBAPP_BROWSER_PYTHON', sys.executable),
-                        str(ROOT / 'tests/webapp_browser.py'), str(folder / 'password')], check=True)
-        for service in ('tor', 'webapp-proxy'):
-            smoke.compose('restart', service)
-            wait_ready()
-            assert tor_request().stdout.strip() == '200'
-        smoke.compose('stop', 'tor')
-        wait_ready()
-        assert target().stdout.strip() == 'http://' + address
-        smoke.compose('up', '-d', '--no-deps', '--wait', 'tor')
-        assert tor_request().stdout.strip() == '200'
-        render(False); os.environ['TOR_ONION_ENABLED'] = 'false'
-        smoke.compose('up', '-d', '--no-deps', '--force-recreate', '--wait', 'tor', 'webapp-proxy')
-        wait_ready()
-        assert tor_request().returncode
-        smoke.python('tor', 'from pathlib import Path; assert "HiddenServiceDir" not in Path("/tmp/private-hermes-torrc").read_text()')
-        render(True); os.environ['TOR_ONION_ENABLED'] = 'true'
-        smoke.compose('up', '-d', '--no-deps', '--force-recreate', '--wait', 'tor', 'webapp-proxy')
+    print('PASS: actual Tor→HAProxy, exact Host, live inspection/writer refusal and forbidden ingress/private paths', flush=True)
+    identifier = smoke.compose('ps', '-q', 'tor').stdout.strip()
+    subprocess.run([os.environ.get('WEBAPP_BROWSER_PYTHON', sys.executable),
+                    str(ROOT / 'tests/onion_browser.py'), identifier, address, str(folder / 'password')], check=True)
+    smoke.python('hermes', 'import sqlite3; '
+        'db=sqlite3.connect("/opt/data/webapp-image-consent.sqlite3"); '
+        'assert db.execute("SELECT browser_origin FROM tor_images WHERE external_origin=?",'
+        '("https://public.test",)).fetchall()==[('+repr('http://' + address)+',)]')
+    if os.environ.get('TOR_BROWSER_PYTHON'):
+        subprocess.run([os.environ['TOR_BROWSER_PYTHON'], str(ROOT / 'tests/onion_tor_browser.py'),
+                        identifier, address, str(folder / 'password')], check=True)
+    # Reuse the maintained localhost/Funnel checks once while all three
+    # frontends coexist, before restart tests interrupt their connections.
+    subprocess.run([os.environ.get('WEBAPP_BROWSER_PYTHON', sys.executable),
+                    str(ROOT / 'tests/webapp_browser.py'), str(folder / 'password')], check=True)
+    for service in ('tor', 'webapp-proxy'):
+        smoke.compose('restart', service)
         wait_ready()
         assert tor_request().stdout.strip() == '200'
-        assert state('print(hashlib.sha256((p/"hs_ed25519_secret_key").read_bytes()).hexdigest())') == identity
-        print('PASS: restart, outage, withdrawal and disable/re-enable preserve identity and localhost access', flush=True)
-    finally:
-        smoke.compose('down', '--volumes', '--remove-orphans')
+    smoke.compose('stop', 'tor')
+    wait_ready()
+    assert target().stdout.strip() == 'http://' + address
+    smoke.compose('up', '-d', '--no-deps', '--wait', 'tor')
+    assert tor_request().stdout.strip() == '200'
+    render(False); os.environ['TOR_ONION_ENABLED'] = 'false'
+    smoke.compose('up', '-d', '--no-deps', '--force-recreate', '--wait', 'tor', 'webapp-proxy')
+    wait_ready()
+    assert tor_request().returncode
+    smoke.python('tor', 'from pathlib import Path; assert "HiddenServiceDir" not in Path("/tmp/private-hermes-torrc").read_text()')
+    render(True); os.environ['TOR_ONION_ENABLED'] = 'true'
+    smoke.compose('up', '-d', '--no-deps', '--force-recreate', '--wait', 'tor', 'webapp-proxy')
+    wait_ready()
+    assert tor_request().stdout.strip() == '200'
+    assert state('print(hashlib.sha256((p/"hs_ed25519_secret_key").read_bytes()).hexdigest())') == identity
+    print('PASS: restart, outage, withdrawal and disable/re-enable preserve identity and localhost access', flush=True)
 
 
 def main():
@@ -268,7 +261,10 @@ def main():
         os.environ.update(WEBAPP_TEST_CONFIG=str(folder), WEBAPP_TEST_PROXY=str(folder / 'proxy.cfg'),
                           WEBAPP_TEST_TLS=str(folder / 'tls'), ONION_TEST_TORRC=str(folder / 'torrc'))
         with smoke.storage_fixture(folder / 'checkout/data') as data:
-            run_suite(folder, data)
+            try:
+                run_suite(folder, data)
+            finally:
+                smoke.compose('down', '--volumes', '--remove-orphans')
 
 
 if __name__ == '__main__':

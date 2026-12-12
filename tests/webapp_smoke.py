@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 import smoke
+from browser_steps import browser_steps
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'components/webapp'))
@@ -43,11 +44,30 @@ def wait_ready():
     for attempt in range(480):
         try:
             if http('/login')[0] == 200:
-                return
+                break
         except OSError:
             pass
         time.sleep(0.25)
-    raise RuntimeError('Native gateway webapp did not become ready')
+    else:
+        raise RuntimeError('Native gateway webapp did not become ready')
+    # The dashboard serves login during the gateway's restart backoff.
+    # gateway/status.py caps that delay at 300 seconds. Allow the same
+    # additional startup time as the project mount lifecycle test.
+    result = smoke.python('hermes', '''
+import time
+from hermes_cli.gateway_runtime import discover_gateway_endpoint
+from hermes_constants import get_hermes_home
+deadline = time.monotonic() + 300 + 75
+while True:
+    gateway = discover_gateway_endpoint(get_hermes_home())
+    if gateway.state == 'ready':
+        break
+    if time.monotonic() >= deadline:
+        raise RuntimeError(f'Gateway unavailable: {gateway.state} ({gateway.reason_code})')
+    time.sleep(.5)
+''', check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr or 'Cannot check gateway readiness')
 
 
 def browser_checks(password_path, mode="full"):
@@ -67,24 +87,18 @@ def live_egress_checks(folder):
         return sum(int(line.split()[0]) for line in table.splitlines()
                    if 'REDIRECT' in line and '10.204.80.2' in line and 'tcp' in line)
     before = tor_redirect_count()
-    child = subprocess.Popen([os.environ.get('WEBAPP_BROWSER_PYTHON', sys.executable),
-                              str(ROOT / 'tests/content_tor_browser.py'), str(folder / 'password')],
-                             stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
-    try:
-        assert child.stdout.readline().strip() == 'READY_TOR_DOWN'
+    command = [os.environ.get('WEBAPP_BROWSER_PYTHON', sys.executable),
+               str(ROOT / 'tests/content_tor_browser.py'), str(folder / 'password')]
+    # Allow the live Tor test window for each stage, including up to four
+    # retrieval attempts with separate DNS, connection, and read waits.
+    with browser_steps(command, timeout=600) as step:
+        step('READY_TOR_DOWN')
         assert tor_redirect_count() > before, 'No agent transparent Tor redirect activity during real image retrieval'
-        smoke.compose('stop','tor')
-        child.stdin.write('down\n'); child.stdin.flush()
-        assert child.stdout.readline().strip() == 'READY_TOR_RESTART'
-        smoke.compose('up','-d','--no-deps','--wait','--wait-timeout','600','tor')
-        child.stdin.write('restart\n'); child.stdin.flush()
-        output, _ = child.communicate()
-        print(output,end='',flush=True)
-        assert child.returncode == 0
-        print('PASS: real image retrieval has separate Tor exit and transparent-route counter evidence',flush=True)
-    finally:
-        if child.poll() is None:
-            child.terminate(); child.wait()
+        smoke.compose('stop', 'tor')
+        step('READY_TOR_RESTART', send='down')
+        smoke.compose('up', '-d', '--no-deps', '--wait', '--wait-timeout', '600', 'tor')
+        step(send='restart')
+        print('PASS: real image retrieval has separate Tor exit and transparent-route counter evidence', flush=True)
 
 
 def run_suite():
@@ -134,7 +148,6 @@ def run_suite():
             )
         try:
             print('Starting real pinned Hermes with local and simulated HTTPS ingress...', flush=True)
-            smoke.compose('down', '--volumes', '--remove-orphans')
             smoke.compose('up', '-d', '--no-build', '--wait', '--wait-timeout', '600')
             assert not smoke.compose('ps', '-q', 'tailscale').stdout.strip(), 'Real Tailscale must never start in tests'
             wait_ready()
@@ -294,27 +307,20 @@ for host,port in (('10.203.85.2',9120),('10.203.85.3',8080),('10.203.85.3',19120
             (folder / 'proxy.cfg').write_text(render_proxy(values))
             smoke.compose('up', '-d', '--no-deps', '--force-recreate', 'hermes', 'webapp-proxy')
             wait_ready()
-            child = subprocess.Popen([os.environ.get('WEBAPP_BROWSER_PYTHON', sys.executable),
-                                      str(ROOT / 'tests/content_stale_browser.py'), str(folder / 'password')],
-                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-            try:
-                assert child.stdout.readline().strip() == 'READY_RESTART'
+            command = [browser_python, str(ROOT / 'tests/content_stale_browser.py'), str(folder / 'password')]
+            # Each local stage gets the WebApp readiness window. Restarts
+            # and gateway backoff happen between browser stages.
+            with browser_steps(command, timeout=120) as step:
+                step('READY_RESTART')
                 smoke.compose('restart', 'hermes')
                 wait_ready()
-                child.stdin.write('restart\n'); child.stdin.flush()
-                assert child.stdout.readline().strip() == 'READY_OFF'
+                step('READY_OFF', send='restart')
                 os.environ['WEBAPP_EXTERNAL_CONTENT'] = 'off'
                 values['external_content'] = 'off'
                 (folder / 'proxy.cfg').write_text(render_proxy(values))
                 smoke.compose('up', '-d', '--no-deps', '--force-recreate', 'hermes', 'webapp-proxy')
                 wait_ready()
-                child.stdin.write('off\n'); child.stdin.flush()
-                output, _ = child.communicate()
-                print(output, end='', flush=True)
-                assert child.returncode == 0
-            finally:
-                if child.poll() is None:
-                    child.terminate(); child.wait()
+                step(send='off')
             # Restore the default for the remaining integrated activation checks.
             os.environ['WEBAPP_EXTERNAL_CONTENT'] = 'tor_proxied'
             values['external_content'] = 'tor_proxied'
