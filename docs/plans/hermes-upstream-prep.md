@@ -11,16 +11,18 @@ upgrades.
 
 - **Plan path:** `docs/plans/hermes-upstream-prep.md`
 - **Wrapper branch and starting commit:** `hermes-v1.0.2` at `c39aa59`
-- **Current status:** Stage 1 (`0b92776a3d -> v1.0.2` `750c82d8c6ea29fe0d431cd71d4baef86692eb64`)
-  Phase 0, Phase 1 (all 17 active wave branches `W1-1` through `W4-6` on
-  `v1.0.2` with `0014`-`0017` folded into `W2-3`, `W3-1`, and `W3-3`), and
-  Phase 2 (`stack-patches/v1.0.2/combined` at `2826d60804` with fresh
-  independent review and all findings resolved) are complete. Paused before
-  Phase 3 for the Private Hermes `v1.0.2` stack upgrade and cross-engine
-  qualification. Prior heads are preserved under `backup/0b92776a3d/*`,
-  `backup/v1.0.0/*`, `backup/v0.23.5/*`, `backup/04be1bc06/*`,
-  `backup/88a1c1f4b/*`, `backup/v0.23.4/*`, `stack-patches/v1.0.0/combined`
-  (`8785b73a1`), `stack-patches/v0.23.5/combined` (`5e66fe393`),
+- **Current status:** Stage 1 (`0b92776a3d -> v1.0.2` `750c82d8c6ea29fe0d431cd71d4baef86692eb64`),
+  the Private Hermes `v1.0.2` stack upgrade and full cross-engine qualification
+  (`stack-patches/v1.0.2/combined` at `a61a967fbe`, `0001-upstream-candidates.patch`
+  `aff9d95af7e8`), and Stage 2 Phase 3 (all 17 active wave branches `W1-1`
+  through `W4-6` rebased onto `origin/main` `59e88db4b9323b328228fc2cccfb37e8a13d4d18`,
+  verified across the combined stack in offline Docker, independently reviewed,
+  and with submission drafts refreshed) are complete. Prior heads are
+  preserved under `backup/v1.0.2/*`, `backup/0b92776a3d/*`, `backup/v1.0.0/*`,
+  `backup/v0.23.5/*`, `backup/04be1bc06/*`, `backup/88a1c1f4b/*`,
+  `backup/v0.23.4/*`, `stack-patches/v1.0.2/combined` (`a61a967fbe`),
+  `stack-patches/v1.0.0/combined` (`8785b73a1`),
+  `stack-patches/v0.23.5/combined` (`5e66fe393`),
   `stack-patches/v0.23.4/combined` (`1cdcf6a54338c0f02b2a09f280a688ff20ad5ad7`),
   and the `v0.23.3` release replay (`1d3dec980055f3bbffaa15e5eabf7a998520d962`).
 - **Two-stage `v1.0.2` strategy:** Follow
@@ -120,15 +122,16 @@ Update this table in place as each phase and branch completes.
 | `W4-6` Matrix WebApp card and E2EE setup | `feat/matrix-advanced-card-env` | `v1.0.2` (`750c82d8c6`) | `a4ea23fca0` (1 commit, from `0019`) | `scripts/check` 25/25 ok; 5/5 passed across 2 files (`W4-6.log` + `combined-recheck.log`) | `W4-6-matrix-advanced-card-env.md` | Clean (fresh subagent; nit fixed) | Done |
 | Phase 2: Combined `v1.0.2` replay, `stack-patches/v1.0.2/combined`, and review | `stack-patches/v1.0.2/combined` | `v1.0.2` (`750c82d8c6`) | `a61a967fbe` (526 files) | `scripts/check` 25/25 ok (484 files, 0 blocking, 2 advisory); 46 Python files (619/619, 3 skipped), 15 recheck files (172/172, 1 skipped), and 9/9 updated `W1-2` and `W1-3` browser tests; 10 Desktop and Electron Vitest files (303/303, 4 skipped); `ui-tui` `tsc` and 44/44; OpenRPC and ledger zero diff | n/a | Clean (fresh subagent; 3 findings and 2 nits fixed and re-verified) | Done |
 | Pause: Private Hermes `v1.0.2` stack upgrade and cross-engine qualification | `0001-upstream-candidates.patch` and wrapper pin | `v1.0.2` (`750c82d8c6`) | `a61a967fbe` -> `0001` (`aff9d95af7e8`) | macOS Docker Desktop ARM64, Debian 13 native Linux Docker ARM64, and Debian 13 rootless Podman ARM64 passed `make check` (308 tests), `tests/hermes_build.py`, `make test`, `make webapp-test`, `make computer-use-test`, `make browser-use-test`, `make onion-test`, `make storage-test`, `make images-test`, `make plugins-test`, `make x402_treazury-test`, and all 5 standalone smoke scripts (`bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py`); macOS passed `make hermes-ui-test` (439 tests across 22 files); rootless Podman passed `make podman-paths-test` (39/39) | n/a | Clean (fresh subagent) | Done |
-| Phase 3: Verify wave sync, clean history, and hop `W1-1` through `W4-6` onto `origin/main` | `W1-1` through `W4-6` plus combined check | Latest `origin/main` | Pending | Pending | Pending | Pending | Pending |
+| Phase 3: Verify wave sync, clean history, and hop `W1-1` through `W4-6` onto `origin/main` | `W1-1` through `W4-6` plus combined check | `origin/main` (`59e88db4b9`) | 17 branches rebased (`backup/v1.0.2/*` saved); combined check `61b352fcac` (deleted after verification) | `scripts/check --base 59e88db4b9` 25/25 ok (481 files, 0 blocking, 2 advisory); 27 focused Python suites (486 passed, 12 skipped, 0 failed); Desktop `tsc --noEmit` (0 errors) and 17 Desktop and Electron Vitest files (432 passed, 4 skipped); `ui-tui` `hermes-ink` build, `tsc --noEmit`, and 3 Vitest files (44/44); OpenRPC and `serve_handler_ledger.json` zero diff | All 17 `W*.md` drafts refreshed | Clean (fresh subagent; draft SHAs, paths, and counts fixed) | Done |
 
 #### Open findings and next action
 
-- **Next action:** The Private Hermes `v1.0.2` stack upgrade (`stack-patches/v1.0.2/combined`
-  `a61a967fbe`, `0001-upstream-candidates.patch` `aff9d95af7e8`) is qualified on
-  macOS Docker Desktop ARM64, Debian 13 native Linux Docker ARM64, and Debian 13
-  rootless Podman ARM64, and independently reviewed. Proceed to Phase 3 (hop
-  `W1-1` through `W4-6` onto latest `origin/main`).
+- **Next action:** Review and push the 17 `origin/main`-based submission
+  branches (`W1-1` through `W4-6`) and `stack-patches/v1.0.2/combined`
+  (`a61a967fbe`) to `fork` (`git@github.com:mikeperry-tor/hermes-agent.git`),
+  then open upstream PRs in wave order (starting with `W1-1`
+  `fix/managed-config`) using the refreshed drafts under
+  `upstream_work/submissions/W*.md`.
 
 ## 1. Branches to submit
 
@@ -144,25 +147,25 @@ configuration keys alongside all consumers that enforce them. Wave 4 contains
 independent `main`-based MCP, WebApp Technical-mode, and Matrix card
 improvements with no dependency on Waves 1-3.
 
-| ID | Draft (`upstream_work/submissions/`) | Local branch | Current head (`v1.0.2` `750c82d8c6` base) | Review base | Current scope (`base..HEAD`) | Status |
+| ID | Draft (`upstream_work/submissions/`) | Local branch | Current head (`origin/main` `59e88db4b9` base) | Review base | Current scope (`base..HEAD`) | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `W1-1` | `W1-1-managed-config.md` | `fix/managed-config` | `6d9aad6475` | `v1.0.2` (`750c82d8c6`) | 2 commits | Verified on `v1.0.2`; carries `contributors/emails/mikeperry-git@untrusted.systems`. |
-| `W1-2` | `W1-2-ssh-workspace-fixes.md` | `fix/ssh-workspace` | `6b4f6503b9` | `v1.0.2` (`750c82d8c6`) | 6 commits | Verified on `v1.0.2`. |
-| `W1-3` | `W1-3-executor-desktop-browser-fixes.md` | `fix/executor-desktop-browser` | `5f806a8295` | `v1.0.2` (`750c82d8c6`) | 3 commits | Verified on `v1.0.2`. |
-| `W1-4` | `W1-4-terminal-ssh-cwd.md` | `fix/terminal-ssh-cwd` | `4137ce99d9` | `v1.0.2` (`750c82d8c6`) | 1 commit | Verified on `v1.0.2`. |
-| `W1-5` | `W1-5-tts-output-placement.md` | `fix/tts-output-placement` | `06076819dc` | `v1.0.2` (`750c82d8c6`) | 1 commit | Verified on `v1.0.2`. |
-| `W2-1` | `W2-1-ssh-client-config.md` | `feat/ssh-client-config` | `435b1fc557` | `W1-1` (`6d9aad6475`) | 1 commit | Verified on `v1.0.2`; enables `terminal.ssh_config` via `hermes_cli/terminal_env.py`. |
-| `W2-2` | `W2-2-url-reference-fetching.md` | `feat/url-reference-fetching` | `cf0539c324` | `W1-1` (`6d9aad6475`) | 1 commit | Verified on `v1.0.2`; enables `context_references.fetch_urls: false`. |
-| `W2-3` | `W2-3-managed-tool-denials.md` | `feat/managed-tool-denials` | `b9369911b6` | `W1-1` (`6d9aad6475`) | 6 commits (`0015` folded) | Verified on `v1.0.2`; 6 linear commits enabling `tools.disabled`. |
-| `W3-1` | `W3-1-executor-desktop-placement.md` | `feat/executor-desktop-placement` | `769146421e` | `W2-1` and `W1-3` | 4 commits (`0016` folded) | Verified on `v1.0.2`; 4 sequential commits. |
-| `W3-2` | `W3-2-webapp-executor-terminals.md` | `feat/webapp-executor-terminals` | `7d284143fa` | `W1-1` and `W1-4` | 6 commits | Verified on `v1.0.2`; 6 sequential commits. |
-| `W3-3` | `W3-3-ssh-executor-isolation.md` | `feat/ssh-executor-isolation` | `dd09939c24` | `W2-1` and `W1-2` | 10 commits (`0014` and `0017` folded) | Verified on `v1.0.2`; 10 sequential commits with splittable skills #9 and cron #10 tails. |
-| `W4-1` | `W4-1-mcp-probe-redirects.md` | `fix/mcp-probe-redirects` | `4b8a42b89d` | `v1.0.2` (`750c82d8c6`) | 1 commit (from `0011`) | Verified on `v1.0.2`. |
-| `W4-2` | `W4-2-mcp-stateless-keepalive.md` | `fix/mcp-stateless-keepalive` | `15d5f3a03e` | `v1.0.2` (`750c82d8c6`) | 1 commit (from `0020`) | Verified on `v1.0.2`. |
-| `W4-3` | `W4-3-mcp-server-instructions.md` | `feat/mcp-server-instructions` | `22ce3f622b` | `v1.0.2` (`750c82d8c6`) | 1 commit (from `0012`) | Verified on `v1.0.2`. |
-| `W4-4` | `W4-4-mcp-unwrap-result.md` | `feat/mcp-unwrap-result` | `5d30e1faea` | `v1.0.2` (`750c82d8c6`) | 1 commit (from `0013` backend) | Verified on `v1.0.2`. |
-| `W4-5` | `W4-5-webapp-technical-json-highlighting.md` | `feat/webapp-technical-json-highlighting` | `436377c908` | `v1.0.2` (`750c82d8c6`) | 1 commit (from `0013` frontend and `0018`) | Verified on `v1.0.2`. |
-| `W4-6` | `W4-6-matrix-advanced-card-env.md` | `feat/matrix-advanced-card-env` | `a4ea23fca0` | `v1.0.2` (`750c82d8c6`) | 1 commit (from `0019`) | Verified on `v1.0.2`. |
+| `W1-1` | `W1-1-managed-config.md` | `fix/managed-config` | `1af44cd304` | `origin/main` (`59e88db4b9`) | 2 commits | Verified on `origin/main`; carries `contributors/emails/mikeperry-git@untrusted.systems`. |
+| `W1-2` | `W1-2-ssh-workspace-fixes.md` | `fix/ssh-workspace` | `9291d06e0e` | `origin/main` (`59e88db4b9`) | 6 commits | Verified on `origin/main` (adapted to `tools/builtin/files/` and `FileLedger`). |
+| `W1-3` | `W1-3-executor-desktop-browser-fixes.md` | `fix/executor-desktop-browser` | `f938fc409d` | `origin/main` (`59e88db4b9`) | 3 commits | Verified on `origin/main` (includes `_CLEAR_STALE_SINGLETON` NUL normalization). |
+| `W1-4` | `W1-4-terminal-ssh-cwd.md` | `fix/terminal-ssh-cwd` | `c7c7cc9852` | `origin/main` (`59e88db4b9`) | 1 commit | Verified on `origin/main`. |
+| `W1-5` | `W1-5-tts-output-placement.md` | `fix/tts-output-placement` | `228ba8d237` | `origin/main` (`59e88db4b9`) | 1 commit | Verified on `origin/main`. |
+| `W2-1` | `W2-1-ssh-client-config.md` | `feat/ssh-client-config` | `051b836bae` | `W1-1` (`1af44cd304`) | 1 commit | Verified on `origin/main`; enables `terminal.ssh_config` via `hermes_cli/terminal_env.py`. |
+| `W2-2` | `W2-2-url-reference-fetching.md` | `feat/url-reference-fetching` | `06ff19d355` | `W1-1` (`1af44cd304`) | 1 commit | Verified on `origin/main`; enables `context_references.fetch_urls: false`. |
+| `W2-3` | `W2-3-managed-tool-denials.md` | `feat/managed-tool-denials` | `77d1bb6fd0` | `W1-1` (`1af44cd304`) | 6 commits (`0015` folded) | Verified on `origin/main`; 6 linear commits enabling `tools.disabled`. |
+| `W3-1` | `W3-1-executor-desktop-placement.md` | `feat/executor-desktop-placement` | `be9733cab7` | `W2-1` and `W1-3` | 4 commits (`0016` folded) | Verified on `origin/main`; 4 sequential commits. |
+| `W3-2` | `W3-2-webapp-executor-terminals.md` | `feat/webapp-executor-terminals` | `197d10e1a6` | `W1-1` and `W1-4` | 6 commits | Verified on `origin/main`; 6 sequential commits (adapted to `runsElsewhere` and `host_terminal` surface policy). |
+| `W3-3` | `W3-3-ssh-executor-isolation.md` | `feat/ssh-executor-isolation` | `3892bac265` | `W2-1` and `W1-2` | 10 commits (`0014` and `0017` folded) | Verified on `origin/main`; 10 sequential commits with splittable skills #9 and cron #10 tails. |
+| `W4-1` | `W4-1-mcp-probe-redirects.md` | `fix/mcp-probe-redirects` | `64e693f95c` | `origin/main` (`59e88db4b9`) | 1 commit (from `0011`) | Verified on `origin/main`. |
+| `W4-2` | `W4-2-mcp-stateless-keepalive.md` | `fix/mcp-stateless-keepalive` | `956a3878f6` | `origin/main` (`59e88db4b9`) | 1 commit (from `0020`) | Verified on `origin/main`. |
+| `W4-3` | `W4-3-mcp-server-instructions.md` | `feat/mcp-server-instructions` | `427b8a62f6` | `origin/main` (`59e88db4b9`) | 1 commit (from `0012`) | Verified on `origin/main`. |
+| `W4-4` | `W4-4-mcp-unwrap-result.md` | `feat/mcp-unwrap-result` | `a96fe8d3b7` | `origin/main` (`59e88db4b9`) | 1 commit (from `0013` backend) | Verified on `origin/main`. |
+| `W4-5` | `W4-5-webapp-technical-json-highlighting.md` | `feat/webapp-technical-json-highlighting` | `8b7266e3b8` | `origin/main` (`59e88db4b9`) | 1 commit (from `0013` frontend and `0018`) | Verified on `origin/main`. |
+| `W4-6` | `W4-6-matrix-advanced-card-env.md` | `feat/matrix-advanced-card-env` | `4661e09b45` | `origin/main` (`59e88db4b9`) | 1 commit (from `0019`) | Verified on `origin/main`. |
 | Deferred | `deferred-webapp-content-privacy.md` | `upstream-pr/webapp-content-privacy` | `25a1302eacb563c59eb3b7454c1a53f8c89f274c` | Deferred | Design only (0 commits) | Downstream patches `0008`-`0010` remain until upstream design settles. |
 
 ## 2. Upstream submission and merge-order checklist

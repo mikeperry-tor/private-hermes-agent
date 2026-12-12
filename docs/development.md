@@ -573,7 +573,8 @@ with isolated homes, `--init`, no engine socket, and no private mounts (using
 `scripts/check` and containerized Python and Node toolchains). The packaged
 release replay targets Hermes v1.0.2 (`750c82d8c6ea29fe0d431cd71d4baef86692eb64`,
 `stack-patches/v1.0.2/combined` at `a61a967fbe16208f55cb1457fc5a7b54d4aedc23`),
-covering all 17 submission branches (`W1-1` through `W4-6`). The
+and all 17 active submission branches (`W1-1` through `W4-6`) are also rebased
+and verified on `origin/main` (`59e88db4b9323b328228fc2cccfb37e8a13d4d18`). The
 [submission plan](plans/hermes-upstream-prep.md#1-branches-to-submit) records
 the local submission branches, bases, and verification checkpoints for all
 upstream candidate topics.
@@ -598,6 +599,7 @@ upstream candidate topics.
 | `W4-5`: WebApp Technical-mode JSON highlighting (`feat/webapp-technical-json-highlighting`) | 25/25 `scripts/check`, 28 `ui-node` Vitest tests | Pretty-prints embedded JSON lines and colorizes JSON tokens inside WebApp Technical-mode tool disclosures with light and dark theme classes |
 | `W4-6`: Matrix WebApp card and E2EE setup (`feat/matrix-advanced-card-env`) | 25/25 `scripts/check`, 5 tests across 2 files | Registers advanced Matrix room, session-scope, and E2EE env keys, unhides Matrix thread and mention keys, allows password-only Matrix card setup, and adds E2EE token reuse warnings |
 | Combined 17-branch merge on `v1.0.2` (`a61a967fbe`) | 25/25 `scripts/check` (484 files, 0 blocking, 2 advisory), 619 Python tests across 46 files (3 skipped) plus 181 recheck tests across 17 files, 303 Desktop and Electron Vitest tests across 10 files (4 skipped), `ui-tui` `tsc` and 44 Vitest tests, zero-diff OpenRPC and ledger | Full cross-wave compatibility check powering `0001-upstream-candidates.patch` |
+| Combined 17-branch merge on `origin/main` (`59e88db4b9`) | 25/25 `scripts/check` (481 files, 0 blocking, 2 advisory), 486 Python tests across 27 focused files (12 skipped), Desktop `tsc --noEmit` and 432 Desktop and Electron Vitest tests across 17 files (4 skipped), `ui-tui` `tsc` and 44 Vitest tests, zero-diff OpenRPC and ledger | Cross-wave compatibility check for the 17 active submission branches on `origin/main` |
 | Deferred: WebApp content privacy (`upstream-pr/webapp-content-privacy`) | Design review only | Shared renderer ownership and authenticated consent storage and API remain open |
 
 ### Limits and test ownership
@@ -621,5 +623,6 @@ upstream candidate topics.
   OS clipboard integration, and financial operations are outside candidate
   evidence.
 - Detailed wave verification logs are stored locally in ignored
-  `upstream_work/wave-rebase-evidence/v1.0.2/` (with prior `main`, `v1.0.0`,
-  `v0.23.5`, and `v0.23.4` logs in sibling directories).
+  `upstream_work/wave-rebase-evidence/main/` and
+  `upstream_work/wave-rebase-evidence/v1.0.2/` (with prior `v1.0.0`, `v0.23.5`,
+  and `v0.23.4` logs in sibling directories).
