@@ -629,6 +629,138 @@ profile
 ([Docker profile unloading](https://docs.docker.com/engine/security/apparmor/#load-and-unload-profiles)),
 and run `make up`.
 
+## Voice input and output (STT and TTS)
+
+Hermes includes speech-to-text (STT) transcription, text-to-speech (TTS)
+synthesis, and WebApp voice conversations. Because the Hermes container runs
+headless without host audio hardware and disables runtime lazy package installs
+(`HERMES_DISABLE_LAZY_INSTALLS=1`), configure voice through either a local
+OpenAI-compatible speech server on the host or LAN (such as oMLX on macOS) or
+Hermes's built-in cloud STT and TTS providers routed over Tor.
+
+### WebApp relay and UI settings
+
+In the WebApp, voice settings live under **Settings -> Voice** across three
+sub-tabs:
+
+- **Conversation:** `voice.voice_chat_mode`, `voice.max_recording_seconds`, and
+  `voice.client_direct` (which applies to non-WebApp surfaces; the WebApp
+  surface always relays `chained` STT and TTS).
+- **Transcription:** `stt.enabled`, `stt.provider`, `stt.streaming`,
+  `stt.echo_transcripts`, and the selected provider's model.
+- **Speech:** `voice.auto_tts`, `tts.provider`, and the selected provider's
+  model and voice.
+
+For built-in cloud STT and TTS providers at their default endpoints (and free
+Edge TTS, which needs no API key), you can configure everything in the WebApp
+by adding provider credentials under **Capabilities** and selecting the
+provider, model, and voice under **Settings -> Voice**. You only need the
+`hermes-config` commands below when pointing `openai` STT or TTS at a custom
+host or LAN server.
+
+In the default `chained` mode (`voice.voice_chat_mode: chained`), the WebApp
+relays browser voice audio through Hermes's authenticated same-origin
+`/api/audio/*` endpoints without exposing provider keys to the browser. Relayed
+audio follows the stack's Tor egress (for cloud providers) and granted host or
+LAN sockets (for local OpenAI-compatible speech servers), and Private Hermes's
+same-origin `connect-src` policy blocks direct browser HTTP and WebSocket
+requests in private content modes (`tor_proxied`, `ask`, and `off`).
+
+Keep `voice.voice_chat_mode` set to `chained` if you want all voice traffic
+routed through the stack. In `gpt-live` mode, Hermes negotiates the session
+over Tor (keeping the OpenAI API key off the browser), and your browser then
+opens a direct WebRTC (`RTCPeerConnection`) from your host network to OpenAI.
+Because that connection originates in your host browser rather than a
+container, stack firewalls cannot block it and CSP `connect-src` does not
+restrict WebRTC.
+
+### Configuring a local OpenAI-compatible STT and TTS server
+
+The WebApp Voice UI exposes provider, model, and voice fields, but it does not
+expose custom `base_url`, local `api_key`, or `pcm_sample_rate` overrides. Set
+the full STT and TTS configuration in Hermes's profile `config.yaml` with
+`hermes-config` (no additional changes in **Settings -> Voice** are required
+afterward unless you want to adjust optional preferences such as
+`voice.auto_tts` or `stt.echo_transcripts`):
+
+1. Grant the speech server's exact host port or LAN socket in `.env` using
+   `HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS` or
+   `HERMES_INTEGRATIONS_LAN_ENDPOINTS`, then apply the grant with `make down`
+   followed by `make up` (see
+   [local inference and HTTP MCP](#local-inference-and-http-mcp)). Ensure the
+   host server accepts `Host: host.docker.internal:<port>`.
+
+2. Configure Hermes for the server (replace `<port>`, model IDs, and voice name
+   with the values your server exposes under `/v1/models` and
+   `/v1/audio/voices`; add `-e HERMES_HOME=/opt/data/profiles/<name>` after
+   `--no-deps` for a named profile):
+
+   ```sh
+   # STT (OpenAI-compatible /v1/audio/transcriptions)
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set stt.enabled true
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set stt.provider openai
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set stt.openai.base_url http://host.docker.internal:<port>/v1
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set stt.openai.api_key local
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set stt.openai.model mlx-community/parakeet-tdt-0.6b-v3
+
+   # TTS (OpenAI-compatible /v1/audio/speech)
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set tts.provider openai
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set tts.openai.base_url http://host.docker.internal:<port>/v1
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set tts.openai.api_key local
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set tts.openai.model mlx-community/Ming-3.0-tts-0.5B-8bit
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set tts.openai.voice US_James
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config set tts.openai.pcm_sample_rate 44100
+   ```
+
+   `hermes config set` prints a notice that `stt.openai.base_url`,
+   `stt.openai.api_key`, `tts.openai.base_url`, and `tts.openai.api_key` are
+   not recognized default-schema keys, while still saving them. Hermes reads
+   all four keys at runtime.
+
+3. Reload open WebApp tabs so the browser clears its 60-second cached voice
+   configuration.
+
+Keep these Hermes and server details in mind:
+
+- **API keys for local servers:** Hermes's OpenAI TTS resolver requires a
+  non-empty `tts.openai.api_key` (or `VOICE_TOOLS_OPENAI_KEY` or
+  `OPENAI_API_KEY` in the profile `.env`) even when the local server has no
+  authentication. OpenAI STT accepts a blank key for `host.docker.internal` and
+  RFC1918 addresses, though setting `stt.openai.api_key` works in both cases.
+  Replace `local` with your server's token if authentication is enabled.
+- **Streaming PCM sample rate:** Hermes's live streaming TTS requests
+  `response_format="pcm"` and assumes 24 kHz mono int16 audio unless the server
+  sends an `X-Audio-Sample-Rate` header (or `rate=` in `Content-Type`) or you
+  set `tts.openai.pcm_sample_rate` (for example, `44100` for 44.1 kHz models
+  such as Ming-3.0-TTS).
+- **STT model naming:** On `stt.provider: openai`, Hermes remaps the exact bare
+  model names `whisper-large-v3`, `whisper-large-v3-turbo`, and
+  `distil-whisper-large-v3-en` to `whisper-1`. Use the server's full repository
+  model ID (for example, `mlx-community/whisper-large-v3-turbo`) to avoid that
+  rewrite.
+- **Preset voices versus voice samples:** Hermes's OpenAI-compatible TTS client
+  sends `model`, `voice`, `input`, and `response_format` (plus `speed` and
+  per-call `instructions` on the non-streaming `text_to_speech` tool), but it
+  does not attach `ref_audio` and `ref_text` voice-cloning samples. Models with
+  built-in preset voices (such as Ming-3.0-TTS or Breeze TTS 2) work directly;
+  models that require reference audio need server-side voice presets or a local
+  wrapper.
+
+### Browser and ingress behavior
+
+- **Secure context:** Browsers require a secure context for microphone
+  recording, which includes `http://localhost:<WEBAPP_PORT>`,
+  `http://127.0.0.1:<WEBAPP_PORT>`, HTTPS through Tailscale Funnel, and
+  browsers that treat `.onion` origins as secure.
+- **Brave Browser:** Voice recording and playback work over Tailscale Funnel
+  and over `.onion` ingress in a Private Window with Tor.
+- **Tor Browser:** In-browser microphone recording is unavailable, while audio
+  playback and OS-level dictation into the composer still work.
+- **Local TTS playback:** Audio created by `text_to_speech` is stored in the
+  active profile's audio cache and served over authenticated same-origin paths,
+  so inline playback works in all `WEBAPP_EXTERNAL_CONTENT` modes (see
+  [local media and generated files](webapp.md#previews-media-url-chips-and-tools)).
+
 ## Persistent data layout
 
 Hermes state (`hermes-data`), `x402_treazury` wallet state
