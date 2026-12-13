@@ -19,12 +19,13 @@ Hermes agent -- private SSH -- executor (/workspace, no agent volume or keys)
 ```
 
 No application container receives a container-engine socket, host networking,
-privileged mode, `NET_ADMIN`, or `NET_RAW`. The `agent-net` and `executor-net`
-services configure routes and firewall rules before applications start, then
-drop to UID/GID 65534 with empty capability sets and remain running as stable
-namespace owners. Tor runs in a third namespace and drops to UID 101 / GID 102
-with empty capability sets after initialization, so impersonating Tor's UID
-inside an application container cannot grant a direct uplink.
+privileged mode, `NET_ADMIN`, or `NET_RAW`. The `agent-net`, `executor-net`,
+and `sidecar-egress-net` services configure routes and firewall rules before
+applications start, then drop to UID/GID 65534 with empty capability sets and
+remain running as stable namespace owners. Tor runs in a separate namespace and
+drops to UID 101 / GID 102 with empty capability sets after initialization, so
+impersonating Tor's UID inside an application container cannot grant a direct
+uplink.
 
 ## Network and execution boundaries
 
@@ -33,8 +34,9 @@ inside an application container cannot grant a direct uplink.
 - **No host-side bridge gateways:** Internal networks use
   `gateway_mode: isolated` for IPv4 and IPv6, so their bridges have no host-side
   address. Neither Hermes nor the executor has a direct uplink.
-- **Per-namespace firewall rules:** Both `agent-net` and `executor-net` install
-  default-deny firewalls derived from `NETWORK_PREFIX` (default `10.203`).
+- **Per-namespace firewall rules:** `agent-net`, `executor-net`, and
+  `sidecar-egress-net` install default-deny firewalls derived from
+  `NETWORK_PREFIX` (default `10.203`).
   - Hermes can reach executor SSH at `<prefix>.82.3:2222`, Teep at
     `<prefix>.83.3:8337`, allowed MCP IP and port pairs on `<prefix>.84.0/24`,
     and DNS on its Tor router (`<prefix>.80.3:53`). Operators can also grant the
@@ -42,14 +44,20 @@ inside an application container cannot grant a direct uplink.
     the gateway.
   - The executor can reach only Tor DNS (`<prefix>.81.3:53`), public TCP through
     Tor, and replies to agent-initiated SSH connections.
+  - `sidecar-egress-net` can reach only Tor DNS (`<prefix>.92.3:53`), public TCP
+    through Tor, and replies to agent-initiated connections on `<prefix>.84.3`
+    for ports listed in `config/network/mcp-allowlist.json`. It has no access to
+    Teep, the executor, WebApp, `x402_treazury`, or operator host and LAN
+    grants.
 - **Cross-instance isolation:** Each instance runs in its own Compose project
   with a distinct `NETWORK_PREFIX` (`<prefix>.80.0/24` through
-  `<prefix>.91.0/24`). Default-deny firewalls block RFC1918 destinations and all
-  engine container networks, so one instance's `hermes` and `executor` cannot
-  reach another instance's bridges, proxy, executor, or Teep service. GRE inner
-  tunnel subnets (`10.204.80.0/30` and `10.204.81.0/30`) and the host alias
-  (`198.18.255.254`) stay namespace-local and do not collide across instances
-  (`10.204` is rejected as a `NETWORK_PREFIX`).
+  `<prefix>.92.0/24`). Default-deny firewalls block RFC1918 destinations and all
+  engine container networks, so one instance's `hermes`, `executor`, and
+  `sidecar-egress-net` cannot reach another instance's bridges, proxy, executor,
+  or Teep service. GRE inner tunnel subnets (`10.204.80.0/30`,
+  `10.204.81.0/30`, and `10.204.82.0/30`) and the host alias (`198.18.255.254`)
+  stay namespace-local and do not collide across instances (`10.204` is
+  rejected as a `NETWORK_PREFIX`).
 - **Blocked destinations:** Private, shared-address, loopback (outside a
   container's own namespace), link-local, multicast, reserved, and
   connected-network targets are denied by default. This blocks Docker host and
@@ -72,11 +80,11 @@ because Docker's internal bridge rules block plain next-hop routing. Podman uses
 the same GRE topology. These links stay inside the container host or Docker
 Desktop VM; they do not encrypt traffic or cross the Internet.
 
-Only `agent-net`, `executor-net`, and `tor` create GRE interfaces. Linux GRE
-support is required, and startup fails if it is unavailable. The GRE MTU is
-1,400 bytes for both the Tor path and the internal leg of host and LAN
-forwarding. Tor opens separate outbound sockets on its uplink, where the uplink
-route sets the MTU.
+Only `agent-net`, `executor-net`, `sidecar-egress-net`, and `tor` create GRE
+interfaces. Linux GRE support is required, and startup fails if it is
+unavailable. The GRE MTU is 1,400 bytes for both the Tor path and the internal
+leg of host and LAN forwarding. Tor opens separate outbound sockets on its
+uplink, where the uplink route sets the MTU.
 
 The `tor` router starts with IPv4 forwarding disabled and installs a
 default-drop forwarding policy before enabling host or LAN exceptions:
@@ -145,16 +153,17 @@ executor's workspace. Isolation separates Hermes from executed code.
 
 ### Failure behavior and shared-namespace restarts
 
-If Tor fails, public egress stops, while `agent-net` and `executor-net` keep
-their firewall rules. Local Teep, internal MCP, and SSH continue working after
-startup. Host and LAN forwarding also survives Tor circuit failure as long as
-the `tor` container's network namespace stays up, though stopping or restarting
-`tor` interrupts active local connections. Initial startup waits for Tor
-bootstrap.
+If Tor fails, public egress stops, while `agent-net`, `executor-net`, and
+`sidecar-egress-net` keep their firewall rules. Local Teep, internal MCP,
+sidecar access, and SSH continue working after startup. Host and LAN forwarding
+also survives Tor circuit failure as long as the `tor` container's network
+namespace stays up, though stopping or restarting `tor` interrupts active local
+connections. Initial startup waits for Tor bootstrap.
 
-Do not restart or recreate `agent-net` or `executor-net` while their application
-containers exist. Containers sharing a network namespace can remain stuck in the
-old namespace instead of attaching to the replacement. This is a known Docker
+Do not restart or recreate `agent-net`, `executor-net`, or `sidecar-egress-net`
+while their application containers exist. Containers sharing a network namespace
+can remain stuck in the old namespace instead of attaching to the replacement.
+This is a known Docker
 limitation ([Compose #6626](https://github.com/docker/compose/issues/6626),
 [Compose #11872](https://github.com/docker/compose/issues/11872)), and restart
 policies do not guarantee dependency ordering or reattachment after a crash or

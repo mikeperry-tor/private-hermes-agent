@@ -190,6 +190,8 @@ services:
         ipv4_address: ${NETWORK_PREFIX:-10.203}.80.3
       executor-route:
         ipv4_address: ${NETWORK_PREFIX:-10.203}.81.3
+      sidecar-route:
+        ipv4_address: ${NETWORK_PREFIX:-10.203}.92.3
     healthcheck:
       test: [CMD, python3, /opt/tor-health.py]
       interval: 30s
@@ -239,6 +241,26 @@ services:
         ipv4_address: ${NETWORK_PREFIX:-10.203}.81.2
       execution-control:
         ipv4_address: ${NETWORK_PREFIX:-10.203}.82.3
+
+  sidecar-egress-net:
+    <<: *network
+    command: [sidecar]
+    depends_on:
+      tor: {condition: service_healthy}
+    environment:
+      NETWORK_PREFIX: ${NETWORK_PREFIX:-10.203}
+    volumes:
+      - type: bind
+        source: ./config/network/mcp-allowlist.json
+        target: /etc/private-hermes/mcp-allowlist.json
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      sidecar-route:
+        ipv4_address: ${NETWORK_PREFIX:-10.203}.92.2
+      mcp-access:
+        ipv4_address: ${NETWORK_PREFIX:-10.203}.84.3
 
   executor:
     extends:
@@ -552,6 +574,10 @@ networks:
     <<: *isolated
     ipam:
       config: [{subnet: "${NETWORK_PREFIX:-10.203}.81.0/24"}]
+  sidecar-route:
+    <<: *isolated
+    ipam:
+      config: [{subnet: "${NETWORK_PREFIX:-10.203}.92.0/24"}]
   execution-control:
     <<: *isolated
     ipam:

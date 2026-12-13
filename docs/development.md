@@ -248,8 +248,9 @@ rootless Podman 5.4.2, ext4 with POSIX ACLs) from `a6a6f642` to `5605078`.
 
 ### Handling shared-namespace interruptions in tests
 
-Keep `agent-net` and `executor-net` running while their application containers
-exist. Restarting only a namespace owner leaves attached containers stranded on
+Keep `agent-net`, `executor-net`, and `sidecar-egress-net` running while their
+application containers exist. Restarting only a namespace owner leaves attached
+containers stranded on
 Docker and is unsupported on Podman (see
 [failure behavior and shared-namespace restarts](architecture.md#failure-behavior-and-shared-namespace-restarts)).
 If a test run interrupts a namespace owner, collect diagnostics and tear down

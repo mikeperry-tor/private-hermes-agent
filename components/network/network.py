@@ -1,4 +1,4 @@
-"""Own the agent/executor network namespaces and a separate transparent router.
+"""Own the agent, executor, and sidecar network namespaces and a separate transparent router.
 
 Only this trusted service has NET_ADMIN during initialization. Application
 containers share its namespace, but have neither network administration nor
@@ -13,7 +13,8 @@ import subprocess
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from addressing import (Addresses, GRE_AGENT_INNER, GRE_AGENT_PEER,
-                        GRE_EXECUTOR_INNER, GRE_EXECUTOR_PEER, HOST_ALIAS,
+                        GRE_EXECUTOR_INNER, GRE_EXECUTOR_PEER,
+                        GRE_SIDECAR_INNER, GRE_SIDECAR_PEER, HOST_ALIAS,
                         network_prefix)
 from onion import require_secret, read_address
 from integrations import RFC1918, grants
@@ -77,12 +78,12 @@ def deny(chain, networks):
     return [f'-A {chain} -d {network} -j DROP' for network in networks]
 
 
-def mcp_grants(addresses=None):
+def mcp_entries(addresses=None):
     addresses = addresses or Addresses(network_prefix(os.environ))
     entries = json.loads(Path('/etc/private-hermes/mcp-allowlist.json').read_text())
     if not isinstance(entries, list):
         raise ValueError('MCP allowlist must be a list')
-    rules = []
+    parsed = []
     subnet = ipaddress.IPv4Network(addresses.mcp_access_subnet)
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) != {'ip', 'port'}:
@@ -93,8 +94,24 @@ def mcp_grants(addresses=None):
             raise ValueError('MCP grants must target service addresses on mcp-access')
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('MCP port must be an integer from 1 to 65535')
-        rules.append(f'-A OUTPUT -d {address}/32 -p tcp --dport {port} -j ACCEPT')
-    return rules
+        parsed.append((address, port))
+    return parsed
+
+
+def mcp_grants(addresses=None):
+    return [f'-A OUTPUT -d {address}/32 -p tcp --dport {port} -j ACCEPT'
+            for address, port in mcp_entries(addresses)]
+
+
+def sidecar_mcp_grants(addresses=None):
+    addresses = addresses or Addresses(network_prefix(os.environ))
+    target = ipaddress.IPv4Address(addresses.sidecar_mcp_access)
+    ports = list(dict.fromkeys(port for address, port in mcp_entries(addresses) if address == target))
+    return [
+        f'-A INPUT -s {addresses.agent_mcp_access}/32 -d {addresses.sidecar_mcp_access}/32 '
+        f'-p tcp --dport {port} -j ACCEPT'
+        for port in ports
+    ]
 
 
 def tunnel(name, local, remote, address):
@@ -109,16 +126,22 @@ def tunnel(name, local, remote, address):
 
 def endpoint(role):
     addresses = Addresses(network_prefix(os.environ))
-    agent = role == 'agent'
-    gateway = addresses.tor_agent_route if agent else addresses.tor_executor_route
-    outer = addresses.agent_route if agent else addresses.executor_route
-    inner = GRE_AGENT_INNER if agent else GRE_EXECUTOR_INNER
-    peer = GRE_AGENT_PEER if agent else GRE_EXECUTOR_PEER
+    if role == 'agent':
+        gateway, outer, inner, peer = (addresses.tor_agent_route, addresses.agent_route,
+                                       GRE_AGENT_INNER, GRE_AGENT_PEER)
+    elif role == 'executor':
+        gateway, outer, inner, peer = (addresses.tor_executor_route, addresses.executor_route,
+                                       GRE_EXECUTOR_INNER, GRE_EXECUTOR_PEER)
+    elif role == 'sidecar':
+        gateway, outer, inner, peer = (addresses.tor_sidecar_route, addresses.sidecar_route,
+                                       GRE_SIDECAR_INNER, GRE_SIDECAR_PEER)
+    else:
+        raise ValueError(f'Unknown endpoint role: {role}')
     tunnel('tor-route', outer, gateway, inner + '/30')
     outgoing = [f'-A OUTPUT -d {gateway}/32 -p udp --dport 53 -j ACCEPT',
                 f'-A OUTPUT -d {gateway}/32 -p gre -j ACCEPT']
     incoming, early_output = [], []
-    if agent:
+    if role == 'agent':
         host, lan = grants(os.environ, connected())
         destinations = [(HOST_ALIAS, port) for port in host] + lan
         early_output += [
@@ -134,8 +157,10 @@ def endpoint(role):
             f'-A OUTPUT -d {addresses.executor_execution_control}/32 -p tcp --dport 2222 -j ACCEPT',
             *mcp_grants(addresses),
         ]
-    else:
+    elif role == 'executor':
         incoming += [f'-A INPUT -s {addresses.agent_execution_control}/32 -d {addresses.executor_execution_control}/32 -p tcp --dport 2222 -j ACCEPT']
+    elif role == 'sidecar':
+        incoming += sidecar_mcp_grants(addresses)
     outgoing += deny('OUTPUT', (*DENIED, *connected()))
     outgoing += ['-A OUTPUT -p tcp -j ACCEPT']
     # Drop embedded Docker DNS before its DNAT changes port 53. Also prevents
@@ -241,7 +266,8 @@ def router():
         require_secret()
         read_address()
     clients = [(addresses.agent_route, addresses.tor_agent_route, GRE_AGENT_INNER, GRE_AGENT_PEER),
-               (addresses.executor_route, addresses.tor_executor_route, GRE_EXECUTOR_INNER, GRE_EXECUTOR_PEER)]
+               (addresses.executor_route, addresses.tor_executor_route, GRE_EXECUTOR_INNER, GRE_EXECUTOR_PEER),
+               (addresses.sidecar_route, addresses.tor_sidecar_route, GRE_SIDECAR_INNER, GRE_SIDECAR_PEER)]
     for index, (client, gateway, inner, peer) in enumerate(clients):
         tunnel(f'client-{index}', gateway, client, peer + '/30')
     routes = connected()
@@ -323,7 +349,11 @@ def router():
     original = Path('/etc/tor/torrc').read_text()
     if not original.endswith('\n'):
         original += '\n'
-    original += f'DNSPort {addresses.tor_agent_route}:9053\nDNSPort {addresses.tor_executor_route}:9053\n'
+    original += (
+        f'DNSPort {addresses.tor_agent_route}:9053\n'
+        f'DNSPort {addresses.tor_executor_route}:9053\n'
+        f'DNSPort {addresses.tor_sidecar_route}:9053\n'
+    )
     if os.environ.get('PRIVATE_HERMES_X402_TREAZURY_SOCKS', '0') == '1':
         socks = Path('/run/tor-x402_treazury')
         os.chown(socks, 101, 102)
@@ -342,9 +372,9 @@ if __name__ == '__main__':
     role = sys.argv[1]
     if role == 'router':
         router()
-    elif role in ('agent', 'executor'):
+    elif role in ('agent', 'executor', 'sidecar'):
         endpoint(role)
     elif role == 'wait':
         wait()
     else:
-        raise SystemExit('Expected router, agent, executor, or wait')
+        raise SystemExit('Expected router, agent, executor, sidecar, or wait')

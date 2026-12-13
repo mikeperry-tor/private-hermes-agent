@@ -45,6 +45,7 @@ class OnionTests(unittest.TestCase):
                         self.assertEqual(services['webapp-proxy']['environment']['TOR_ONION_ENABLED'], onion_enabled)
                         self.assertNotIn('onion-ingress', services['agent-net']['networks'])
                         self.assertNotIn('onion-ingress', services['executor-net']['networks'])
+                        self.assertNotIn('onion-ingress', services['sidecar-egress-net']['networks'])
                         for service in ('onion-init', 'onion-inspect'):
                             self.assertEqual(services[service]['network_mode'], 'none')
                             self.assertFalse(services[service].get('depends_on'))

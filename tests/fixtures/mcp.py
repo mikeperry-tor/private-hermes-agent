@@ -82,8 +82,11 @@ def udp():
             server.sendto(b'rpcbind-open', address)
 
 if __name__ == '__main__':
-    for port in (111, 8000, 8001):
+    import sys
+    ports = tuple(int(arg) for arg in sys.argv[1:]) or (111, 8000, 8001)
+    for port in ports:
         server = ThreadingHTTPServer(('0.0.0.0', port), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-    threading.Thread(target=udp, daemon=True).start()
+    if 111 in ports:
+        threading.Thread(target=udp, daemon=True).start()
     threading.Event().wait()

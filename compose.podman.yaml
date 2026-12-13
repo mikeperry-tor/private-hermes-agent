@@ -18,6 +18,9 @@ services:
   executor-net:
     healthcheck:
       start_interval: !reset null
+  sidecar-egress-net:
+    healthcheck:
+      start_interval: !reset null
   executor:
     # Keep the same native policy for lean and desktop Podman executors.
     # Docker's desktop profile is selected only on Docker, without translation.
@@ -47,6 +50,8 @@ networks:
   agent-route:
     driver_opts: !override {isolate: strict}
   executor-route:
+    driver_opts: !override {isolate: strict}
+  sidecar-route:
     driver_opts: !override {isolate: strict}
   execution-control:
     driver_opts: !override {isolate: strict}

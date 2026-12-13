@@ -53,6 +53,32 @@ services:
         read_only: true
         bind:
           create_host_path: false
+  sidecar-egress-net:
+    volumes:
+      - type: bind
+        source: ${TEST_DATA_DIR:?disposable test data required}/mcp-allowlist.json
+        target: /etc/private-hermes/mcp-allowlist.json
+        read_only: true
+        bind:
+          create_host_path: false
+  sidecar-fixture:
+    image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-executor-${COMPUTER_USE_ENABLED-false}:local
+    user: "10006:10006"
+    network_mode: service:sidecar-egress-net
+    depends_on:
+      sidecar-egress-net: {condition: service_healthy}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    command: [python3, /opt/fixture.py, "8000", "8001"]
+    volumes:
+      - ./tests/fixtures/mcp.py:/opt/fixture.py:ro
+      - type: bind
+        source: ${TEST_DATA_DIR:?disposable test data required}/sidecar-resolv.conf
+        target: /etc/resolv.conf
+        read_only: true
+        bind:
+          create_host_path: false
   fixture:
     image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-executor-${COMPUTER_USE_ENABLED-false}:local
     user: "10000:10000"

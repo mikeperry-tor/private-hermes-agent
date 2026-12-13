@@ -538,6 +538,11 @@ def render(config, *, onion_host=None):
         f'nameserver {addresses.tor_executor_route}\noptions timeout:5 attempts:2\n',
         mode=0o644,
     )
+    _atomic_write_text(
+        network_dir / 'sidecar-resolv.conf',
+        f'nameserver {addresses.tor_sidecar_route}\noptions timeout:5 attempts:2\n',
+        mode=0o644,
+    )
 
 
 # Compose global options that the stack.py passthrough accepts before the subcommand.

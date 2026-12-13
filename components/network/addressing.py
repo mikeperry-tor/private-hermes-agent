@@ -12,7 +12,9 @@ GRE_AGENT_INNER = '10.204.80.2'
 GRE_AGENT_PEER = '10.204.80.1'
 GRE_EXECUTOR_INNER = '10.204.81.2'
 GRE_EXECUTOR_PEER = '10.204.81.1'
-GRE_SUBNETS = ('10.204.80.0/30', '10.204.81.0/30')
+GRE_SIDECAR_INNER = '10.204.82.2'
+GRE_SIDECAR_PEER = '10.204.82.1'
+GRE_SUBNETS = ('10.204.80.0/30', '10.204.81.0/30', '10.204.82.0/30')
 HOST_ALIAS = '198.18.255.254'
 
 _PROJECT_RE = re.compile(r'^[a-z0-9]+(?:[-_][a-z0-9]+)*$')
@@ -56,7 +58,7 @@ def reserved_subnets(prefix=DEFAULT_NETWORK_PREFIX):
     prefix = validate_network_prefix(prefix)
     return tuple(
         ipaddress.IPv4Network(cidr)
-        for cidr in (*(f'{prefix}.{octet}.0/24' for octet in range(80, 92)), *GRE_SUBNETS)
+        for cidr in (*(f'{prefix}.{octet}.0/24' for octet in range(80, 93)), *GRE_SUBNETS)
     )
 
 
@@ -82,6 +84,10 @@ class Addresses:
     @property
     def tor_executor_route(self):
         return self.ip(81, 3)
+
+    @property
+    def tor_sidecar_route(self):
+        return self.ip(92, 3)
 
     @property
     def tor_onion_ingress(self):
@@ -114,6 +120,14 @@ class Addresses:
     @property
     def executor_route(self):
         return self.ip(81, 2)
+
+    @property
+    def sidecar_route(self):
+        return self.ip(92, 2)
+
+    @property
+    def sidecar_mcp_access(self):
+        return self.ip(84, 3)
 
     @property
     def executor_execution_control(self):

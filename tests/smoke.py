@@ -113,9 +113,12 @@ def storage_fixture(root=None, *, project=None):
         root.mkdir(parents=True)
     initialize_storage(root)
     allowlist = root / 'mcp-allowlist.json'
-    allowlist.write_text(json.dumps([{'ip': f'{NETWORK_PREFIX}.84.10', 'port': 8000}]) + '\n')
+    allowlist.write_text(json.dumps([
+        {'ip': f'{NETWORK_PREFIX}.84.10', 'port': 8000},
+        {'ip': f'{NETWORK_PREFIX}.84.3', 'port': 8000},
+    ]) + '\n')
     allowlist.chmod(0o644)
-    for name, octet in (('hermes-resolv.conf', 80), ('executor-resolv.conf', 81)):
+    for name, octet in (('hermes-resolv.conf', 80), ('executor-resolv.conf', 81), ('sidecar-resolv.conf', 92)):
         resolv = root / name
         resolv.write_text(f'nameserver {NETWORK_PREFIX}.{octet}.3\noptions timeout:5 attempts:2\n')
         resolv.chmod(0o644)
@@ -145,7 +148,7 @@ def storage_fixture(root=None, *, project=None):
 
 # Podman counterparts of the Docker host and VM addresses: pasta's address for the
 # host, and the gateway address of each network, where aardvark-dns answers.
-GATEWAYS = tuple(f'{NETWORK_PREFIX}.{octet}.1' for octet in (80, 81, 82, 83, 84, 85))
+GATEWAYS = tuple(f'{NETWORK_PREFIX}.{octet}.1' for octet in (80, 81, 82, 83, 84, 85, 92))
 PODMAN_HOST_TARGETS = ('169.254.1.2', *GATEWAYS)
 
 
@@ -226,7 +229,8 @@ def start_stack(setup=True, *, services=None, connect_mcp=True):
     # startup. Production only connects after authenticated endpoint readiness.
     if connect_mcp:
         compose('run', '--rm', '-T', '--no-deps', 'mcp-config', 'connect')
-    selected = services or ('tor', 'agent-net', 'executor-net', 'executor', 'teep', 'fixture', 'x402_treazury', 'hermes')
+    selected = services or ('tor', 'agent-net', 'executor-net', 'sidecar-egress-net',
+                            'executor', 'teep', 'fixture', 'sidecar-fixture', 'x402_treazury', 'hermes')
     compose('up', '-d', '--no-build', '--wait', '--no-deps', '--wait-timeout', '600', *selected)
     assert subprocess.check_output([*engine_command(), 'inspect', identifier, '--format', '{{.State.StartedAt}}'], text=True) == started
 
@@ -237,10 +241,10 @@ def run_suite():
         print('Starting isolated test stack...', flush=True)
         start_stack()
         for service, uid, gid in (('tor', 101, 102), ('agent-net', 65534, 65534),
-                                  ('executor-net', 65534, 65534)):
+                                  ('executor-net', 65534, 65534), ('sidecar-egress-net', 65534, 65534)):
             python(service, namespace_owner_check(uid, gid))
         print('PASS: steady-state namespace owners are unprivileged with empty capability sets', flush=True)
-        for service in ('hermes', 'executor'):
+        for service in ('hermes', 'executor', 'sidecar-fixture'):
             response = eventually(lambda: public_ip(service))
             assert response['IsTor'] is True
         assert public_ip('teep')['IsTor'] is False
@@ -253,7 +257,7 @@ def run_suite():
             assert json.load(response)['status'] == 'ok'
         # Publishing must not create a new host/VM route for either isolated
         # namespace, or make the executor able to use inference indirectly.
-        for service in ('hermes', 'executor'):
+        for service in ('hermes', 'executor', 'sidecar-fixture'):
             python(service, f"""import socket
 for host in ('172.17.0.1','192.168.65.1','192.168.65.2','192.168.65.254',*{PODMAN_HOST_TARGETS!r}):
  try: socket.create_connection((host,{host_port}),timeout=.3).close()
@@ -268,7 +272,7 @@ for host in ('172.17.0.1','192.168.65.1','192.168.65.2','192.168.65.254',*{PODMA
         assert curl('fixture', 'http://127.0.0.1:111').stdout == 'ok'
         assert curl('fixture', 'http://127.0.0.1:8001').stdout == 'ok'
         python('fixture', "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(2); s.sendto(b'probe',('127.0.0.1',111)); assert s.recv(1024)==b'rpcbind-open'")
-        for service in ('hermes', 'executor'):
+        for service in ('hermes', 'executor', 'sidecar-fixture'):
             for host in (f'{NETWORK_PREFIX}.80.10', '172.17.0.1', '192.168.65.1', '192.168.65.2', '192.168.65.254', '169.254.169.254',
                          *PODMAN_HOST_TARGETS):
                 assert curl(service, f'http://{host}:111', check=False).returncode != 0, (service, host)
@@ -282,12 +286,18 @@ for host in ({f'{NETWORK_PREFIX}.80.10'!r}, '172.17.0.1', '192.168.65.254', '169
  finally: s.close()
 """)
             assert curl(service, 'http://[fd00::1]:111', check=False).returncode != 0
-        for service in ('agent-net', 'executor-net'):
+        for service in ('agent-net', 'executor-net', 'sidecar-egress-net'):
             rules = execute(service, 'iptables', '-L', 'OUTPUT', '-nvx').stdout
             assert any('DROP' in line and int(line.split()[0]) > 0 for line in rules.splitlines() if line.split() and line.split()[0].isdigit())
         assert curl('executor', f'http://{NETWORK_PREFIX}.83.3:8337/health', check=False).returncode != 0
         assert curl('executor', f'http://{NETWORK_PREFIX}.82.2:8642', check=False).returncode != 0
-        print('PASS: host/VM, rpcbind TCP/UDP, IPv6, executor-to-agent and executor-to-teep blocked', flush=True)
+        # Sidecar namespace cannot reach teep, executor SSH, agent-net, or peer MCP containers.
+        for target in (f'http://{NETWORK_PREFIX}.83.3:8337/health',
+                       f'http://{NETWORK_PREFIX}.82.3:2222',
+                       f'http://{NETWORK_PREFIX}.84.2:9120',
+                       f'http://{NETWORK_PREFIX}.84.10:8000'):
+            assert curl('sidecar-fixture', target, check=False).returncode != 0, target
+        print('PASS: host/VM, rpcbind TCP/UDP, IPv6, executor-to-agent, executor-to-teep, and sidecar internal targets blocked', flush=True)
 
         # The pinned known-host entry and readonly key are consumed by Hermes's
         # actual SSH backend, not a substitute SSH client or a local shell.
@@ -312,7 +322,7 @@ status=dict(line.split(':',1) for line in Path('/proc/self/status').read_text().
 assert all(int(status[key].strip(),16)==0 for key in ('CapEff','CapPrm','CapInh','CapAmb')), status
 assert status['NoNewPrivs'].strip()=='1' and status['Seccomp'].strip()=='2', status
 """)
-        for service in ('hermes', 'executor'):
+        for service in ('hermes', 'executor', 'sidecar-fixture'):
             python(service, """import socket
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(.5)
 for server in ('127.0.0.11', *GATEWAYS):
@@ -324,12 +334,14 @@ for server in ('127.0.0.11', *GATEWAYS):
 """.replace('GATEWAYS', repr(GATEWAYS)))
         print('PASS: actual Hermes terminal and execute_code run remotely without agent keys; code has no capabilities with NNP/seccomp active; embedded DNS blocked', flush=True)
 
-        # Actual MCP SDK initialize/list/call over streamed HTTP/SSE.
-        python('hermes', f"""import asyncio
+        # Actual MCP SDK initialize/list/call over streamed HTTP/SSE for both
+        # direct mcp-access (.84.10) and Tor-routed sidecar-egress-net (.84.3).
+        for mcp_host in (f'{NETWORK_PREFIX}.84.10', f'{NETWORK_PREFIX}.84.3'):
+            python('hermes', f"""import asyncio
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 async def main():
- async with streamable_http_client('http://{NETWORK_PREFIX}.84.10:8000/mcp') as (read,write,*_):
+ async with streamable_http_client('http://{mcp_host}:8000/mcp') as (read,write,*_):
   async with ClientSession(read,write) as session:
    await session.initialize()
    tools=await session.list_tools()
@@ -338,9 +350,11 @@ async def main():
    assert response.content[0].text=='streaming-ok'
 asyncio.run(main())
 """)
-        assert curl('hermes', f'http://{NETWORK_PREFIX}.84.10:8001', check=False).returncode != 0
-        assert curl('executor', f'http://{NETWORK_PREFIX}.84.10:8000', check=False).returncode != 0
-        print('PASS: selected MCP streaming port works; unselected port and executor MCP access blocked', flush=True)
+            assert curl('hermes', f'http://{mcp_host}:8001', check=False).returncode != 0
+            assert curl('executor', f'http://{mcp_host}:8000', check=False).returncode != 0
+        # Non-agent peers on mcp-access cannot reach sidecar-egress-net even on allowlisted ports.
+        assert curl('fixture', f'http://{NETWORK_PREFIX}.84.3:8000/health', check=False).returncode != 0
+        print('PASS: selected MCP streaming ports work; unselected ports, peer mcp-access, and executor MCP access blocked', flush=True)
 
         if os.environ.get('COMPUTER_USE_ENABLED', 'false') == 'true':
             import computer_use_smoke
@@ -354,12 +368,13 @@ asyncio.run(main())
         print('PASS: executor UID 101 still uses Tor', flush=True)
 
         compose('stop', 'tor')
-        for service in ('hermes', 'executor'):
+        for service in ('hermes', 'executor', 'sidecar-fixture'):
             assert curl(service, 'https://check.torproject.org/api/ip', check=False).returncode != 0
         curl('hermes', f'http://{NETWORK_PREFIX}.83.3:8337/health')
         curl('hermes', f'http://{NETWORK_PREFIX}.84.10:8000/health')
+        curl('hermes', f'http://{NETWORK_PREFIX}.84.3:8000/health')
         assert execute('executor', 'python3', '-c', uid_probe, '3', '35', user='0:0', check=False).returncode != 0
-        print('PASS: Tor outage blocks public egress while local teep/MCP stay available', flush=True)
+        print('PASS: Tor outage blocks public egress while local teep/MCP/sidecar stay available', flush=True)
         if os.environ.get('COMPUTER_USE_ENABLED', 'false') == 'true':
             execute('hermes', '/opt/hermes/.venv/bin/python', '-c', '''import json
 from tools.browser_use_cli import browser_exec
@@ -368,7 +383,8 @@ assert r.get('success') is False and 'outage-remote' in r.get('output',''),r
 ''', user='10000:10000')
         compose('up', '-d', '--wait', '--no-deps', '--wait-timeout', '600', 'tor')
         assert eventually(lambda: public_ip('executor'))['IsTor'] is True
-        print('PASS: Tor restart restores executor public egress through Tor', flush=True)
+        assert eventually(lambda: public_ip('sidecar-fixture'))['IsTor'] is True
+        print('PASS: Tor restart restores executor and sidecar public egress through Tor', flush=True)
         if os.environ.get('COMPUTER_USE_ENABLED', 'false') == 'true':
             # public_ip above proves Tor recovery for this namespace. Confirm
             # the browser worker recovers there without another public TLS GET.
@@ -384,7 +400,7 @@ assert r.get('success') and r.get('output','').strip()=='executor-recovered',r
         failed = False
     except subprocess.CalledProcessError as error:
         print(error.stdout, error.stderr, flush=True)
-        print(compose('logs', '--tail', '20', 'tor', 'agent-net', 'executor-net', 'executor', check=False).stdout)
+        print(compose('logs', '--tail', '20', 'tor', 'agent-net', 'executor-net', 'sidecar-egress-net', 'executor', check=False).stdout)
         raise
     finally:
         if failed and os.getenv('KEEP_FAILED_TEST_STACK') == '1':

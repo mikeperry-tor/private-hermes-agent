@@ -201,6 +201,8 @@ def run_fixture(args):
             'agent-net': {'image': IMAGE, 'volumes': [
                 f'{ROOT}/tests/fixtures/mcp-allowlist.json:/etc/private-hermes/mcp-allowlist.json:ro']},
             'executor-net': {'image': IMAGE},
+            'sidecar-egress-net': {'image': IMAGE, 'volumes': [
+                f'{ROOT}/tests/fixtures/mcp-allowlist.json:/etc/private-hermes/mcp-allowlist.json:ro']},
             'hermes': {'image': 'private-hermes-agent:local-integration-test'},
         }, 'volumes': {'tor-fixture-data': {}}}
         overlay.write_text(json.dumps(definition))
@@ -243,10 +245,10 @@ def run_fixture(args):
         scope.callback(cleanup)
         if not args.no_build:
             compose('build', *(['tor'] if args.expect_lan_closed else ['tor', 'hermes']))
-        prepare_launch(command, check_bind_sources(command, ['up', '--no-deps', 'tor', 'agent-net', 'executor-net']))
+        prepare_launch(command, check_bind_sources(command, ['up', '--no-deps', 'tor', 'agent-net', 'executor-net', 'sidecar-egress-net']))
         # Wait for the real gateway before attaching application test users.
         compose('up', '-d', '--no-deps', '--wait', 'tor')
-        compose('up', '-d', '--no-deps', '--wait', 'agent-net', 'executor-net')
+        compose('up', '-d', '--no-deps', '--wait', 'agent-net', 'executor-net', 'sidecar-egress-net')
         local_host = f'https://{HOST}:{host_port}'
         local_lan = f'http://{lan_address}:{lan_port}'
 
@@ -268,15 +270,16 @@ def run_fixture(args):
         allowed = {host_socket} if args.expect_lan_closed else {host_socket, lan_socket}
         tested = {host_socket, lan_socket, (HOST_IP, ungranted_host), (str(lan_address), ungranted_lan),
                   (native_host, host_port), (native_host, ungranted_host)}
-        for owner in ('agent-net', 'executor-net'):
+        for owner in ('agent-net', 'executor-net', 'sidecar-egress-net'):
             for address, port in sorted(tested):
                 probe(owner, 10000, address, port, False)
-        print('PASS: reachable host/LAN listeners are denied from both namespaces with default grants', flush=True)
+        print('PASS: reachable host/LAN listeners are denied from all namespaces with default grants', flush=True)
 
         compose('up', '-d', '--no-deps', '--wait', 'tor')
         compose('up', '-d', '--no-deps', '--wait', 'agent-net')
-        for address, port in sorted(tested):
-            probe('executor-net', 10000, address, port, False)
+        for owner in ('executor-net', 'sidecar-egress-net'):
+            for address, port in sorted(tested):
+                probe(owner, 10000, address, port, False)
         for address, port in sorted((tested | {(HOST_IP, lan_port), (str(lan_address), host_port)}) - allowed):
             probe('agent-net', 10000, address, port, False)
         if args.expect_lan_closed:
@@ -341,6 +344,7 @@ def run_fixture(args):
         fetch('agent-net', 10000, local_lan + '/health')
         probe('agent-net', 10000, lan_address, ungranted_lan, False)
         probe('executor-net', 10000, lan_address, lan_port, False)
+        probe('sidecar-egress-net', 10000, lan_address, lan_port, False)
         assert not compose(*warnings_command, capture_output=True).stdout.strip()
         print('PASS: LAN-only grants start without host mapping and remain exact', flush=True)
 

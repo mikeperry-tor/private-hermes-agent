@@ -16,11 +16,32 @@ class MCPPolicyTests(unittest.TestCase):
         with patch.dict(os.environ, NETWORK_PREFIX=''), patch.object(Path, 'read_text', return_value=json.dumps(value)):
             return policy.mcp_grants()
 
+    def sidecar_grants(self, value, prefix=''):
+        with patch.dict(os.environ, NETWORK_PREFIX=prefix), patch.object(Path, 'read_text', return_value=json.dumps(value)):
+            return policy.sidecar_mcp_grants()
+
     def test_no_grants_by_default(self):
         self.assertEqual(self.grants([]), [])
+        self.assertEqual(self.sidecar_grants([]), [])
 
     def test_exact_selected_service_is_accepted(self):
         self.assertEqual(len(self.grants([{'ip': '10.203.84.10', 'port': 8000}])), 1)
+
+    def test_sidecar_input_grants_match_only_sidecar_address_and_deduplicate_ports(self):
+        entries = [
+            {'ip': '10.203.84.10', 'port': 8000},
+            {'ip': '10.203.84.3', 'port': 3002},
+            {'ip': '10.203.84.3', 'port': 3002},
+            {'ip': '10.203.84.3', 'port': 3003},
+        ]
+        self.assertEqual(self.sidecar_grants(entries), [
+            '-A INPUT -s 10.203.84.2/32 -d 10.203.84.3/32 -p tcp --dport 3002 -j ACCEPT',
+            '-A INPUT -s 10.203.84.2/32 -d 10.203.84.3/32 -p tcp --dport 3003 -j ACCEPT',
+        ])
+        self.assertEqual(
+            self.sidecar_grants([{'ip': '10.205.84.3', 'port': 3002}], prefix='10.205'),
+            ['-A INPUT -s 10.205.84.2/32 -d 10.205.84.3/32 -p tcp --dport 3002 -j ACCEPT'],
+        )
 
     def test_host_vm_router_and_reserved_addresses_are_rejected(self):
         for address in ('172.17.0.1', '192.168.65.254', '127.0.0.1', '169.254.169.254',
@@ -66,7 +87,7 @@ class LocalIntegrationPolicyTests(unittest.TestCase):
                 policy.grants({'HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS': value})
         for value in ('lan.example:80', '192.168.1.0/24:80', '169.254.169.254:80', '[::1]:80',
                       '100.64.0.1:80', '10.203.87.10:443', '10.203.89.2:80', '10.203.90.3:80',
-                      '10.203.91.2:80', '10.204.81.2:80', '192.168.1.2:8000/udp'):
+                      '10.203.91.2:80', '10.203.92.2:80', '10.204.81.2:80', '10.204.82.2:80', '192.168.1.2:8000/udp'):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 policy.grants({'HERMES_INTEGRATIONS_LAN_ENDPOINTS': value})
 

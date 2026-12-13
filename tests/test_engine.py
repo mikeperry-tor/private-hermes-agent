@@ -436,7 +436,7 @@ class ComposeModelTests(unittest.TestCase):
     def test_docker_model_keeps_isolated_gateway_mode(self):
         config = model('compose.yaml', 'compose.funnel.yaml')
         internal = {name for name, network in config['networks'].items() if network.get('internal')}
-        self.assertEqual(internal, {'agent-route', 'executor-route', 'execution-control', 'inference',
+        self.assertEqual(internal, {'agent-route', 'executor-route', 'sidecar-route', 'execution-control', 'inference',
                                     'mcp-access', 'webapp-backend', 'onion-ingress', 'funnel-link'})
         for name, network in config['networks'].items():
             if name in internal:

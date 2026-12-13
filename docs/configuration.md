@@ -25,7 +25,7 @@ Compose passes each setting only to the services that need it:
 | Settings | Recipient |
 | --- | --- |
 | `COMPOSE_PROJECT_NAME` (default `private-hermes`) | Compose project name, volume prefix, and `<project>-*:local` image tags |
-| `NETWORK_PREFIX` (default `10.203`) | Compose bridge subnets and static IPs, `setup`, `tor`, `agent-net`, `executor-net`, `executor`, `hermes`, `webapp-proxy`, and `tailscale` |
+| `NETWORK_PREFIX` (default `10.203`) | Compose bridge subnets and static IPs, `setup`, `tor`, `agent-net`, `executor-net`, `sidecar-egress-net`, `executor`, `hermes`, `webapp-proxy`, and `tailscale` |
 | Inference provider API keys | `teep` |
 | `TEEP_ENABLED` (default `true`) | Managed startup (includes or omits Teep) |
 | `TEEP_INSTALL_MODEL` | Offline `setup` when creating a fresh Hermes profile with Teep enabled |
@@ -50,9 +50,10 @@ to `.env.example` and explicit Compose service mappings together.
 - **`config/`** holds private editable and rendered files mounted into
   containers. `make init` copies `components/network/mcp-allowlist.json` to
   `config/network/mcp-allowlist.json` if missing, without overwriting existing
-  policy. `make init` and `make up` render `config/network/hermes-resolv.conf`
-  and `config/network/executor-resolv.conf` atomically from `NETWORK_PREFIX`
-  so each instance points only at its own Tor `DNSPort`. Required bind sources
+  policy. `make init` and `make up` render `config/network/hermes-resolv.conf`,
+  `config/network/executor-resolv.conf`, and `config/network/sidecar-resolv.conf`
+  atomically from `NETWORK_PREFIX` so each instance points only at its own Tor
+  `DNSPort`. Required bind sources
   are checked before container creation; run `make init` on a fresh checkout
   before `make up`.
 - **`config/webapp/`** holds generated WebApp credentials (`password`,
@@ -685,7 +686,8 @@ together while preserving persistent data. Run `make build` after modifying
 tracked implementation files.
 
 Use the same full `make down` and `make up` sequence to recover from an
-`agent-net` or `executor-net` failure or an interrupted deployment. Close
+`agent-net`, `executor-net`, or `sidecar-egress-net` failure or an interrupted
+deployment. Close
 open `make chat` sessions before shutdown. If shutdown fails, correct the
 error and repeat `make down`. Once shutdown completes, correct any startup
 error, run `make up`, and reopen chat. Restarting only a namespace owner can
@@ -816,8 +818,9 @@ the host or LAN. To connect an HTTP MCP server deployed on the stack's internal
 `mcp-access` network, add it to the separate internal allowlist:
 
 1. Attach the server container only to `mcp-access` with a static unused IP in
-   the instance's `<prefix>.84.0/24` subnet (such as `10.203.84.10` for the
-   default `NETWORK_PREFIX=10.203`).
+   the instance's `<prefix>.84.0/24` subnet, using `.4` and above (such as
+   `10.203.84.10` for the default `NETWORK_PREFIX=10.203`; `.2` is reserved for
+   `agent-net` and `.3` is reserved for `sidecar-egress-net`).
 2. Add its exact IP and port to `config/network/mcp-allowlist.json` (empty by
    default):
 
@@ -843,9 +846,144 @@ startup.
 Other ports on that MCP container stay blocked, and the executor gets no access.
 HTTP streaming and SSE work directly without a forwarding proxy. Do not give an
 internal MCP container a direct uplink, host mounts, or container-engine access
-unless required; servers that need Internet access should get a separate
-reviewed Tor route. The twelve `x402_treazury` endpoints activate automatically
-after preparation and do not use this file.
+unless required; for a containerized MCP server or other sidecar that needs
+outbound Internet access over Tor, see
+[Tor-routed sidecars](#tor-routed-sidecars). The twelve `x402_treazury`
+endpoints activate automatically after preparation and do not use this file.
+
+### Tor-routed sidecars
+
+To run a third-party sidecar container (such as an HTTP MCP server or API
+bridge) that needs both outbound Tor egress and inbound access from Hermes,
+attach it to the stack's dedicated `sidecar-egress-net` namespace with a local,
+untracked Compose overlay. `sidecar-egress-net` sits at `<prefix>.84.3` on
+`mcp-access` and routes public TCP and DNS transparently through Tor while
+isolating sidecars from `hermes`, `teep`, `x402_treazury`, `webapp-proxy`,
+`executor`, host, and LAN targets.
+
+1. Add the sidecar's `<prefix>.84.3` address and listening port to
+   `config/network/mcp-allowlist.json` (for example, with the default
+   `NETWORK_PREFIX=10.203`):
+
+   ```json
+   [{"ip": "10.203.84.3", "port": 3030}]
+   ```
+
+   Both `agent-net` (`OUTPUT`) and `sidecar-egress-net` (`INPUT`) enforce this
+   file. When no entry targets `<prefix>.84.3`, `sidecar-egress-net` drops all
+   inbound connections. If you change `NETWORK_PREFIX` later, update the IP in
+   `config/network/mcp-allowlist.json` and your Hermes configuration before
+   running `make up`.
+
+2. Create an untracked secret file (mode `0600`) for the sidecar's environment
+   variables and an untracked Compose overlay (for example,
+   `compose.my-sidecar.yaml`) at the repository root:
+
+   ```yaml
+   services:
+     my-sidecar:
+       image: example/my-sidecar:<pinned-tag>
+       network_mode: service:sidecar-egress-net
+       depends_on:
+         sidecar-egress-net:
+           condition: service_healthy
+       user: "10006:10006"
+       env_file:
+         - .env.my-sidecar
+       environment:
+         # Sidecars on sidecar-egress-net do not share loopback with Hermes,
+         # so bind 0.0.0.0 (or <prefix>.84.3). sidecar-egress-net drops all
+         # inbound traffic except agent-net on allowlisted ports.
+         HOST: "0.0.0.0"
+         PORT: "3030"
+         HOME: "/tmp"
+         HTTP_PROXY: ""
+         HTTPS_PROXY: ""
+         ALL_PROXY: ""
+         http_proxy: ""
+         https_proxy: ""
+         all_proxy: ""
+       cap_drop: [ALL]
+       security_opt: [no-new-privileges:true]
+       read_only: true
+       tmpfs:
+         - /tmp:mode=1777
+       volumes:
+         # Required: sidecar-egress-net drops engine DNS, so queries must go to Tor.
+         - type: bind
+           source: ./config/network/sidecar-resolv.conf
+           target: /etc/resolv.conf
+           read_only: true
+           bind:
+             create_host_path: false
+       restart: unless-stopped
+   ```
+
+   Adjust the transport, port, and writable-directory settings to match the
+   image, and enable the server's own bearer authentication when supported. If
+   an HTTP server enforces a `Host` header allowlist that defaults to
+   `localhost`, add `<prefix>.84.3` to its allowed hosts.
+
+3. Recreate or start the main stack with `make down` followed by `make up` so
+   `agent-net` and `sidecar-egress-net` load the updated
+   `config/network/mcp-allowlist.json`, then launch the sidecar through
+   `scripts/stack.py compose` so the selected `CONTAINER_ENGINE`, Podman
+   overlays, and bind-source checks apply:
+
+   ```sh
+   python3 scripts/stack.py compose -f compose.my-sidecar.yaml up -d --no-deps my-sidecar
+   ```
+
+4. Point Hermes at `http://<prefix>.84.3:<port>` (for an HTTP MCP server,
+   register the URL and any required authentication headers with
+   `hermes-config`):
+
+   ```sh
+   python3 scripts/stack.py compose run --rm --no-deps hermes-config \
+     set mcp_servers.my_sidecar.url 'http://10.203.84.3:3030/mcp'
+   ```
+
+   For a named profile, pass `-e HERMES_HOME=/opt/data/profiles/<profile>` right
+   after `--no-deps`. Reconnect MCP or restart the `hermes` gateway so it loads
+   the new server.
+
+5. Always stop and remove untracked sidecars before running `make down` or
+   upgrading, then reattach them after `make up`:
+
+   ```sh
+   python3 scripts/stack.py compose -f compose.my-sidecar.yaml rm -sf my-sidecar
+   make down
+   ```
+
+   Because `make down` does not load custom overlays, leaving a sidecar attached
+   to `sidecar-egress-net` can block namespace removal or leave the container
+   bound to a dead namespace. See
+   [failure behavior and shared-namespace restarts](architecture.md#failure-behavior-and-shared-namespace-restarts).
+
+**Isolation boundaries and limits:**
+
+- **Tor egress and host or LAN blocking:** Public TCP and DNS route through
+  Tor's transparent proxy (`TransPort` and `DNSPort`) with a separate GRE client
+  address (`10.204.82.2`), giving Tor circuit separation from `agent-net` and
+  `executor-net`. Private, host, link-local, connected-network, non-loopback
+  IPv6, and unsupported UDP targets remain dropped. Operator host and LAN grants
+  apply only to `agent-net` and never reach `sidecar-egress-net`.
+- **Internal service isolation:** `sidecar-egress-net` has no network path to
+  `teep`, `webapp-proxy`, `x402_treazury`, `executor`, or other containers on
+  `mcp-access`, and cannot initiate outbound connections to `agent-net`. Only
+  `agent-net` (`<prefix>.84.2`) can initiate connections to `<prefix>.84.3` on
+  allowlisted ports. Each sidecar keeps its own filesystem, process namespace,
+  and `env_file`, so neither Hermes nor the executor can read its credentials
+  directly.
+- **Multiple sidecars on `sidecar-egress-net`:** Sidecars attached to
+  `sidecar-egress-net` share loopback (`127.0.0.1`), port space on
+  `<prefix>.84.3`, and the same Tor `TransPort` with one another, including
+  ports not listed in `config/network/mcp-allowlist.json`. Give each sidecar a
+  distinct port, and enforce server authentication when mutually untrusted
+  sidecars share `sidecar-egress-net`.
+- **User-managed lifecycle:** Custom Compose overlays are outside the supported
+  `make` contract. Keep overlay files and sidecar secret files untracked, and
+  back them up separately from `make backup`.
 
 ### Public OAuth HTTP MCP servers
 

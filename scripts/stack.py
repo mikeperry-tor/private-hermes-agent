@@ -241,7 +241,7 @@ def start_stack(config, prefix, command, mounts, original_sources):
         require_same_project_mounts(command, mounts)
     inference = ['teep'] if config.teep else []
     funnel = ['tailscale'] if config.funnel else []
-    network_endpoints = ['agent-net', 'executor-net']
+    network_endpoints = ['agent-net', 'executor-net', 'sidecar-egress-net']
     infrastructure = ['tor', *network_endpoints, 'executor', *inference]
     application = ['webapp-proxy', 'hermes']
     selected = [*infrastructure, *application, *funnel]

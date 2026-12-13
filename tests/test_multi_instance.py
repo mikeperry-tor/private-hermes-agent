@@ -126,10 +126,13 @@ class AddressingValidationTests(unittest.TestCase):
         addrs = Addresses('172.22')
         self.assertEqual(addrs.tor_agent_route, '172.22.80.3')
         self.assertEqual(addrs.tor_executor_route, '172.22.81.3')
+        self.assertEqual(addrs.tor_sidecar_route, '172.22.92.3')
         self.assertEqual(addrs.tor_onion_ingress, '172.22.86.2')
         self.assertEqual(addrs.tor_uplink, '172.22.88.2')
         self.assertEqual(addrs.agent_webapp_backend, '172.22.85.2')
         self.assertEqual(addrs.executor_execution_control, '172.22.82.3')
+        self.assertEqual(addrs.sidecar_route, '172.22.92.2')
+        self.assertEqual(addrs.sidecar_mcp_access, '172.22.84.3')
         self.assertEqual(addrs.teep_inference, '172.22.83.3')
         self.assertEqual(addrs.proxy_webapp_backend, '172.22.85.3')
         self.assertEqual(addrs.proxy_onion_ingress, '172.22.86.3')
@@ -139,8 +142,10 @@ class AddressingValidationTests(unittest.TestCase):
         reserved = reserved_subnets('172.22')
         self.assertIn(ipaddress.IPv4Network('172.22.80.0/24'), reserved)
         self.assertIn(ipaddress.IPv4Network('172.22.91.0/24'), reserved)
+        self.assertIn(ipaddress.IPv4Network('172.22.92.0/24'), reserved)
         self.assertIn(ipaddress.IPv4Network('10.204.80.0/30'), reserved)
         self.assertIn(ipaddress.IPv4Network('10.204.81.0/30'), reserved)
+        self.assertIn(ipaddress.IPv4Network('10.204.82.0/30'), reserved)
         self.assertNotIn(ipaddress.IPv4Network('10.203.80.0/24'), reserved)
 
 
@@ -219,8 +224,11 @@ class ComposeMultiInstanceModelTests(unittest.TestCase):
                     self.assertTrue(service['image'].startswith('agent-two-'), f'{name}: {service["image"]}')
                     self.assertTrue(service['image'].endswith(':local'), f'{name}: {service["image"]}')
                 self.assertEqual(services['tor']['networks']['agent-route']['ipv4_address'], '10.205.80.3')
+                self.assertEqual(services['tor']['networks']['sidecar-route']['ipv4_address'], '10.205.92.3')
                 self.assertEqual(services['agent-net']['networks']['webapp-backend']['ipv4_address'], '10.205.85.2')
                 self.assertEqual(services['executor-net']['networks']['execution-control']['ipv4_address'], '10.205.82.3')
+                self.assertEqual(services['sidecar-egress-net']['networks']['sidecar-route']['ipv4_address'], '10.205.92.2')
+                self.assertEqual(services['sidecar-egress-net']['networks']['mcp-access']['ipv4_address'], '10.205.84.3')
                 self.assertEqual(services['teep']['networks']['inference']['ipv4_address'], '10.205.83.3')
                 self.assertEqual(services['webapp-proxy']['networks']['onion-ingress']['ipv4_address'], '10.205.86.3')
                 self.assertEqual(services['hermes']['environment']['TERMINAL_SSH_HOST'], '10.205.82.3')
@@ -271,13 +279,16 @@ class RuntimeConfigAndProvisioningTests(unittest.TestCase):
                 deployment.render(cfg)
             hermes_resolv = root / 'config/network/hermes-resolv.conf'
             executor_resolv = root / 'config/network/executor-resolv.conf'
+            sidecar_resolv = root / 'config/network/sidecar-resolv.conf'
             proxy_cfg = root / 'config/webapp/proxy.cfg'
             self.assertEqual(hermes_resolv.read_text(), 'nameserver 10.205.80.3\noptions timeout:5 attempts:2\n')
             self.assertEqual(executor_resolv.read_text(), 'nameserver 10.205.81.3\noptions timeout:5 attempts:2\n')
+            self.assertEqual(sidecar_resolv.read_text(), 'nameserver 10.205.92.3\noptions timeout:5 attempts:2\n')
             self.assertIn('# NETWORK_PREFIX=10.205\n', proxy_cfg.read_text())
             self.assertEqual((root / 'config/network').stat().st_mode & 0o777, 0o755)
             self.assertEqual(hermes_resolv.stat().st_mode & 0o777, 0o644)
             self.assertEqual(executor_resolv.stat().st_mode & 0o777, 0o644)
+            self.assertEqual(sidecar_resolv.stat().st_mode & 0o777, 0o644)
             self.assertEqual(proxy_cfg.stat().st_mode & 0o777, 0o644)
 
     def test_maintenance_compose_fallback_vs_strict_network_prefix(self):
@@ -738,6 +749,8 @@ class RuntimeConfigAndProvisioningTests(unittest.TestCase):
                              'nameserver 10.203.80.3\noptions timeout:5 attempts:2\n')
             self.assertEqual((root / 'config/network/executor-resolv.conf').read_text(),
                              'nameserver 10.203.81.3\noptions timeout:5 attempts:2\n')
+            self.assertEqual((root / 'config/network/sidecar-resolv.conf').read_text(),
+                             'nameserver 10.203.92.3\noptions timeout:5 attempts:2\n')
 
     def test_proxy_start_rejects_pre_upgrade_proxy_cfg_without_network_prefix_header(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -962,6 +975,8 @@ class NetworkModulePrefixTests(unittest.TestCase):
              '-A OUTPUT -d 10.205.83.3/32 -p tcp --dport 8337 -j ACCEPT'),
             ('executor', ('tor-route', '10.205.81.2', '10.205.81.3', '10.204.81.2/30'),
              '-A INPUT -s 10.205.82.2/32 -d 10.205.82.3/32 -p tcp --dport 2222 -j ACCEPT'),
+            ('sidecar', ('tor-route', '10.205.92.2', '10.205.92.3', '10.204.82.2/30'),
+             '-A OUTPUT -d 10.205.92.3/32 -p udp --dport 53 -j ACCEPT'),
         ):
             with self.subTest(role=role):
                 applied = {}
@@ -974,6 +989,7 @@ class NetworkModulePrefixTests(unittest.TestCase):
                         patch.object(network_mod, 'tunnel') as tunnel_mock, \
                         patch.object(network_mod, 'connected', return_value=[]), \
                         patch.object(network_mod, 'mcp_grants', return_value=[]), \
+                        patch.object(network_mod, 'sidecar_mcp_grants', return_value=[]), \
                         patch.object(network_mod, 'apply', side_effect=capture_apply), \
                         patch.object(network_mod, 'run'), \
                         patch.object(Path, 'touch'), \
@@ -1033,6 +1049,7 @@ class NetworkModulePrefixTests(unittest.TestCase):
             torrc = written_torrc['text']
             self.assertIn('DNSPort 10.205.80.3:9053\n', torrc)
             self.assertIn('DNSPort 10.205.81.3:9053\n', torrc)
+            self.assertIn('DNSPort 10.205.92.3:9053\n', torrc)
             self.assertIn('HiddenServicePort 80 10.205.86.3:8080\n', torrc)
             self.assertNotIn('10.203.', torrc)
 
