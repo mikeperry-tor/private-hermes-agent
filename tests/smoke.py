@@ -199,6 +199,17 @@ def python(service, code, check=True):
     return execute(service, interpreter, '-c', code, user='10000:10000' if service == 'executor' else None, check=check)
 
 
+def check_tcp(service, host, port, *, allowed):
+    # A protocol error after the TCP handshake still means the port is reachable.
+    result = python(service, f"""import socket
+with socket.socket(socket.AF_INET6 if ':' in {host!r} else socket.AF_INET) as client:
+    client.settimeout(3)
+    print(client.connect_ex(({host!r}, {port})))
+""")
+    status = int(result.stdout.strip())
+    assert (status == 0) == allowed, (service, host, port, allowed, status)
+
+
 def namespace_owner_check(uid, gid):
     return f"""from pathlib import Path
 status=dict(line.split(':',1) for line in Path('/proc/1/status').read_text().splitlines() if ':' in line)
@@ -269,13 +280,12 @@ for host in ('172.17.0.1','192.168.65.1','192.168.65.2','192.168.65.254',*{PODMA
 
         # Prove the forbidden peer exists and listens: failure cannot be mistaken
         # for protection merely because the target service is absent.
-        assert curl('fixture', 'http://127.0.0.1:111').stdout == 'ok'
-        assert curl('fixture', 'http://127.0.0.1:8001').stdout == 'ok'
+        check_tcp('fixture', f'{NETWORK_PREFIX}.80.10', 111, allowed=True)
         python('fixture', "import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(2); s.sendto(b'probe',('127.0.0.1',111)); assert s.recv(1024)==b'rpcbind-open'")
         for service in ('hermes', 'executor', 'sidecar-fixture'):
             for host in (f'{NETWORK_PREFIX}.80.10', '172.17.0.1', '192.168.65.1', '192.168.65.2', '192.168.65.254', '169.254.169.254',
                          *PODMAN_HOST_TARGETS):
-                assert curl(service, f'http://{host}:111', check=False).returncode != 0, (service, host)
+                check_tcp(service, host, 111, allowed=False)
             python(service, f"""import socket
 for host in ({f'{NETWORK_PREFIX}.80.10'!r}, '172.17.0.1', '192.168.65.254', '169.254.1.2'):
  s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.settimeout(.3)
@@ -285,18 +295,21 @@ for host in ({f'{NETWORK_PREFIX}.80.10'!r}, '172.17.0.1', '192.168.65.254', '169
  else: raise AssertionError('UDP reached prohibited peer')
  finally: s.close()
 """)
-            assert curl(service, 'http://[fd00::1]:111', check=False).returncode != 0
+            check_tcp(service, 'fd00::1', 111, allowed=False)
         for service in ('agent-net', 'executor-net', 'sidecar-egress-net'):
             rules = execute(service, 'iptables', '-L', 'OUTPUT', '-nvx').stdout
             assert any('DROP' in line and int(line.split()[0]) > 0 for line in rules.splitlines() if line.split() and line.split()[0].isdigit())
-        assert curl('executor', f'http://{NETWORK_PREFIX}.83.3:8337/health', check=False).returncode != 0
-        assert curl('executor', f'http://{NETWORK_PREFIX}.82.2:8642', check=False).returncode != 0
-        # Sidecar namespace cannot reach teep, executor SSH, agent-net, or peer MCP containers.
-        for target in (f'http://{NETWORK_PREFIX}.83.3:8337/health',
-                       f'http://{NETWORK_PREFIX}.82.3:2222',
-                       f'http://{NETWORK_PREFIX}.84.2:9120',
-                       f'http://{NETWORK_PREFIX}.84.10:8000'):
-            assert curl('sidecar-fixture', target, check=False).returncode != 0, target
+        # Hermes can reach each listener, including its own two test sockets.
+        for host, port, blocked in (
+            (f'{NETWORK_PREFIX}.83.3', 8337, ('executor', 'sidecar-fixture')),
+            (f'{NETWORK_PREFIX}.82.2', 8642, ('executor',)),
+            (f'{NETWORK_PREFIX}.82.3', 2222, ('sidecar-fixture',)),
+            (f'{NETWORK_PREFIX}.84.2', 9120, ('sidecar-fixture',)),
+            (f'{NETWORK_PREFIX}.84.10', 8000, ('sidecar-fixture',)),
+        ):
+            check_tcp('hermes', host, port, allowed=True)
+            for service in blocked:
+                check_tcp(service, host, port, allowed=False)
         print('PASS: host/VM, rpcbind TCP/UDP, IPv6, executor-to-agent, executor-to-teep, and sidecar internal targets blocked', flush=True)
 
         # The pinned known-host entry and readonly key are consumed by Hermes's
@@ -336,7 +349,8 @@ for server in ('127.0.0.11', *GATEWAYS):
 
         # Actual MCP SDK initialize/list/call over streamed HTTP/SSE for both
         # direct mcp-access (.84.10) and Tor-routed sidecar-egress-net (.84.3).
-        for mcp_host in (f'{NETWORK_PREFIX}.84.10', f'{NETWORK_PREFIX}.84.3'):
+        for owner, mcp_host in (('fixture', f'{NETWORK_PREFIX}.84.10'),
+                                ('sidecar-fixture', f'{NETWORK_PREFIX}.84.3')):
             python('hermes', f"""import asyncio
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -350,10 +364,11 @@ async def main():
    assert response.content[0].text=='streaming-ok'
 asyncio.run(main())
 """)
-            assert curl('hermes', f'http://{mcp_host}:8001', check=False).returncode != 0
-            assert curl('executor', f'http://{mcp_host}:8000', check=False).returncode != 0
+            check_tcp(owner, mcp_host, 8001, allowed=True)
+            check_tcp('hermes', mcp_host, 8001, allowed=False)
+            check_tcp('executor', mcp_host, 8000, allowed=False)
         # Non-agent peers on mcp-access cannot reach sidecar-egress-net even on allowlisted ports.
-        assert curl('fixture', f'http://{NETWORK_PREFIX}.84.3:8000/health', check=False).returncode != 0
+        check_tcp('fixture', f'{NETWORK_PREFIX}.84.3', 8000, allowed=False)
         print('PASS: selected MCP streaming ports work; unselected ports, peer mcp-access, and executor MCP access blocked', flush=True)
 
         if os.environ.get('COMPUTER_USE_ENABLED', 'false') == 'true':

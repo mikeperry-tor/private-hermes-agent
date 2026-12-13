@@ -50,8 +50,8 @@ uplink.
     Teep, the executor, WebApp, `x402_treazury`, or operator host and LAN
     grants.
 - **Cross-instance isolation:** Each instance runs in its own Compose project
-  with a distinct `NETWORK_PREFIX` (`<prefix>.80.0/24` through
-  `<prefix>.92.0/24`). Default-deny firewalls block RFC1918 destinations and all
+  with a distinct [network prefix](configuration.md#reserved-network-addresses).
+  Default-deny firewalls block RFC1918 destinations and all
   engine container networks, so one instance's `hermes`, `executor`, and
   `sidecar-egress-net` cannot reach another instance's bridges, proxy, executor,
   or Teep service. GRE inner tunnel subnets (`10.204.80.0/30`,

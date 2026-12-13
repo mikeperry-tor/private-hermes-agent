@@ -385,8 +385,9 @@ see
 ## Updates and Backups
 
 Keep the same checkout, container engine, Compose project, and `data/` tree.
-Review the [Bot Desktop and scheduled script instructions](docs/updates-and-plugins.md#apply-stack-updates)
-before you start.
+Before you start, review the [Bot Desktop and scheduled script instructions](docs/updates-and-plugins.md#apply-stack-updates).
+If you use LAN grants or internal MCP servers, check the
+[reserved network addresses](docs/configuration.md#reserved-network-addresses).
 
 1. Stop the stack with `make down`.
 2. Run `make backup`. Skip this step only if your checkout lacks the command.

@@ -477,6 +477,32 @@ The stack requires Docker Engine 28+, which implements loopback-only port
 publishing as documented in
 [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/).
 
+## Reserved network addresses
+
+Private Hermes reserves consecutive bridge subnets from `<prefix>.80.0/24`
+through `<prefix>.92.0/24`, including space for optional services. Choose a
+`NETWORK_PREFIX` (default `10.203`) that avoids your LAN, VPN, and other
+container networks. Leave room for future subnets above `.92` when possible.
+The [GRE tunnel addresses](architecture.md#network-isolation-and-default-deny-firewalls)
+stay fixed when you change the prefix.
+
+When upgrading from a revision before `a74e6fa`, check these reservations
+even if you run no sidecars. Follow the
+[upgrade procedure](../README.md#updates-and-backups) and resolve any
+conflicts after the backup and before `make up`.
+
+- If `<prefix>.92.0/24` overlaps another network or a LAN grant, change
+  `NETWORK_PREFIX` in `.env`. Keep `COMPOSE_PROJECT_NAME` unchanged. Update
+  [static MCP addresses](#adding-other-http-mcp-servers) and any Teep URLs
+  in [named profiles](#named-profiles-on-the-multiplexed-gateway).
+- If a LAN grant targets `10.204.82.0/30`, use a different LAN address for
+  that service and update both `HERMES_INTEGRATIONS_LAN_ENDPOINTS` and the
+  service URL in Hermes. Remove the grant if you no longer need it.
+- If a custom MCP server uses `<prefix>.84.3`, move it to an
+  [unused MCP address](#adding-other-http-mcp-servers) and update its
+  allowlist entry and URL. The stack assigns `.3` to `sidecar-egress-net`
+  under every prefix.
+
 ## Local inference and HTTP MCP
 
 To let Hermes reach inference or HTTP MCP servers on the engine host or LAN,
@@ -488,9 +514,9 @@ grant exact TCP sockets in `.env`:
   `address:port` pairs (default `none`).
 
 Each entry authorizes one IPv4 TCP socket for Hermes. LAN grants exclude the
-stack's own subnets and container networks checked at startup. Because a grant
-can reach any host, VM, or VPN destination the engine can route to, verify who
-owns each address before granting it.
+[reserved subnets](#reserved-network-addresses) and container networks checked
+at startup. Because a grant can reach any host, VM, or VPN destination the
+engine can route to, verify who owns each address before granting it.
 
 ### Configuring Hermes providers and MCP URLs
 
@@ -817,10 +843,10 @@ Use [local inference and HTTP MCP](#local-inference-and-http-mcp) for servers on
 the host or LAN. To connect an HTTP MCP server deployed on the stack's internal
 `mcp-access` network, add it to the separate internal allowlist:
 
-1. Attach the server container only to `mcp-access` with a static unused IP in
-   the instance's `<prefix>.84.0/24` subnet, using `.4` and above (such as
-   `10.203.84.10` for the default `NETWORK_PREFIX=10.203`; `.2` is reserved for
-   `agent-net` and `.3` is reserved for `sidecar-egress-net`).
+1. Attach the server container only to `mcp-access`. Choose an unused static
+   address from `<prefix>.84.4` through `<prefix>.84.254` (for example,
+   `10.203.84.10`). The stack reserves `.1` for the engine, `.2` for
+   `agent-net`, and `.3` for `sidecar-egress-net`.
 2. Add its exact IP and port to `config/network/mcp-allowlist.json` (empty by
    default):
 
@@ -838,10 +864,10 @@ the host or LAN. To connect an HTTP MCP server deployed on the stack's internal
 
 4. Recreate the namespace and Hermes with `make down` followed by `make up`.
 
-If you change `NETWORK_PREFIX` on an existing instance, update any static
-`<prefix>.84.x` addresses in `config/network/mcp-allowlist.json` and
-`mcp_servers` before running `make up`; otherwise `agent-net` fails closed at
-startup.
+If you change `NETWORK_PREFIX`, update static `<prefix>.84.x` addresses in
+your server configuration, `config/network/mcp-allowlist.json`, and
+`mcp_servers` before running `make up`. An allowlist entry outside the new
+subnet blocks startup. A stale URL prevents Hermes from reaching the server.
 
 Other ports on that MCP container stay blocked, and the executor gets no access.
 HTTP streaming and SSE work directly without a forwarding proxy. Do not give an
@@ -871,9 +897,8 @@ isolating sidecars from `hermes`, `teep`, `x402_treazury`, `webapp-proxy`,
 
    Both `agent-net` (`OUTPUT`) and `sidecar-egress-net` (`INPUT`) enforce this
    file. When no entry targets `<prefix>.84.3`, `sidecar-egress-net` drops all
-   inbound connections. If you change `NETWORK_PREFIX` later, update the IP in
-   `config/network/mcp-allowlist.json` and your Hermes configuration before
-   running `make up`.
+   inbound connections. If you change `NETWORK_PREFIX`, follow the
+   [static MCP address instructions](#adding-other-http-mcp-servers).
 
 2. Create an untracked secret file (mode `0600`) for the sidecar's environment
    variables and an untracked Compose overlay (for example,
@@ -1218,7 +1243,7 @@ values in `.env` for:
   networks, named volumes, and `<project>-*:local` image tags.
 - `NETWORK_PREFIX` (default `10.203`): two-octet RFC1918 IPv4 prefix
   (`10.<0-255>` except `10.204`, `172.<16-31>`, or `192.168`) for the instance's
-  internal bridge subnets.
+  [internal bridge subnets](#reserved-network-addresses).
 - `WEBAPP_PORT` (default `9120`): host loopback port for the local WebApp.
 - `TEEP_HOST_PORT` (default `8337`): host loopback port for Teep when enabled.
 - `TAILSCALE_HOSTNAME` (default `private-hermes`) and `TAILSCALE_FUNNEL_HOST`:

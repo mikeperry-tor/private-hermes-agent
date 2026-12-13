@@ -140,8 +140,9 @@ project. Inspect any retained project before removing its resources.
   pinned Hermes image, SSH executor, Tor, Teep (dummy key), and `x402_treazury`
   (unfunded fixture wallet). Covers SSH terminal and Python execution, secret
   separation in the executor, Tor vs. Teep egress, blocked host, VM, RPC, and
-  private targets, Streamable HTTP MCP with SSE, blocked unselected ports, and
-  Tor outage behavior.
+  private targets, Streamable HTTP MCP with SSE, and Tor outage and recovery.
+  The suite verifies that internal TCP listeners accept permitted connections
+  before checking which ports Hermes, the executor, and sidecars cannot reach.
 - **`make backup-test`:** Checks an offline restore into a fresh checkout with
   empty volumes, including interpreter symlinks and Linux access and default
   ACLs on both executor directories.

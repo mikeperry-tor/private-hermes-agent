@@ -21,7 +21,16 @@ services:
   webapp-proxy:
     profiles: [browser-test]
   hermes:
-    command: [/bin/sleep, infinity]
+    # Keep both agent addresses listening while the gateway is absent.
+    command:
+      - /opt/hermes/.venv/bin/python
+      - -c
+      - |
+        import os, signal, socket
+        prefix = os.environ['NETWORK_PREFIX']
+        control = socket.create_server((f'{prefix}.82.2', 8642))
+        mcp = socket.create_server((f'{prefix}.84.2', 9120))
+        signal.pause()
     environment:
       HERMES_HOME: /opt/data
       AGENT_ONLY_SENTINEL: must-not-reach-executor
