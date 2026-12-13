@@ -55,6 +55,8 @@ def serving_diagnostics(identifier, started_at, root):
     def drain():
         try:
             for line in logs.stdout:
+                if stopped.is_set():
+                    continue
                 print(line, end='', file=sys.stderr, flush=True)
                 if not failures and any(message in line for message in ENDPOINT_FAILURES):
                     failures.append('x402_treazury reported unavailable endpoint functionality; see its native diagnostic above.')

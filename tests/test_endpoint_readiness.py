@@ -158,6 +158,23 @@ class DiagnosticContractTests(unittest.TestCase):
         failures, _ = self.follow('')
         self.assertIn('log observer stopped', failures[0])
 
+    def test_teardown_output_after_stop_is_suppressed(self):
+        read_fd, write_fd = os.pipe()
+        reader = os.fdopen(read_fd, 'r')
+        writer = os.fdopen(write_fd, 'w')
+        process = Mock(stdout=reader)
+        process.poll.return_value = None
+        def on_terminate():
+            writer.write('read unix ->/tmp/docker.sock: use of closed network connection\n')
+            writer.close()
+        process.terminate.side_effect = on_terminate
+        with patch.object(treasury.subprocess, 'Popen', return_value=process), \
+                redirect_stderr(io.StringIO()) as output:
+            with treasury.serving_diagnostics('container', 'current-start', ROOT) as failures:
+                self.assertEqual(failures, [])
+        self.assertEqual(failures, [])
+        self.assertEqual(output.getvalue(), '')
+
     def test_probe_control_pipe_eof_cancels_remote_work(self):
         spec = importlib.util.spec_from_file_location('endpoint_client', ROOT / 'components/x402_treazury/mcp-client.py')
         client = importlib.util.module_from_spec(spec)
