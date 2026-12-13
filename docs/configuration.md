@@ -666,13 +666,12 @@ LAN sockets (for local OpenAI-compatible speech servers), and Private Hermes's
 same-origin `connect-src` policy blocks direct browser HTTP and WebSocket
 requests in private content modes (`tor_proxied`, `ask`, and `off`).
 
-Keep `voice.voice_chat_mode` set to `chained` if you want all voice traffic
-routed through the stack. In `gpt-live` mode, Hermes negotiates the session
-over Tor (keeping the OpenAI API key off the browser), and your browser then
-opens a direct WebRTC (`RTCPeerConnection`) from your host network to OpenAI.
-Because that connection originates in your host browser rather than a
-container, stack firewalls cannot block it and CSP `connect-src` does not
-restrict WebRTC.
+In private content modes (`tor_proxied`, `ask`, and `off`), Private Hermes
+disables `gpt-live` because it opens a direct browser WebRTC
+(`RTCPeerConnection`) from your host network to OpenAI, bypassing both
+container firewalls and CSP `connect-src`. It remains available when
+`WEBAPP_EXTERNAL_CONTENT=browser_native` (see
+[external content policy](webapp.md#previews-media-url-chips-and-tools)).
 
 ### Configuring a local OpenAI-compatible STT and TTS server
 

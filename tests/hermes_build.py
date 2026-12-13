@@ -307,12 +307,14 @@ with patch.object(approval, '_yolo_active', return_value=True), \\
     run('run', '--rm', '-i', '--network', 'none', '--cap-drop', 'ALL',
         '--entrypoint', PYTHON, IMAGE, '-c',
         (ROOT / 'tests/fixtures/managed-media-cache.py').read_text())
-    # External link-preview routes must refuse requests in private content modes.
+    # External link-preview and direct-WebRTC GPT-Live routes must refuse requests in private content modes.
     for mode in ('tor_proxied', 'ask', 'off'):
         result = run('run', '--rm', '--network', 'none', '--cap-drop', 'ALL',
                      '-e', f'WEBAPP_EXTERNAL_CONTENT={mode}', '--entrypoint', PYTHON, IMAGE, '-c', r"""
 import asyncio
 from fastapi import HTTPException
+from hermes_cli.web_models import VoiceLiveSessionRequest
+from hermes_cli.web_routers.audio import create_voice_live_session, get_voice_live_status
 from hermes_cli.web_routers.git import github_pr_preview_route
 from hermes_cli.web_routers.linear import linear_issue_preview_route
 
@@ -320,13 +322,17 @@ async def check():
     for fn, kwargs in (
         (github_pr_preview_route, {'owner': 'NousResearch', 'repo': 'hermes-agent', 'number': 1}),
         (linear_issue_preview_route, {'workspace': 'ws', 'identifier': 'ENG-1'}),
+        (create_voice_live_session, {'payload': VoiceLiveSessionRequest(sdp='v=0\r\n')}),
     ):
         try:
             await fn(**kwargs)
         except HTTPException as exc:
             assert exc.status_code == 403, exc
         else:
-            raise AssertionError(f'{fn.__name__} allowed external preview in private mode')
+            raise AssertionError(f'{fn.__name__} allowed external preview or WebRTC in private mode')
+    status = await get_voice_live_status()
+    assert status['ok'] is True and status['mode'] == 'chained' and status['available'] is False, status
+    assert 'WebRTC' in (status.get('reason') or ''), status
 
 asyncio.run(check())
 """, check=False)

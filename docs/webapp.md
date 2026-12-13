@@ -363,9 +363,17 @@ placeholders.
   even on direct navigation.
 - **Preview tools:** `desktop_preview`, `drive_preview`, and `annotate_preview`
   are available only in `browser_native` mode (omitted from discovery and
-  rejected on stale calls in private modes). `read_window_below`, `browser_cdp`,
-  `browser_dialog`, and `browser_vault` are disabled in every mode. Start a new
-  conversation after changing modes to refresh advertised tools.
+  rejected on stale calls in private modes). `read_window_below`,
+  `browser_cdp`, `browser_dialog`, and `browser_vault` are disabled in every
+  mode. Start a new conversation after changing modes to refresh advertised
+  tools.
+- **`gpt-live` WebRTC voice:** `gpt-live` voice chat (which opens a direct
+  browser WebRTC connection to OpenAI outside container firewalls and CSP
+  `connect-src`) is available only in `browser_native` mode. In private modes,
+  managed policy pins `voice.voice_chat_mode` to `chained`, the gateway refuses
+  `POST /api/audio/voice-live/session` with HTTP 403 and reports `gpt-live`
+  unavailable on `GET /api/audio/voice-live/status`, and the WebApp restricts
+  voice mode selection to `chained` while hiding `voice.gpt_live.*` fields.
 - **Executor desktop and Bot Screen:** `computer_use` and `browser_exec` follow
   `COMPUTER_USE_ENABLED` (see
   [optional executor desktop](configuration.md#optional-executor-desktop)).

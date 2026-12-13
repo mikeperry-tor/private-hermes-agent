@@ -1,3 +1,39 @@
+diff --git a/hermes_cli/web_routers/audio.py b/hermes_cli/web_routers/audio.py
+index 0a5182c..3437d62 100644
+--- a/hermes_cli/web_routers/audio.py
++++ b/hermes_cli/web_routers/audio.py
+@@ -184,6 +184,17 @@ async def get_client_voice_config(request: Request, profile: Optional[str] = Non
+ async def get_voice_live_status(profile: Optional[str] = None):
+     """Which voice chat mode the profile selected (``chained`` | ``gpt-live``) and whether GPT-Live
+     can start. Non-secret: the desktop decides which conversation engine to mount from this."""
++    from hermes_cli.private_external_content import deployment_mode
++
++    if deployment_mode() != "browser_native":
++        return {
++            "ok": True,
++            "mode": "chained",
++            "available": False,
++            "reason": "GPT-Live uses direct browser WebRTC and is unavailable in private content modes.",
++            "model": "gpt-live-1",
++            "voice": "marin",
++        }
+     from speech.voice.live import resolve_gpt_live_status
+     with http_failure("GPT-Live status resolution failed", 500, "GPT-Live status failed"):
+         result = await _run_config_scoped(profile, resolve_gpt_live_status)
+@@ -198,6 +209,13 @@ async def create_voice_live_session(payload: VoiceLiveSessionRequest, profile: O
+     SDP answer. Client delegation is fixed at creation: every ``session.delegation.created`` the
+     renderer receives becomes a Hermes turn on the session it belongs to.
+     """
++    from hermes_cli.private_external_content import deployment_mode
++
++    if deployment_mode() != "browser_native":
++        raise HTTPException(
++            status_code=403,
++            detail="GPT-Live uses direct browser WebRTC and is disabled by deployment policy.",
++        )
+     from speech.voice.live import create_webrtc_session
+     # Validate emptiness only: the vendor's SDP parser needs the offer byte-exact, including the
+     # trailing CRLF (a stripped offer answers 400 "failed to unmarshal SDP: EOF").
 diff --git a/hermes_cli/web_routers/files.py b/hermes_cli/web_routers/files.py
 index b5ba12c18d..05e029e8ca 100644
 --- a/hermes_cli/web_routers/files.py

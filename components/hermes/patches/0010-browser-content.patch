@@ -2107,3 +2107,212 @@ index 01a9c879fe..e410c303e3 100644
            alt=""
            className={
              stale
+diff --git a/apps/desktop/src/app/settings/config-settings.tsx b/apps/desktop/src/app/settings/config-settings.tsx
+index e1662c0..8c5046e 100644
+--- a/apps/desktop/src/app/settings/config-settings.tsx
++++ b/apps/desktop/src/app/settings/config-settings.tsx
+@@ -5,11 +5,13 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
+ import { type SetURLSearchParams, useSearchParams } from 'react-router'
+ 
+ import { Button } from '@/components/ui/button'
++import { useExternalPolicy } from '@/components/ui/private-content'
+ import { Input } from '@/components/ui/input'
+ import { SegmentedControl } from '@/components/ui/segmented-control'
+ import { getElevenLabsVoices, getHermesConfigSchema } from '@/hermes'
+ import { useI18n } from '@/i18n'
+ import { triggerHaptic } from '@/lib/haptics'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+ import { isSubmitEnter } from '@/lib/ime'
+ import { asText } from '@/lib/text'
+ import { confirm } from '@/store/confirm'
+@@ -268,15 +270,18 @@ function isUnifiedGlobalModel(
+   return Boolean(redesign && activeSectionId === 'model' && !agentModel && (subpage === 'main' || subpage === undefined))
+ }
+ 
+-function filterConfigVisibleFields(
++export function filterConfigVisibleFields(
+   activeSectionId: string,
+   fields: [string, ConfigFieldSchema][],
+   config: HermesConfigRecord,
+   agentModel: boolean | undefined,
+-  unifiedGlobalModel: boolean
++  unifiedGlobalModel: boolean,
++  privateVoiceMode = false
+ ): [string, ConfigFieldSchema][] {
+   const voiceFiltered =
+-    activeSectionId === 'voice' ? fields.filter(([key]) => voiceFieldVisible(key, config)) : fields
++    activeSectionId === 'voice'
++      ? fields.filter(([key]) => voiceFieldVisible(key, config) && (!privateVoiceMode || !key.startsWith('voice.gpt_live.')))
++      : fields
+ 
+   return voiceFiltered.filter(
+     ([key]) =>
+@@ -701,6 +706,9 @@ function ConfigSettingsInner({
+       : agentModel || subpage === undefined || configSubpageForField(activeSectionId, key) === subpage
+   )
+ 
++  const deployment = useExternalPolicy()
++  const privateVoiceMode = isBrowserHostedDesktop() && deployment?.mode !== 'browser_native'
++
+   const { showModelSettings, showDesktopSettings, showAttachments, portalSafety, showSharedMetrics } =
+     useConfigSectionVisibility({ activeSectionId, agentModel, subpage, hasOwner: Boolean(owner) })
+ 
+@@ -847,7 +855,14 @@ function ConfigSettingsInner({
+     )
+   }
+ 
+-  const visibleFields = filterConfigVisibleFields(activeSectionId, fields, config, agentModel, unifiedGlobalModel)
++  const visibleFields = filterConfigVisibleFields(
++    activeSectionId,
++    fields,
++    config,
++    agentModel,
++    unifiedGlobalModel,
++    privateVoiceMode
++  )
+   if (portalSafety) {
+     return renderPage(
+       <PortalSafetySettings
+@@ -895,6 +910,10 @@ function ConfigSettingsInner({
+           descriptionExtra={
+             key === 'memory.provider' && isExternalMemoryProvider(getNested(config, key)) ? (
+               <MemoryConnect profile={scopeProfile} provider={String(getNested(config, key))} />
++            ) : privateVoiceMode && key === 'voice.voice_chat_mode' ? (
++              <p className="text-muted-foreground text-xs">
++                GPT-Live uses direct browser WebRTC and is unavailable in private content modes.
++              </p>
+             ) : undefined
+           }
+           descriptionOverride={
+@@ -907,7 +926,9 @@ function ConfigSettingsInner({
+           enumOptions={
+             key === 'tts.elevenlabs.voice_id'
+               ? enumOptionsFor(key, getNested(config, key), config, elevenLabsVoiceOptions ?? undefined)
+-              : enumOptionsFor(key, getNested(config, key), config)
++              : privateVoiceMode && key === 'voice.voice_chat_mode'
++                ? ['chained']
++                : enumOptionsFor(key, getNested(config, key), config)
+           }
+           labelOverride={compactAgent ? agentRows[key]?.[0] : undefined}
+           onChange={value => updateConfig(setConfigField(config, key, value))}
+diff --git a/apps/desktop/src/app/settings/private-voice-settings.test.tsx b/apps/desktop/src/app/settings/private-voice-settings.test.tsx
+new file mode 100644
+index 0000000..c8ef1f9
+--- /dev/null
++++ b/apps/desktop/src/app/settings/private-voice-settings.test.tsx
+@@ -0,0 +1,115 @@
++// @vitest-environment jsdom
++import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
++import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
++import { createRef } from 'react'
++import { MemoryRouter } from 'react-router'
++import { afterEach, describe, expect, it, vi } from 'vitest'
++
++import type * as ConfigApi from '@/api/config'
++import type { ConfigFieldSchema } from '@/types/hermes'
++
++const getHermesConfigRecord = vi.fn()
++const getHermesConfigSchema = vi.fn()
++const saveHermesConfig = vi.fn()
++
++vi.mock('@/hermes', async () => ({
++  ...(await vi.importActual<typeof ConfigApi>('@/api/config')),
++  profileScopeKey: (scope?: unknown) => (typeof scope === 'string' && scope.trim()) || 'default',
++  getHermesConfigRecord: (profile?: string) => getHermesConfigRecord(profile),
++  getHermesConfigSchema: () => getHermesConfigSchema(),
++  saveHermesConfig: (config: unknown, profile?: string) => saveHermesConfig(config, profile),
++  getElevenLabsVoices: vi.fn().mockResolvedValue({ available: false, voices: [] }),
++  getTerminalBackends: vi.fn().mockResolvedValue({ backends: [] }),
++  getStatus: vi.fn().mockResolvedValue({}),
++  setApiRequestProfile: () => {}
++}))
++
++vi.mock('@/store/confirm', () => ({ confirm: vi.fn().mockResolvedValue(true) }))
++
++afterEach(() => {
++  cleanup()
++  delete document.documentElement.dataset.hermesDesktopHost
++  vi.restoreAllMocks()
++  vi.unstubAllGlobals()
++  vi.resetModules()
++})
++
++const VOICE_CONFIG = {
++  voice: {
++    voice_chat_mode: 'chained',
++    max_recording_seconds: 120,
++    gpt_live: {
++      voice: 'marin',
++      instructions: ''
++    }
++  }
++}
++
++const VOICE_SCHEMA = {
++  fields: {
++    'voice.voice_chat_mode': { type: 'string', enum: ['chained', 'gpt-live'] } as ConfigFieldSchema,
++    'voice.max_recording_seconds': { type: 'number' } as ConfigFieldSchema,
++    'voice.gpt_live.voice': { type: 'string' } as ConfigFieldSchema,
++    'voice.gpt_live.instructions': { type: 'string' } as ConfigFieldSchema
++  }
++}
++
++async function renderVoiceSettings(mode: string) {
++  document.documentElement.dataset.hermesDesktopHost = 'browser'
++  vi.stubGlobal(
++    'fetch',
++    vi.fn(async (input: RequestInfo | URL) => {
++      if (String(input) === '/api/private-content/policy') {
++        return new Response(JSON.stringify({ mode, origins: [] }), {
++          headers: { 'Content-Type': 'application/json' }
++        })
++      }
++      return new Response('not found', { status: 404 })
++    })
++  )
++  getHermesConfigRecord.mockResolvedValue(VOICE_CONFIG)
++  getHermesConfigSchema.mockResolvedValue(VOICE_SCHEMA)
++
++  const { ConfigSettings } = await import('./config-settings')
++  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
++  render(
++    <QueryClientProvider client={queryClient}>
++      <MemoryRouter>
++        <ConfigSettings activeSectionId="voice" importInputRef={createRef<HTMLInputElement>()} subpage="conversation" />
++      </MemoryRouter>
++    </QueryClientProvider>
++  )
++}
++
++describe('Private Hermes voice settings gating', () => {
++  it('hides gpt_live fields and restricts voice_chat_mode in private modes', async () => {
++    await renderVoiceSettings('tor_proxied')
++
++    await waitFor(() => {
++      expect(
++        screen.getByText('GPT-Live uses direct browser WebRTC and is unavailable in private content modes.')
++      ).toBeTruthy()
++    })
++
++    expect(document.getElementById('setting-field-voice.gpt_live.voice')).toBeNull()
++    expect(document.getElementById('setting-field-voice.gpt_live.instructions')).toBeNull()
++    expect(document.getElementById('setting-field-voice.max_recording_seconds')).not.toBeNull()
++
++    const modeRow = document.getElementById('setting-field-voice.voice_chat_mode')
++    expect(modeRow).not.toBeNull()
++    expect(within(modeRow!).getByRole('combobox').textContent).toContain('Chained')
++  })
++
++  it('keeps gpt_live fields available in browser_native mode', async () => {
++    await renderVoiceSettings('browser_native')
++
++    await waitFor(() => {
++      expect(document.getElementById('setting-field-voice.gpt_live.voice')).not.toBeNull()
++    })
++
++    expect(document.getElementById('setting-field-voice.gpt_live.instructions')).not.toBeNull()
++    expect(
++      screen.queryByText('GPT-Live uses direct browser WebRTC and is unavailable in private content modes.')
++    ).toBeNull()
++  })
++})

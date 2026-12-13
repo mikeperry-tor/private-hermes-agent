@@ -61,6 +61,9 @@ class ManagedPolicyTests(unittest.TestCase):
                         expected.update(("browser_exec", "computer_use"))
                     if mode != "browser_native":
                         expected.update(("desktop_preview", "drive_preview", "annotate_preview"))
+                        self.assertEqual(config["voice"], {"voice_chat_mode": "chained"})
+                    else:
+                        self.assertNotIn("voice", config)
                     self.assertEqual(set(config["tools"]["disabled"]), expected)
 
     def test_invalid_mode_refused(self):

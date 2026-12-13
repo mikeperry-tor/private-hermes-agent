@@ -282,9 +282,9 @@ for upgrade steps.
 | `0002-managed-policy` | Generates root-owned files in `/etc/hermes` at startup and requires applied workspace grants for managed SSH writes. | Verify effective settings under conflicting profile input, reloads, and offline jobs. Keep the missing-grant check until Hermes can require the list for a managed deployment. |
 | `0003-desktop-and-terminal-policy` | Enforces explicit desktop enablement and recovery diagnostics, local Code and Agent terminal labels and startup acknowledgement, and safe absolute Code `cwd` handling. | Keep until upstream deployment controls satisfy the desktop and terminal checks. |
 | `0004-deployment-policy` | Captures `WEBAPP_EXTERNAL_CONTENT` and `COMPUTER_USE_ENABLED` before profile dotenv loading, validates WebApp content policy, and replaces the desktop HTML-widget system-prompt hint with Mermaid, SVG, and `MEDIA:` PNG guidance in private modes. | Keep until upstream deployment config preserves the same authority. |
-| `0008-private-image-routes` | Authenticated Tor image proxy (bounded public IPv4 raster retrieval), Market catalog JSON proxy (`/api/private-content/catalog/{plugins,skills}`), and origin-consent APIs, plus HTTP 403 gating of automatic GitHub PR and Linear link-preview fetches (`/api/git/github-pr`, `/api/linear/issue`) in private content modes. | Verify with `make images-test`, CDN consumer, outage, and `tests/hermes_build.py` link-preview checks. |
+| `0008-private-image-routes` | Authenticated Tor image proxy (bounded public IPv4 raster retrieval), Market catalog JSON proxy (`/api/private-content/catalog/{plugins,skills}`), and origin-consent APIs, plus private-mode gating of automatic GitHub PR and Linear link-preview fetches (`/api/git/github-pr`, `/api/linear/issue`) and direct-WebRTC `gpt-live` voice endpoints (`/api/audio/voice-live/status`, `/api/audio/voice-live/session`). | Verify with `make images-test`, CDN consumer, outage, and `tests/hermes_build.py` route checks. |
 | `0009-browser-response-policy` | Response CSP, trusted bootstrap headers (including `/webapp/launch` and `/webapp/window`), clickjacking and CSP headers on `native_auth` HTML pages (including `/webapp/gateway-connections/oauth/callback`), exact-origin WebSockets, inert private previews, anchored non-prefix auth routes, authentication on metadata API routes, and removal of Google Fonts preconnect and stylesheet tags from the login, private-launch, and exported session HTML templates. | Verify with browser response, WebSocket, active-file, pre-auth route, HTML export, and cross-browser external-tunnel checks. |
-| `0010-browser-content` | Shared content rendering (including media attachments, library views, agent orb, and portal agent screens), Tor-proxied Market catalog fetches (with idle prefetch suppressed in `ask` and `off` modes), image consent UI, and image Save and Copy through the Tor proxy. | Verify with renderer unit tests (`make hermes-ui-test`) and cross-browser tests across all four content modes. |
+| `0010-browser-content` | Shared content rendering (including media attachments, library views, agent orb, and portal agent screens), Tor-proxied Market catalog fetches (with idle prefetch suppressed in `ask` and `off` modes), image consent UI, image Save and Copy through the Tor proxy, and private-mode `gpt-live` Voice Settings gating. | Verify with renderer unit tests (`make hermes-ui-test`) and cross-browser tests across all four content modes. |
 
 ### Managed container config and executor packaging
 
@@ -293,7 +293,8 @@ At startup, the Hermes entrypoint writes `/etc/hermes/config.yaml` and
 
 - The SSH file backend, endpoint, and OpenSSH client config, plus executor-only
   desktop, Chromium sandbox, operator terminal mode, `context_references.fetch_urls: false`,
-  and the `tools.disabled` list.
+  `voice.voice_chat_mode: chained` in private content modes, and the
+  `tools.disabled` list.
 - The executor workspace destinations. `make up` verifies the attached mounts
   and publishes only `/workspace` and the exact project destinations.
   `make chat` compares the running gateway's list with the executor's mounts
