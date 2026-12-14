@@ -230,6 +230,9 @@ class Mount:
     point: Path
     filesystem: str
 
+    def backing_path(self, path):
+        return self.device, self.root / path.relative_to(self.point)
+
 
 def linux_mounts(text):
     def path(field):
@@ -243,17 +246,19 @@ def linux_mounts(text):
     return mounts
 
 
-def mount_at(path, mounts):
-    candidates = sorted((mount for mount in mounts if path.is_relative_to(mount.point)),
-                        key=lambda mount: len(mount.point.parts), reverse=True)
-    if not candidates or len(candidates) > 1 and candidates[0].point == candidates[1].point:
+def covering_mounts(path, mounts):
+    candidates = [mount for mount in mounts if path.is_relative_to(mount.point)]
+    if not candidates:
         raise ValueError(f'{SETTING} cannot establish the mounted filesystem for {path}.')
-    return candidates[0]
+    return candidates
 
 
-def backing_path(path, mounts):
-    mount = mount_at(path, mounts)
-    return mount.device, mount.root / path.relative_to(mount.point)
+def mount_at(path, mounts):
+    candidates = covering_mounts(path, mounts)
+    # A stacked ancestor can hide even a unique mount at the source.
+    if len({mount.point for mount in candidates}) != len(candidates):
+        raise ValueError(f'{SETTING} cannot establish the mounted filesystem for {path}.')
+    return max(candidates, key=lambda mount: len(mount.point.parts))
 
 
 def darwin_mounts():
@@ -410,10 +415,13 @@ def validate_sources(mounts, root, views, engine_paths, mac_mounts):
     source_identities = {}
     if views:
         host = views[0]
-        protected_backing = {backing_path(path, view) for view in views for path in protected}
+        # Exclude every possible backing of a protected path. We only need
+        # to identify the visible mount uniquely for paths we intend to use.
+        protected_backing = {mount.backing_path(path) for view in views for path in protected
+                             for mount in covering_mounts(path, view)}
         protected_backing.update((mount.device, mount.root) for view in views for mount in view
                                  if any(mount.point.is_relative_to(path) for path in protected))
-        broad_backing = [backing_path(path, host) for path in broad]
+        broad_backing = [mount_at(path, host).backing_path(path) for path in broad]
     for destination, path in mounts.items():
         source = source_directory(path)
         info = source.stat()
@@ -426,11 +434,11 @@ def validate_sources(mounts, root, views, engine_paths, mac_mounts):
                for home_path in broad):
             raise ValueError(f'{SETTING} requires a project directory, not a parent directory: {source}.')
         if views:
-            location = backing_path(source, host)
             selected = mount_at(source, host)
+            location = selected.backing_path(source)
             if selected.filesystem not in ('ext4', 'xfs', 'btrfs') or selected.root != Path('/'):
                 raise ValueError(f'{SETTING} source requires a local filesystem without a bind alias: {source}.')
-            if any(backing_path(source, view) != location for view in views[1:]):
+            if any(mount_at(source, view).backing_path(source) != location for view in views[1:]):
                 raise ValueError(f'{SETTING} source has a different filesystem view in the engine: {source}.')
             device, file_path = location
             if (any(dev == device and overlaps(file_path, path) for dev, path in protected_backing) or

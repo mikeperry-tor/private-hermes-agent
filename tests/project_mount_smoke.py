@@ -244,6 +244,27 @@ for source in (alternate, alternate / 'nested/child'):
         pass
     else:
         raise AssertionError(f'Protected bind alias accepted: {source}')
+
+unrelated = scratch / 'unrelated'
+unrelated.mkdir()
+shared = scratch / 'shared'
+shared.mkdir()
+covered = scratch / 'covered'
+covered.mkdir()
+for directory in (shared, subtree):
+    (directory / 'key').touch()
+    subprocess.run(['mount', '--bind', str(directory), str(covered)], check=True)
+mounts = linux_mounts(Path('/proc/self/mountinfo').read_text())
+assert sum(mount.point == covered for mount in mounts) == 2
+target = Path('/mnt/projects/p')
+controls = (covered / 'key',)
+validate_sources({target: unrelated}, protected, (mounts,), controls, ())
+try:
+    validate_sources({target: shared}, protected, (mounts,), controls, ())
+except ValueError as error:
+    assert 'aliases a protected' in str(error), error
+else:
+    raise AssertionError('A covered project alias was accepted')
 """
     result = subprocess.run(['unshare', '--user', '--map-root-user', '--mount', '--propagation', 'private',
                              sys.executable, '-c', script, str(ROOT / 'scripts'), str(scratch)],

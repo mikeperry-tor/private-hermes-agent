@@ -243,16 +243,9 @@ disposable checkout using an older wrapper before testing the in-place
 upgrade. The scratch checkout uses the committed source at `HEAD` for the
 new wrapper; pass `--reuse-current-images` after `make test-build` to reuse the
 same-engine `private-hermes-test` images for the `HEAD` phase while keeping
-`--prior-ref` isolated. The recorded upgrade fixtures cover the lean image on Docker
-Desktop from `5131b69` and on ARM64 Debian 13 (native Docker 29.10.0 and
-rootless Podman 5.4.2, ext4 with POSIX ACLs) from `a6a6f642` to `5605078`.
-
-On Debian 13 ARM64 at `f9aff1a`, rootless Podman passes both variants,
-including the lean upgrade from `a6a6f642`. The user API service can retain
-two mounts at `/run`. Project sharing then stops with
-`CODE_EXECUTOR_BIND_MOUNTS cannot establish the mounted filesystem for /run.`
-If the service has duplicate mounts there, wait until no containers or API
-clients are active, run `systemctl --user restart podman.service`, and retry.
+`--prior-ref` isolated. The lean upgrade fixture starts from `5131b69`
+on Docker Desktop and `a6a6f642` on Debian 13 ARM64. Rootless Podman
+passes both variants, including the lean upgrade.
 
 On native Docker, both variants pass with `--skip-browser`, including the
 lean upgrade from `a6a6f642`. Neither completes the WebApp editor check.

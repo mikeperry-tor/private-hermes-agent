@@ -149,6 +149,51 @@ class ProjectMountTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'aliases a protected'):
                 projects.validate_sources({target: project}, deploy, ((base,), engine_view), (), ())
 
+    def test_stacked_mounts_protect_every_layer_without_blocking_other_projects(self):
+        with tempfile.TemporaryDirectory(dir='/private/tmp' if sys.platform == 'darwin' else None) as directory:
+            root = Path(directory).resolve()
+            deploy, project = root / 'deployment', root / 'project'
+            project.mkdir()
+            deploy.mkdir()
+            share = {Path('/mnt/projects/test'): project}
+            base = projects.Mount('1:1', Path('/'), Path('/'), 'ext4')
+            runtime = projects.Mount('0:27', Path('/'), Path('/run'), 'tmpfs')
+            overlay = projects.Mount('0:44', Path('/deleted'), Path('/run'), 'tmpfs')
+            host = (base, runtime)
+            for layers in ((runtime, overlay), (overlay, runtime)):
+                view = (base, *layers)
+                self.assertEqual(projects.validate_sources(share, deploy, (host, view), (), ())[0], share)
+
+            # A protected file can be backed by the project through either
+            # layer of its parent, even when a deeper mount hides that file.
+            control = root / 'control'
+            alias = projects.Mount('1:1', project, control, 'ext4')
+            other = projects.Mount('1:2', Path('/'), control, 'ext4')
+            key = control / 'key'
+            hidden = projects.Mount('1:3', Path('/'), key, 'ext4')
+            for layers in ((alias, other), (other, alias), (alias, other, hidden)):
+                with self.assertRaisesRegex(ValueError, 'aliases a protected'):
+                    projects.validate_sources(share, deploy, (host, (base, *layers)), (key,), ())
+
+    def test_project_requires_an_unambiguous_mount_in_both_views(self):
+        with tempfile.TemporaryDirectory(dir='/private/tmp' if sys.platform == 'darwin' else None) as directory:
+            root = Path(directory).resolve()
+            project = root / 'parent' / 'project'
+            project.mkdir(parents=True)
+            (root / 'deploy').mkdir()
+            share = {Path('/mnt/projects/test'): project}
+            base = projects.Mount('1:1', Path('/'), Path('/'), 'ext4')
+            selected = projects.Mount('1:2', Path('/'), project, 'ext4')
+            clean = (base, selected)
+            for point in (project, project.parent):
+                stacked = (base, projects.Mount('1:3', Path('/'), point, 'ext4'),
+                           projects.Mount('1:4', Path('/'), point, 'ext4'), selected)
+                for views in ((clean, stacked), (stacked, clean)):
+                    with self.assertRaisesRegex(ValueError, 'cannot establish'):
+                        projects.validate_sources(share, root / 'deploy', views, (), ())
+            with self.assertRaisesRegex(ValueError, 'cannot establish'):
+                projects.validate_sources(share, root / 'deploy', (clean, (selected,)), (), ())
+
     def test_source_resolves_to_path_with_separator(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
