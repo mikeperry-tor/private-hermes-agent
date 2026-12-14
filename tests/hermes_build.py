@@ -463,7 +463,9 @@ from pathlib import Path
 from unittest.mock import patch
 from gateway.config import GatewayConfig, load_gateway_config
 from gateway.run import GatewayRunner
-from gateway.run_inbound_transcription import transcript_note
+from gateway.session_identity import RoutingIdentity
+from hermes_cli.config import _validate_config_key
+from types import SimpleNamespace
 
 # 1. Upstream default is True; env fallback overrides unset config; explicit YAML overrides env.
 os.environ.pop('HERMES_STT_INCLUDE_AUDIO_PATH', None)
@@ -488,10 +490,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (home / 'config.yaml').write_text('stt_include_audio_path: true\n')
     assert load_gateway_config().stt_include_audio_path is True
 
-# 3. transcript_note and _enrich_message_with_transcription honor stt_include_audio_path while
-#    preserving audio paths when STT fails or is disabled.
-assert transcript_note('hello', '/tmp/a.m4a', include_audio_path=False) == '"hello"'
-assert '[User sent audio:' in transcript_note('hello', '/tmp/a.m4a', include_audio_path=True)
+for key in ('stt.include_audio_path', 'stt_include_audio_path'):
+    assert _validate_config_key(key) == (True, None), key
 
 async def check_stt():
     runner = GatewayRunner.__new__(GatewayRunner)
@@ -513,6 +513,36 @@ async def check_stt():
     runner.config = GatewayConfig(stt_enabled=False, stt_include_audio_path=False)
     disabled, transcripts = await runner._enrich_message_with_transcription('', ['/tmp/a.m4a'])
     assert '/tmp/a.m4a' in disabled and transcripts == [], (disabled, transcripts)
+
+    # A message received by the default bot can run under a different profile.
+    for include in (True, False):
+        runner.config = GatewayConfig(multiplex_profiles=True, stt_echo_transcripts=False,
+                                      stt_include_audio_path=not include)
+        runner._profile_configs = {'work': GatewayConfig(stt_include_audio_path=include)}
+        source = SimpleNamespace(profile='default', _identity=RoutingIdentity(
+            'default', 'work', home, home / 'profiles/work'))
+        event = SimpleNamespace(source=source, text='caption', media_urls=['/tmp/a.m4a'],
+                                media_types=['audio/mp4'])
+        def note(path):
+            marker = f'\n[User sent audio: {path}]' if include else ''
+            return '"voice test"' + marker
+
+        def transcribe(path, *_):
+            if path == '/tmp/a.m4a' and len(event.media_urls) == 1:
+                event.media_urls.append('/tmp/b.m4a')
+                event.media_types.append('audio/mp4')
+            return {'success': True, 'transcript': 'voice test'}
+
+        with patch('speech.transcription.transcriber.transcribe_audio',
+                   return_value={'success': True, 'transcript': 'voice test'}):
+            direct = await runner._enrich_inbound_voice(event, source, event.text, event.media_urls)
+            single, _ = await runner._transcribe_pending_audio_event_once(SimpleNamespace(**vars(event)))
+        assert direct == single == note('/tmp/a.m4a') + '\n\ncaption', (direct, single)
+        # A second clip arrives during STT. The retry reuses the first clip.
+        with patch('speech.transcription.transcriber.transcribe_audio', side_effect=transcribe) as stt:
+            pending, transcripts = await runner._transcribe_pending_audio_event_once(event)
+        assert pending == '\n\n'.join([note('/tmp/a.m4a'), note('/tmp/b.m4a'), 'caption']), pending
+        assert transcripts == ['voice test', 'voice test'] and stt.call_count == 2
 
 asyncio.run(check_stt())
 """, check=False)
