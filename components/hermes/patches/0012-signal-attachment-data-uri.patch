@@ -1,0 +1,129 @@
+diff --git a/plugins/platforms/signal/adapter.py b/plugins/platforms/signal/adapter.py
+index 2206f94ae6..f1335e157c 100644
+--- a/plugins/platforms/signal/adapter.py
++++ b/plugins/platforms/signal/adapter.py
+@@ -7,6 +7,7 @@ import base64
+ import itertools
+ import json
+ import logging
++import mimetypes
+ import os
+ import random
+ import shutil
+@@ -96,6 +97,28 @@ def _ext_to_mime(ext: str) -> str:
+     return mime_for_ext(ext, fallback="application/octet-stream")
+ 
+ 
++def _encode_attachment_data_uri(file_path: str, filename: Optional[str] = None) -> str:
++    """Encode a local file as an RFC 2397 ``data:`` URI for signal-cli's ``send`` RPC.
++
++    Inline base64 lets Hermes deliver attachments (including TTS voice clips) to a signal-cli
++    daemon on another host, container, or UID without sharing filesystem paths.
++    """
++    path = Path(file_path)
++    with path.open("rb") as fh:
++        data = fh.read(SIGNAL_MAX_ATTACHMENT_SIZE + 1)
++    if not data:
++        raise ValueError(f"Attachment file is empty: {file_path}")
++    if len(data) > SIGNAL_MAX_ATTACHMENT_SIZE:
++        raise ValueError(f"Attachment too large (>{SIGNAL_MAX_ATTACHMENT_SIZE} bytes)")
++    name = Path(filename).name if filename else path.name
++    ext = Path(name).suffix or path.suffix
++    mime = mime_for_ext(ext, fallback="") or (mimetypes.guess_type(name)[0] if name else None) or "application/octet-stream"
++    encoded = base64.b64encode(data).decode("ascii")
++    if name:
++        return f"data:{mime};filename={quote(name, safe='')};base64,{encoded}"
++    return f"data:{mime};base64,{encoded}"
++
++
+ def _remux_aac_to_m4a(aac_data: bytes) -> Optional[tuple[bytes, str]]:
+     """Losslessly remux raw ADTS AAC (Android voice notes, rejected by most STT APIs) to .m4a.
+     Returns ``(m4a_bytes, ".m4a")``, or ``None`` when ffmpeg is missing/fails (caller keeps the input)."""
+@@ -801,7 +824,11 @@ class SignalAdapter(BasePlatformAdapter):
+         for image_url, _alt_text in images:
+             file_path, reason, detail = await self._resolve_image_path(image_url)
+             if not reason:
+-                attachments.append(file_path)
++                try:
++                    attachments.append(await asyncio.to_thread(_encode_attachment_data_uri, file_path))
++                except (OSError, ValueError) as e:
++                    skipped["missing"] += 1
++                    logger.warning("Signal: failed to encode image %s: %s", image_url, e)
+                 continue
+             skipped[reason] += 1
+             logger.warning(*_SKIP_IMAGE_LOG[reason](image_url, detail))
+@@ -885,15 +912,22 @@ class SignalAdapter(BasePlatformAdapter):
+                 "oversize": f"Image too large ({detail} bytes)"}[reason])
+         return await self._send_file(chat_id, file_path, caption, "RPC send with attachment failed")
+ 
+-    async def _send_file(self, chat_id: str, file_path: str, caption: Optional[str], fail_error: str) -> SendResult:
+-        """Send one local file as a Signal attachment via the ``send`` RPC."""
++    async def _send_file(self, chat_id: str, file_path: str, caption: Optional[str], fail_error: str,
++                         *, filename: Optional[str] = None) -> SendResult:
++        """Send one local file as an inline ``data:`` URI attachment via the ``send`` RPC."""
++        try:
++            attachment = await asyncio.to_thread(_encode_attachment_data_uri, file_path, filename)
++        except FileNotFoundError:
++            return SendResult(success=False, error=f"File not found: {file_path}")
++        except (OSError, ValueError) as e:
++            return SendResult(success=False, error=str(e))
+         params = await self._with_target(
+-            {"account": self.account, "message": caption or "", "attachments": [file_path]}, chat_id)
++            {"account": self.account, "message": caption or "", "attachments": [attachment]}, chat_id)
+         _, err = await self._rpc_send(params, fail_error)
+         return err or SendResult(success=True)
+ 
+     async def _send_attachment(self, chat_id: str, file_path: str, media_label: str,
+-                               caption: Optional[str] = None) -> SendResult:
++                               caption: Optional[str] = None, *, filename: Optional[str] = None) -> SendResult:
+         """Send any local file as a Signal attachment (shared by send_document/image_file/voice/video)."""
+         await self._stop_typing_indicator(chat_id)
+         try:
+@@ -902,10 +936,11 @@ class SignalAdapter(BasePlatformAdapter):
+             return SendResult(success=False, error=f"{media_label} file not found: {file_path}")
+         if file_size > SIGNAL_MAX_ATTACHMENT_SIZE:
+             return SendResult(success=False, error=f"{media_label} too large ({file_size} bytes)")
+-        return await self._send_file(chat_id, file_path, caption, f"RPC send {media_label.lower()} failed")
++        return await self._send_file(
++            chat_id, file_path, caption, f"RPC send {media_label.lower()} failed", filename=filename)
+ 
+     async def send_document(self, chat_id, file_path, caption=None, filename=None, **kwargs) -> SendResult:
+-        return await self._send_attachment(chat_id, file_path, "File", caption)
++        return await self._send_attachment(chat_id, file_path, "File", caption, filename=filename)
+ 
+     async def send_image_file(self, chat_id, image_path, caption=None, reply_to=None, **kwargs) -> SendResult:
+         """Native Signal attachment for the gateway MEDIA: delivery path."""
+diff --git a/plugins/platforms/signal/standalone.py b/plugins/platforms/signal/standalone.py
+index b17ddcfe53..46f54f76bd 100644
+--- a/plugins/platforms/signal/standalone.py
++++ b/plugins/platforms/signal/standalone.py
+@@ -2,11 +2,12 @@
+ signal-cli JSON-RPC with Signal formatting, attachment batching and the process-wide rate-limit
+ scheduler shared with the gateway adapter. Wired as the plugin's ``standalone_sender_fn``."""
+ 
++import asyncio
+ import logging
+-import os
+ import time
+ 
+ from plugins.platforms.signal import signal_rate_limit as rl
++from plugins.platforms.signal.adapter import _encode_attachment_data_uri
+ from plugins.platforms.signal.signal_format import markdown_to_signal
+ from gateway.platforms.base import describe_proxy_error, env_proxy_for_redaction  # httpx reads HTTPS_PROXY itself
+ from gateway.outbound.senders import _error, _success
+@@ -62,10 +63,12 @@ async def _send_signal(extra, chat_id, message, media_files=None):
+         valid_media = media_files or []
+         attachment_paths = []
+         for media_path, _is_voice in valid_media:
+-            if os.path.exists(media_path):
+-                attachment_paths.append(media_path)
+-            else:
++            try:
++                attachment_paths.append(await asyncio.to_thread(_encode_attachment_data_uri, media_path))
++            except FileNotFoundError:
+                 logger.warning("Signal media file not found, skipping: %s", media_path)
++            except (OSError, ValueError) as e:
++                logger.warning("Signal: failed to encode media %s, skipping: %s", media_path, e)
+         # No attachments still means one (text-only) batch; text rides on batch #0 only.
+         per_batch = rl.SIGNAL_MAX_ATTACHMENTS_PER_MSG
+         att_batches = [attachment_paths[i:i + per_batch] for i in range(0, len(attachment_paths), per_batch)] or [[]]

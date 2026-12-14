@@ -545,6 +545,73 @@ async def check_stt():
         assert transcripts == ['voice test', 'voice test'] and stt.call_count == 2
 
 asyncio.run(check_stt())
+
+# 4. Signal outbound attachments encode as RFC 2397 data: URIs for host or remote signal-cli daemons.
+import base64
+from gateway.config import PlatformConfig
+from plugins.platforms.signal.adapter import SignalAdapter, _encode_attachment_data_uri
+from plugins.platforms.signal.standalone import _send_signal
+
+async def check_signal_data_uri():
+    with tempfile.TemporaryDirectory() as tmp:
+        audio = Path(tmp) / 'reply.ogg'
+        audio.write_bytes(b'OggS-test-voice-payload')
+        empty = Path(tmp) / 'empty.ogg'
+        empty.write_bytes(b'')
+        doc = Path(tmp) / 'report.txt'
+        doc.write_bytes(b'hello signal')
+        img = Path(tmp) / 'pic.png'
+        img.write_bytes(b'\x89PNG\r\n\x1a\npayload')
+
+        uri = _encode_attachment_data_uri(str(audio))
+        assert uri == 'data:audio/ogg;filename=reply.ogg;base64,' + base64.b64encode(b'OggS-test-voice-payload').decode('ascii'), uri
+
+        adapter = SignalAdapter(PlatformConfig(enabled=True,
+                                               extra={'http_url': 'http://host.docker.internal:8080',
+                                                      'account': '+15550001111'}))
+        sent = []
+        async def fake_stop(_chat_id): pass
+        async def fake_rpc(method, params, **_kw):
+            sent.append((method, params))
+            return {'timestamp': 123456}
+        adapter._stop_typing_indicator = fake_stop
+        adapter._rpc = fake_rpc
+
+        res = await adapter.send_voice('+15550002222', str(audio))
+        assert res.success, res
+        assert sent[-1][1]['attachments'] == [uri], sent[-1]
+
+        res_doc = await adapter.send_document('+15550002222', str(doc), filename='a+b;c.txt')
+        assert res_doc.success, res_doc
+        assert sent[-1][1]['attachments'][0].startswith('data:text/plain;filename=a%2Bb%3Bc.txt;base64,'), sent[-1]
+
+        res_empty = await adapter.send_voice('+15550002222', str(empty))
+        assert not res_empty.success and 'empty' in (res_empty.error or '').lower(), res_empty
+
+        res_batch = await adapter.send_multiple_images('+15550002222', [(img.as_uri(), '')])
+        assert res_batch.success, res_batch
+        assert sent[-1][1]['attachments'][0].startswith('data:image/png;filename=pic.png;base64,'), sent[-1]
+
+        posted = []
+        class FakeResp:
+            def raise_for_status(self): pass
+            def json(self): return {'result': {'timestamp': 789}}
+        class FakeClient:
+            def __init__(self, **_kw): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self, *_a): pass
+            async def post(self, url, json=None):
+                posted.append((url, json))
+                return FakeResp()
+        with patch('httpx.AsyncClient', FakeClient):
+            out = await _send_signal(
+                {'http_url': 'http://host.docker.internal:8080', 'account': '+15550001111'},
+                '+15550002222', 'cron voice', media_files=[(str(audio), True)],
+            )
+        assert out.get('status') == 'sent' or out.get('success') is True, out
+        assert posted[-1][1]['params']['attachments'] == [uri], posted[-1]
+
+asyncio.run(check_signal_data_uri())
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
