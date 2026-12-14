@@ -39,9 +39,17 @@ GATEWAY_BACKOFF_MAX_SECONDS = 300
 FIXTURE_MODEL = 'project-inference'
 
 
-def extract_revision(checkout, revision):
+def extract_revision(checkout, revision, previous=None):
     # Only tracked files from a local revision enter the disposable checkout.
     archive = subprocess.check_output(['git', 'archive', revision], cwd=ROOT)
+    if previous:
+        # A tar overlay leaves retired patches in the build context after an upgrade.
+        deleted = subprocess.check_output(
+            ['git', 'diff', '--no-renames', '--diff-filter=D', '--name-only', '-z',
+             previous, revision, '--'], cwd=ROOT)
+        for name in deleted.split(b'\0'):
+            if name:
+                (checkout / os.fsdecode(name)).unlink(missing_ok=True)
     with tarfile.open(fileobj=io.BytesIO(archive)) as files:
         files.extractall(checkout, filter='data')
 
@@ -157,6 +165,10 @@ def managed_probe(scratch, backend, variant, prior, browser, reuse_current=False
     (nested / 'host.txt').write_text('host')
     (nested / 'host.txt').chmod(0o644)
     current = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    if prior:
+        prior = subprocess.check_output(
+            ['git', 'rev-parse', '--verify', '--end-of-options', prior + '^{commit}'],
+            cwd=ROOT, text=True).strip()
     extract_revision(checkout, prior or current)
     project = 'hermes-project-test-' + uuid.uuid4().hex[:10]
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -361,7 +373,7 @@ assert decide(False) and not undecided()
             before = identities()
             ssh("printf preserved > /workspace/prior-work; printf preserved > ~/prior-home")
             make('down')
-            extract_revision(checkout, current)
+            extract_revision(checkout, current, previous=prior)
             if reuse_prefix:
                 base['IMAGE_PREFIX'] = reuse_prefix
                 configured['IMAGE_PREFIX'] = reuse_prefix
