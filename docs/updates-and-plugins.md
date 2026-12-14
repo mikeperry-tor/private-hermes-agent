@@ -290,6 +290,7 @@ for upgrade steps.
 | `0013-tts-opus-fallback` | For OpenAI-compatible TTS, Hermes switches from Opus to MP3 on structured or textual format rejection, encoder errors, or sample rate errors. It uses the OpenAI SDK's `x-should-retry` response header to skip repeated Opus requests and converts the MP3 to Ogg/Opus locally. | Verify SDK retry behavior and generated audio with `tests/hermes_build.py`. Drop when upstream handles these errors without repeated synthesis. |
 | `0014-google-chat-audio-mime` | Google Chat derives the audio upload MIME type from the file extension so MP3 and Ogg replies carry the correct type. | Verify with `tests/hermes_build.py`. Drop when the upstream adapter derives the audio type. |
 | `0015-simplex-transfers` | The live adapter stages [SimpleX transfers](configuration.md#simplex-file-transfers) in the shared directory and caches received files in Hermes. | Verify with `tests/hermes_build.py`. Drop when upstream supports separate daemon and gateway filesystems. |
+| `0016-rfb-profile-scope` | The RFB viewer uses the gateway server's profile scope so it can resolve the launch profile when opening the executor display. | Verify with `COMPUTER_USE_ENABLED=true make webapp-test`. Drop on the next release upgrade because W3-1 already includes the fix on its `origin/main` base. |
 
 ### Managed container config and executor packaging
 
