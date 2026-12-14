@@ -65,7 +65,7 @@ def webapp_project(origin, password, nonce):
         browser = playwright.chromium.launch(headless=True, args=['--no-proxy-server'])
         try:
             page = browser.new_page()
-            gateway_frames = watch_gateway_ready(page)
+            gateway_watch = watch_gateway_ready(page)
             page.goto(origin + '/login')
             page.locator('input[name=username]').fill('admin')
             page.locator('input[name=password]').fill(password.read_text())
@@ -76,7 +76,7 @@ def webapp_project(origin, password, nonce):
             assert meta['cwd'] == TARGET
             assert 'webapp project' in command(page, "printf 'webapp project\\n' > webapp.txt; cat webapp.txt")
             close_shell(page, meta)
-            wait_for_gateway_ready(page, gateway_frames, timeout_ms=30000)
+            wait_for_gateway_ready(page, gateway_watch, timeout_ms=30000)
             composer = wait_for_chat_ready(page, timeout_ms=30000)
 
             def submit(probe):

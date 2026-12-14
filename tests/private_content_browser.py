@@ -162,7 +162,7 @@ try:
                     context = browser.new_context(ignore_https_errors=True,
                         proxy={'server': f'http://127.0.0.1:{observer.server_port}', 'bypass': '127.0.0.1,localhost'})
                     page = context.new_page()
-                    gateway_frames = watch_gateway_ready(page)
+                    gateway_watch = watch_gateway_ready(page)
                     login(page, origin)
                     if origin == PUBLIC and engine != 'chromium':
                         # Browser-specific secure navigation/auth transport check;
@@ -171,7 +171,7 @@ try:
                         context.close()
                         print(f'PASS: {engine} HTTPS navigation and authenticated API', flush=True)
                         continue
-                    wait_for_gateway_ready(page, gateway_frames, timeout_ms=30000)
+                    wait_for_gateway_ready(page, gateway_watch, timeout_ms=30000)
                     wait_for_chat_ready(page, timeout_ms=30000)
                     value = fetch(page, '/api/private-content/policy')
                     assert value['status'] == 200 and value['body']['mode'] == mode, value

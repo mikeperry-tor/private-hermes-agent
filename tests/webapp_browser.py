@@ -56,7 +56,8 @@ with sync_playwright() as playwright:
         for origin in (LOCAL, PUBLIC):
             context = browser.new_context(ignore_https_errors=True)
             page = context.new_page()
-            chat_frames = watch_gateway_ready(page)
+            chat_frames = []
+            gateway_watch = watch_gateway_ready(page, on_frame=chat_frames.append)
             page.goto(origin + '/login')
             denied_socket = page.evaluate('''async () => await new Promise((resolve,reject) => {
               const socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/host-terminal');
@@ -96,7 +97,7 @@ with sync_playwright() as playwright:
             assert all(c['name'].startswith('__Host-')==origin.startswith('https:') for c in sessions)
             # Wait for gateway.ready before wait_for_chat_ready so any late
             # first-time discovery splash or route cover is dismissed first.
-            wait_for_gateway_ready(page, chat_frames, timeout_ms=30000)
+            wait_for_gateway_ready(page, gateway_watch, timeout_ms=30000)
             editor = wait_for_chat_ready(page, timeout_ms=30000)
             editor.fill('qualification-stream')
             page.get_by_role('button', name='Send', exact=True).first.click(timeout=30000)

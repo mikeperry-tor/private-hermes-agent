@@ -27,6 +27,24 @@ def values(**changes):
 
 
 class WebappTests(unittest.TestCase):
+    def test_podman_proxy_exit_survives_automatic_restart(self):
+        import smoke
+        with patch.object(smoke, 'COMPOSE'):
+            import webapp_smoke
+
+        since = '2026-01-02T03:04:05+00:00'
+        with patch.object(smoke, 'engine', return_value='podman'), \
+                patch.object(webapp_smoke, 'engine_command', return_value=['podman']), \
+                patch.object(subprocess, 'check_output') as output:
+            output.return_value = '0\n137\n11\n'
+            self.assertFalse(webapp_smoke.proxy_exited_with_error('proxy-id', since))
+            output.return_value = '0\n1\n0\n'
+            self.assertTrue(webapp_smoke.proxy_exited_with_error('proxy-id', since))
+            command = output.call_args.args[0]
+            self.assertIn('container=proxy-id', command)
+            self.assertIn('event=died', command)
+            self.assertEqual(command[command.index('--since') + 1], since)
+
     def test_setup_accepts_blank_webapp_config_and_preserves_existing_settings(self):
         credentials = {'password_hash': hash_password('disposable test password'), 'secret': 's' * 64}
         for saved in (None, {'terminal_environment': 'gateway'}):

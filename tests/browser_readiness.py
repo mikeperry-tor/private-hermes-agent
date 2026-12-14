@@ -1,25 +1,74 @@
 """Shared Playwright readiness waits for Hermes WebApp chat and Portal shells."""
+from dataclasses import dataclass
 import time
 
 
-def watch_gateway_ready(page):
-    """Attach a WebSocket listener before navigation so gateway.ready frames are never missed."""
-    frames = []
+@dataclass
+class GatewayWatch:
+    ready: bool = False
+    sockets: int = 0
+    frames: int = 0
+    closes: int = 0
+    socket_errors: int = 0
+    page_errors: int = 0
+    failed_requests: int = 0
+    server_errors: int = 0
+
+
+def watch_gateway_ready(page, *, on_frame=None):
+    """Observe gateway traffic before navigation. Keep payloads out of diagnostics."""
+    watch = GatewayWatch()
+
+    def received(frame):
+        watch.frames += 1
+        if 'gateway.ready' in str(frame):
+            watch.ready = True
+        if on_frame is not None:
+            on_frame(frame)
+
+    def closed(_):
+        watch.closes += 1
+
+    def socket_error(_):
+        watch.socket_errors += 1
+
     def on_ws(ws):
         if '/api/ws' in ws.url:
-            ws.on('framereceived', lambda frame: frames.append(frame))
+            watch.sockets += 1
+            ws.on('framereceived', received)
+            ws.on('close', closed)
+            ws.on('socketerror', socket_error)
+
+    def page_error(_):
+        watch.page_errors += 1
+
+    def failed_request(_):
+        watch.failed_requests += 1
+
+    def response_seen(response):
+        if response.status >= 500:
+            watch.server_errors += 1
+
     page.on('websocket', on_ws)
-    return frames
+    page.on('pageerror', page_error)
+    page.on('requestfailed', failed_request)
+    page.on('response', response_seen)
+    return watch
 
 
-def wait_for_gateway_ready(page, frames, timeout_ms=30000):
+def wait_for_gateway_ready(page, watch, timeout_ms=30000):
     """Wait until the gateway WebSocket delivers gateway.ready."""
     deadline = time.monotonic() + timeout_ms / 1000.0
-    while time.monotonic() < deadline:
-        if any('gateway.ready' in str(frame) for frame in frames):
-            return
+    while not watch.ready:
+        if time.monotonic() >= deadline:
+            browser = page.context.browser
+            engine = browser.browser_type.name if browser else 'unknown'
+            transport = 'HTTPS' if page.url.startswith('https://') else 'HTTP'
+            raise TimeoutError(
+                f'Timed out waiting for gateway.ready over WebSocket '
+                f'after {timeout_ms} ms ({engine}, {transport}) {watch}'
+            )
         page.wait_for_timeout(150)
-    raise TimeoutError('Timed out waiting for gateway.ready over WebSocket')
 
 
 def _read_shell_state(page):

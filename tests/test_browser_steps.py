@@ -8,6 +8,51 @@ import browser_readiness
 from browser_steps import browser_steps
 
 
+class GatewayReadinessTests(unittest.TestCase):
+    def setUp(self):
+        self.page = Mock(url='https://fixture.invalid/private?ticket=secret')
+        self.page.context.browser.browser_type.name = 'chromium'
+        self.events = {}
+        self.page.on.side_effect = self.events.__setitem__
+        self.frames = []
+        self.watch = browser_readiness.watch_gateway_ready(self.page, on_frame=self.frames.append)
+
+    def socket(self, path='/api/ws'):
+        socket = Mock(url=f'wss://fixture.invalid{path}?ticket=secret')
+        events = {}
+        socket.on.side_effect = events.__setitem__
+        self.events['websocket'](socket)
+        return events
+
+    def test_ready_before_wait_and_chat_afterwards(self):
+        self.assertFalse(self.socket('/api/host-terminal'))
+        events = self.socket()
+        events['framereceived'](b'gateway.ready')
+        browser_readiness.wait_for_gateway_ready(self.page, self.watch)
+        self.page.wait_for_timeout.assert_not_called()
+        events['framereceived']('PRIVATE-CHAT-STREAM-OK')
+        self.assertEqual(self.frames, [b'gateway.ready', 'PRIVATE-CHAT-STREAM-OK'])
+
+    def test_timeout_counts_failures_without_logging_private_data(self):
+        events = self.socket()
+        events['framereceived']('secret')
+        events['socketerror']('secret')
+        events['close'](None)
+        self.socket()
+        self.events['pageerror'](Exception('secret'))
+        self.events['requestfailed'](Mock(url='secret'))
+        for status in (200, 403, 503):
+            self.events['response'](Mock(status=status, url='secret'))
+        with patch.object(browser_readiness.time, 'monotonic', side_effect=[0, 29, 30]):
+            with self.assertRaises(TimeoutError) as error:
+                browser_readiness.wait_for_gateway_ready(self.page, self.watch)
+        message = str(error.exception)
+        self.assertNotIn('secret', message)
+        for detail in ('chromium', 'HTTPS', 'sockets=2', 'frames=1', 'closes=1', 'socket_errors=1',
+                       'page_errors=1', 'failed_requests=1', 'server_errors=1'):
+            self.assertIn(detail, message)
+
+
 class BrowserStepsTests(unittest.TestCase):
     def test_ready_marker_and_final_reply(self):
         command = [sys.executable, '-c', """

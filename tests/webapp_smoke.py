@@ -2,6 +2,7 @@
 """Pinned-image ingress checks with simulated TLS and deterministic local inference."""
 import json
 from contextlib import ExitStack
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import secrets
@@ -38,6 +39,21 @@ def http(path, headers=None, data=None):
 def render_proxy(values):
     # Rootless Podman's port forwarder connects over loopback; see proxy_config().
     return proxy_config(Settings.read(values), loopback_forwarder=smoke.engine() == 'podman')
+
+
+def proxy_exited_with_error(identifier, since):
+    if smoke.engine() == 'podman':
+        # Automatic restarts can clear State.ExitCode before the next inspect.
+        exits = subprocess.check_output([
+            *engine_command(), 'events', '--stream=false', '--since', since,
+            '--filter', f'container={identifier}', '--filter', 'event=died',
+            '--format', '{{.ContainerExitCode}}',
+        ], text=True)
+        return '1' in exits.splitlines()
+    code = subprocess.check_output([
+        *engine_command(), 'inspect', '--format', '{{.State.ExitCode}}', identifier,
+    ], text=True)
+    return code.strip() == '1'
 
 
 def wait_ready():
@@ -359,11 +375,12 @@ for host,port in (('10.203.85.2',9120),('10.203.85.3',8080),('10.203.85.3',19120
                 raise RuntimeError('Gateway did not refuse missing ingress policy')
             (folder / 'proxy.cfg').write_text(correct_proxy.replace(
                 '# WEBAPP_EXTERNAL_CONTENT=tor_proxied', '# WEBAPP_EXTERNAL_CONTENT=off', 1))
+            since = datetime.now(timezone.utc).isoformat()
             smoke.compose('restart', 'webapp-proxy')
             identifier = smoke.compose('ps','-q','--all','webapp-proxy').stdout.strip()
+            assert identifier, 'Missing proxy container after restart'
             for attempt in range(480):
-                state = json.loads(subprocess.check_output([*engine_command(),'inspect','--format','{{json .State}}',identifier],text=True))
-                if state['ExitCode'] != 0:
+                if proxy_exited_with_error(identifier, since):
                     break
                 time.sleep(0.25)
             else:
