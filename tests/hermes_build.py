@@ -565,14 +565,16 @@ async def check_signal_data_uri():
 
         uri = _encode_attachment_data_uri(str(audio))
         assert uri == 'data:audio/ogg;filename=reply.ogg;base64,' + base64.b64encode(b'OggS-test-voice-payload').decode('ascii'), uri
+        voice_uri = _encode_attachment_data_uri(str(audio), voice_note=True)
+        assert voice_uri == 'data:audio/ogg;base64,' + base64.b64encode(b'OggS-test-voice-payload').decode('ascii'), voice_uri
 
         adapter = SignalAdapter(PlatformConfig(enabled=True,
                                                extra={'http_url': 'http://host.docker.internal:8080',
                                                       'account': '+15550001111'}))
         events = []
-        def encode(path, filename=None):
+        def encode(path, filename=None, *, voice_note=False):
             events.append('encode')
-            return _encode_attachment_data_uri(path, filename)
+            return _encode_attachment_data_uri(path, filename, voice_note=voice_note)
 
         sent = []
         async def fake_stop(_chat_id): pass
@@ -588,7 +590,7 @@ async def check_signal_data_uri():
 
         res = await adapter.play_tts('+15550002222', str(audio))
         assert res.success, res
-        assert sent[-1][1]['attachments'] == [uri], sent[-1]
+        assert sent[-1][1]['attachments'] == [voice_uri], sent[-1]
 
         assert sent[-1][1]['voiceNote'] is True
         for voice in (False, True):
@@ -634,7 +636,7 @@ async def check_signal_data_uri():
             assert events == ['encode', 'send', 'encode', 'encode', 'send', 'encode', 'send'], events
             assert [p.get('voiceNote', False) for p in posted] == [True, False, True]
             assert [p['message'] for p in posted] == ['cron voice', '', '']
-            assert posted[0]['attachments'] == posted[2]['attachments'] == [uri]
+            assert posted[0]['attachments'] == posted[2]['attachments'] == [voice_uri]
             assert posted[1]['attachments'] == [uri, _encode_attachment_data_uri(str(doc))]
 
             out = await standalone_send(SimpleNamespace(extra=extra), target, '', media_files=[voice],

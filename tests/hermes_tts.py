@@ -1,8 +1,10 @@
 """Offline audio delivery checks run by hermes_build.py inside the packaged image."""
 import asyncio
+import base64
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
@@ -10,6 +12,8 @@ import openai
 
 from gateway.platforms.base import build_auto_tts_output_path
 from plugins.platforms.google_chat import adapter as chat
+from plugins.platforms.signal import adapter as signal_adapter
+from speech.audio_container import sniff_container
 from speech.synthesis import openai_compatible as speech
 from tools import tts_tool
 
@@ -65,8 +69,8 @@ def formats():
 with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=respond), \
      patch.object(speech, '_resolve_openai_audio_client_config', return_value=('test', 'https://mock.invalid/v1', False)), \
      patch('time.sleep'):
-    assert probe(synthesize('signal')) == 'opus,48000' and formats() == ['opus']
-    for platform in ('telegram', 'matrix', 'whatsapp', 'signal'):
+    assert probe(synthesize('telegram')) == 'opus,48000' and formats() == ['opus']
+    for platform in ('telegram', 'matrix', 'whatsapp'):
         ogg_path = synthesize(platform, rate_error)
         assert formats() == ['opus', 'mp3'] and calls[0][1] != calls[1][1], (platform, calls)
         assert probe(ogg_path) == 'opus,48000', platform
@@ -76,9 +80,20 @@ with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=respond), \
         assert formats() == ['opus', 'mp3'], calls
 
     for platform in ('bluebubbles', 'buzz', 'discord', 'line', 'mattermost', 'photon', 'relay',
-                     'simplex', 'slack', 'teams', 'whatsapp_cloud', 'google_chat'):
+                     'signal', 'simplex', 'slack', 'teams', 'whatsapp_cloud', 'google_chat'):
         mp3_path = synthesize(platform)
         assert formats() == ['mp3'] and probe(mp3_path) == 'mp3,22050', (platform, calls)
+
+    # Signal voice notes transcode MP3 and Ogg/Opus to AAC in M4A (audio/mp4, no filename) for iOS.
+    for src_path in (mp3_path, ogg_path):
+        voice_uri = signal_adapter._encode_attachment_data_uri(src_path, voice_note=True)
+        assert voice_uri.startswith('data:audio/mp4;base64,') and 'filename=' not in voice_uri, voice_uri[:80]
+        raw_m4a = base64.b64decode(voice_uri.split(',', 1)[1])
+        assert sniff_container(raw_m4a) == 'm4a', sniff_container(raw_m4a)
+        with tempfile.NamedTemporaryFile(suffix='.m4a') as tmp_m4a:
+            tmp_m4a.write(raw_m4a)
+            tmp_m4a.flush()
+            assert probe(tmp_m4a.name).startswith('aac,'), probe(tmp_m4a.name)
 
     for rejection in ((500, 'Opus encoding failed'),
                       (500, 'Sample rate 44100 Hz is not supported'),
@@ -87,13 +102,13 @@ with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=respond), \
                       (422, {'errors': [{'loc': ['body', 'response_format'], 'msg': 'unsupported'}]}),
                       (400, {'error': {'message': 'Unsupported response_format'}}),
                       (422, {'detail': [{'loc': ['body', 'response_format'], 'msg': 'unsupported'}]})):
-        synthesize('signal', rejection)
+        synthesize('telegram', rejection)
         assert formats() == ['opus', 'mp3'], calls
 
     transient = (500, {'error': {'message': 'Worker offline for model opus-reader'}})
-    synthesize('signal', transient, transient)
+    synthesize('telegram', transient, transient)
     assert formats() == ['opus'] * 3, calls
-    synthesize('signal', rate_error, rate_error)
+    synthesize('telegram', rate_error, rate_error)
     assert formats() == ['opus', 'mp3', 'mp3'], calls
     synthesize('slack', rate_error)
     assert formats() == ['mp3', 'mp3'], calls
@@ -112,7 +127,7 @@ with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=respond), \
         assert formats() == ['opus'] * (3 if status == 500 else 1), calls
 
     with patch('gateway.platforms.base.transcode_to_ogg_opus', return_value=None):
-        renamed = synthesize('signal', rate_error)
+        renamed = synthesize('telegram', rate_error)
         assert Path(renamed).suffix == '.mp3' and probe(renamed) == 'mp3,22050'
 
 
