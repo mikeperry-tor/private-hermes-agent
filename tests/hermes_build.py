@@ -456,6 +456,68 @@ asyncio.run(check())
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
+    result = run('run', '--rm', '--network', 'none', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',
+                 '--entrypoint', PYTHON, IMAGE, '-c', r"""
+import asyncio, os, tempfile
+from pathlib import Path
+from unittest.mock import patch
+from gateway.config import GatewayConfig, load_gateway_config
+from gateway.run import GatewayRunner
+from gateway.run_inbound_transcription import transcript_note
+
+# 1. Upstream default is True; env fallback overrides unset config; explicit YAML overrides env.
+os.environ.pop('HERMES_STT_INCLUDE_AUDIO_PATH', None)
+assert GatewayConfig().stt_include_audio_path is True
+assert GatewayConfig.from_dict({}).stt_include_audio_path is True
+os.environ['HERMES_STT_INCLUDE_AUDIO_PATH'] = 'false'
+assert GatewayConfig.from_dict({}).stt_include_audio_path is False
+assert GatewayConfig.from_dict({'stt': {'include_audio_path': True}}).stt_include_audio_path is True
+assert GatewayConfig.from_dict({'stt_include_audio_path': True}).stt_include_audio_path is True
+os.environ['HERMES_STT_INCLUDE_AUDIO_PATH'] = ''
+assert GatewayConfig.from_dict({}).stt_include_audio_path is True
+
+# 2. load_gateway_config bridges nested and top-level forms from config.yaml over env fallback.
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp)
+    os.environ['HERMES_HOME'] = str(home)
+    os.environ['HERMES_STT_INCLUDE_AUDIO_PATH'] = 'false'
+    (home / 'config.yaml').write_text('stt:\n  enabled: true\n')
+    assert load_gateway_config().stt_include_audio_path is False
+    (home / 'config.yaml').write_text('stt:\n  enabled: true\n  include_audio_path: true\n')
+    assert load_gateway_config().stt_include_audio_path is True
+    (home / 'config.yaml').write_text('stt_include_audio_path: true\n')
+    assert load_gateway_config().stt_include_audio_path is True
+
+# 3. transcript_note and _enrich_message_with_transcription honor stt_include_audio_path while
+#    preserving audio paths when STT fails or is disabled.
+assert transcript_note('hello', '/tmp/a.m4a', include_audio_path=False) == '"hello"'
+assert '[User sent audio:' in transcript_note('hello', '/tmp/a.m4a', include_audio_path=True)
+
+async def check_stt():
+    runner = GatewayRunner.__new__(GatewayRunner)
+    runner.config = GatewayConfig(stt_enabled=True, stt_include_audio_path=False)
+    runner._has_setup_skill = lambda: False
+    with patch('speech.transcription.transcriber.transcribe_audio',
+               return_value={'success': True, 'transcript': 'voice test', 'provider': 'local'}):
+        enriched, transcripts = await runner._enrich_message_with_transcription('', ['/tmp/a.m4a'])
+    assert enriched == '"voice test"', enriched
+    assert transcripts == ['voice test'], transcripts
+
+    with patch('speech.transcription.transcriber.transcribe_audio',
+               return_value={'success': False, 'error': 'boom'}), \
+         patch('speech.transcription.transcriber.transcribe_audio_local_fallback',
+               return_value={'success': False, 'error': 'boom'}):
+        failed, transcripts = await runner._enrich_message_with_transcription('', ['/tmp/a.m4a'])
+    assert '/tmp/a.m4a' in failed and transcripts == [], (failed, transcripts)
+
+    runner.config = GatewayConfig(stt_enabled=False, stt_include_audio_path=False)
+    disabled, transcripts = await runner._enrich_message_with_transcription('', ['/tmp/a.m4a'])
+    assert '/tmp/a.m4a' in disabled and transcripts == [], (disabled, transcripts)
+
+asyncio.run(check_stt())
+""", check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
     print('PASS: native dispatch/version, selected rebuilt renderer, strict modes and profile-override resistance')
 
 

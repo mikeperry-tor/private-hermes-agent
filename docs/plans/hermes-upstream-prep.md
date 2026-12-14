@@ -132,6 +132,14 @@ Update this table in place as each phase and branch completes.
   then open upstream PRs in wave order (starting with `W1-1`
   `fix/managed-config`) using the refreshed drafts under
   `upstream_work/submissions/W*.md`.
+- **Standalone candidate pending wave triage:**
+  `components/hermes/patches/0011-stt-audio-marker.patch` (adds
+  `stt.include_audio_path` with the `HERMES_STT_INCLUDE_AUDIO_PATH` environment
+  fallback to omit the trailing `[User sent audio: <path>]` line after
+  successful STT; Private Hermes defaults `HERMES_STT_INCLUDE_AUDIO_PATH=false`
+  in `compose.yaml` while keeping upstream's default `true`). Promote to a later
+  wave branch on the next release upgrade or drop if upstream adopts an
+  equivalent option.
 
 ## 1. Branches to submit
 

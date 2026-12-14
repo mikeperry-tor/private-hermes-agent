@@ -34,6 +34,7 @@ class OperatorConfigurationTests(unittest.TestCase):
             self.assertEqual(executor['build']['target'], 'executor-' + enabled)
             self.assertEqual(executor['image'], 'private-hermes-executor-' + enabled + ':local')
             self.assertEqual(services['hermes']['environment']['COMPUTER_USE_ENABLED'], enabled)
+            self.assertEqual(services['hermes']['environment']['HERMES_STT_INCLUDE_AUDIO_PATH'], 'false')
             self.assertTrue(executor['read_only'])
             self.assertEqual(set(executor['cap_add']), {'CHOWN', 'SETUID', 'SETGID', 'SYS_CHROOT'} |
                              ({'AUDIT_WRITE'} if enabled == 'true' else set()))

@@ -1,0 +1,175 @@
+diff --git a/gateway/config.py b/gateway/config.py
+index 918107d7f4..db8a40d566 100644
+--- a/gateway/config.py
++++ b/gateway/config.py
+@@ -715,6 +715,7 @@ class GatewayConfig:
+     filter_silence_narration: bool = True
+     stt_enabled: bool = True  # Auto-transcribe inbound voice messages
+     stt_echo_transcripts: bool = True  # Echo raw STT transcripts back to the user
++    stt_include_audio_path: bool = True  # Append [User sent audio: <path>] after successful STT
+     group_sessions_per_user: bool = True  # Isolate group sessions per participant when user IDs exist
+     thread_sessions_per_user: bool = False  # False = threads shared across participants
+     max_concurrent_sessions: Optional[int] = None  # Positive int caps simultaneous active sessions
+@@ -765,7 +766,8 @@ class GatewayConfig:
+     # Scalar fields serialized verbatim by ``to_dict`` (in output order).
+     _SCALAR_DICT_FIELDS = (
+         "write_sessions_json", "always_log_local", "filter_silence_narration", "stt_enabled",
+-        "stt_echo_transcripts", "group_sessions_per_user", "thread_sessions_per_user",
++        "stt_echo_transcripts", "stt_include_audio_path", "group_sessions_per_user",
++        "thread_sessions_per_user",
+         "max_concurrent_sessions", "multiplex_profiles",
+         "on_all_adapters_down",
+         "room_link_url", "systemd_watchdog_seconds", "loop_watchdog",
+@@ -890,6 +892,8 @@ class GatewayConfig:
+ 
+         from gateway.profile_routing import parse_profile_routes
+ 
++        stt_include_audio_path_default = _coerce_bool(os.environ.get("HERMES_STT_INCLUDE_AUDIO_PATH"), True)
++
+         return cls(
+             platforms=by_platform("platforms", PlatformConfig.from_dict, dicts_only=True),
+             reset_triggers=data.get("reset_triggers", ["/new", "/reset"]),
+@@ -898,6 +902,10 @@ class GatewayConfig:
+             **{name: _coerce_bool(data.get(name), default) for name, default in _TOPLEVEL_BOOL_DEFAULTS.items()},
+             stt_enabled=_coerce_bool(stt_setting("stt_enabled", "enabled"), True),
+             stt_echo_transcripts=_coerce_bool(stt_setting("stt_echo_transcripts", "echo_transcripts"), True),
++            stt_include_audio_path=_coerce_bool(
++                stt_setting("stt_include_audio_path", "include_audio_path"),
++                stt_include_audio_path_default,
++            ),
+             multiplex_profiles=None if multiplex_profiles is None else _coerce_bool(multiplex_profiles, True),
+             room_link_url=room_link_url if isinstance(room_link_url, str) else None,
+             systemd_watchdog_seconds=systemd_watchdog_seconds,
+diff --git a/gateway/config_loader.py b/gateway/config_loader.py
+index db44433b46..a8350783b8 100644
+--- a/gateway/config_loader.py
++++ b/gateway/config_loader.py
+@@ -97,7 +97,10 @@ def _presence(*keys: str) -> tuple:
+ _TOPLEVEL_BRIDGE: tuple = (
+     ("quick_commands", "quick_commands", "none", _quick_commands_ok, None),
+     ("stt", "stt", "presence", lambda v: isinstance(v, dict), None),
+-    *_presence("stt_echo_transcripts", "group_sessions_per_user", "thread_sessions_per_user"),
++    *_presence(
++        "stt_echo_transcripts", "stt_include_audio_path",
++        "group_sessions_per_user", "thread_sessions_per_user",
++    ),
+     ("multiplex_profiles", "multiplex_profiles", "gwdata", None, None),
+     *_presence("room_link_url"),
+     ("profile_routes", "profile_routes", "none", lambda v: isinstance(v, list), None),
+diff --git a/gateway/run_inbound_transcription.py b/gateway/run_inbound_transcription.py
+index f8c8b338b4..bd7e61f86b 100644
+--- a/gateway/run_inbound_transcription.py
++++ b/gateway/run_inbound_transcription.py
+@@ -50,6 +50,11 @@ def stt_enabled_for_turn(runner) -> bool:
+     return getattr(getattr(runner, "config", None), "stt_enabled", True)
+ 
+ 
++def stt_include_audio_path_for_turn(runner) -> bool:
++    """Whether successful STT notes include the trailing ``[User sent audio: <path>]`` marker."""
++    return getattr(getattr(runner, "config", None), "stt_include_audio_path", True)
++
++
+ # Transcript TEXT the adapters' spoken-wake-word gate already paid for, by profile and clip content:
+ # native admission re-captures the clip under a new path and keeps no adapter attributes, so the turn
+ # finds it by bytes and builds its note from its own path. Profiles never share an entry (their STT
+@@ -139,12 +144,15 @@ def take_handed_off_clips(event, paths: list[str]) -> dict[str, tuple[str, bool]
+     return found
+ 
+ 
+-def transcript_note(transcript: str, path: str) -> str:
++def transcript_note(transcript: str, path: str, *, include_audio_path: bool = True) -> str:
+     """The turn's note for a transcribed clip at *path* (the clip the turn holds, never the gate's).
+     A plain quoted line: a "The user sent a voice message..." wrapper read as a meta-instruction and
+-    made the LLM comment on voice mode instead. The path follows on its own line, as every failure
+-    branch keeps it: ``content`` is the only record of where the audio lives, in
+-    ``_build_media_placeholder``'s marker grammar so a consumer parsing media markers finds it."""
++    made the LLM comment on voice mode instead. When *include_audio_path* is true, the path follows
++    on its own line, as every failure branch keeps it: ``content`` is the only record of where the
++    audio lives, in ``_build_media_placeholder``'s marker grammar so a consumer parsing media
++    markers finds it."""
++    if not include_audio_path:
++        return f'"{transcript}"'
+     return f'"{transcript}"\n[User sent audio: {GatewayInboundTranscriptionMixin._agent_audio_path(path)}]'
+ 
+ 
+@@ -177,6 +185,7 @@ class GatewayInboundTranscriptionMixin:
+             logger.error("Transcription module unavailable: %s", e)
+             return self._prepend_media_prefix("[voice message could not be transcribed]", user_text), []
+ 
++        include_audio_path = stt_include_audio_path_for_turn(self)
+         enriched_parts = []
+         successful_transcripts: list[str] = []
+         for path in audio_paths:
+@@ -184,7 +193,7 @@ class GatewayInboundTranscriptionMixin:
+                 if clip_memo is not None and path in clip_memo:
+                     transcript, note = clip_memo[path]
+                 elif transcript := await asyncio.to_thread(_take_gate_transcript, path):
+-                    note = transcript_note(transcript, path)
++                    note = transcript_note(transcript, path, include_audio_path=include_audio_path)
+                     if clip_memo is not None:
+                         clip_memo[path] = (transcript, note)
+                 else:
+@@ -210,7 +219,11 @@ class GatewayInboundTranscriptionMixin:
+     ) -> str:
+         handed = await asyncio.to_thread(take_handed_off_clips, event, audio_paths)  # paid when it arrived busy
+         shown = {path for path, (_transcript, was_shown) in handed.items() if was_shown}
+-        clips: dict = {path: (transcript, transcript_note(transcript, path)) for path, (transcript, _s) in handed.items()}
++        include_audio_path = stt_include_audio_path_for_turn(self)
++        clips: dict = {
++            path: (transcript, transcript_note(transcript, path, include_audio_path=include_audio_path))
++            for path, (transcript, _s) in handed.items()
++        }
+         message_text, _ = await self._enrich_message_with_transcription(message_text, audio_paths, clips)
+         # ``clips`` holds each clip once, in order (enrichment dedupes repeated paths and bytes).
+         _successful_transcripts = [transcript for path, (transcript, _note) in clips.items()
+@@ -261,7 +274,11 @@ class GatewayInboundTranscriptionMixin:
+         clip_memo = getattr(event, "_gateway_pending_stt_clips", None)
+         if clip_memo is None:  # a restored turn that lands on a busy session again reuses its hand-off
+             handed = await asyncio.to_thread(take_handed_off_clips, event, audio_paths)
+-            clip_memo = {path: (tx, transcript_note(tx, path)) for path, (tx, _shown) in handed.items()}
++            include_audio_path = stt_include_audio_path_for_turn(self)
++            clip_memo = {
++                path: (tx, transcript_note(tx, path, include_audio_path=include_audio_path))
++                for path, (tx, _shown) in handed.items()
++            }
+             event._gateway_pending_stt_clips = clip_memo
+         enriched_text, successful_transcripts = await self._enrich_message_with_transcription(text, audio_paths, clip_memo)
+         # A voice note merged in during the await dropped a cache that did not exist yet; re-run on
+@@ -342,10 +359,15 @@ class GatewayInboundTranscriptionMixin:
+         return f"[voice message could not be transcribed automatically; the audio is available at: {cls._agent_audio_path(path)}]"
+ 
+     async def _transcribe_one_clip(self, path: str, transcribe_audio, transcribe_audio_local_fallback) -> tuple[Optional[str], str]:
+-        return await transcribe_one_clip(path, transcribe_audio, transcribe_audio_local_fallback)
++        return await transcribe_one_clip(
++            path, transcribe_audio, transcribe_audio_local_fallback,
++            include_audio_path=stt_include_audio_path_for_turn(self),
++        )
+ 
+ 
+-async def transcribe_one_clip(path: str, transcribe_audio=None, transcribe_audio_local_fallback=None) -> tuple[Optional[str], str]:
++async def transcribe_one_clip(
++    path: str, transcribe_audio=None, transcribe_audio_local_fallback=None, *, include_audio_path: bool = True
++) -> tuple[Optional[str], str]:
+     """``(transcript_or_None, note)`` for one clip via configured STT with local fallback. Also the
+     adapters' group mention gate (``gateway.platforms.helpers.spoken_mention_clips``)."""
+     if transcribe_audio is None:
+@@ -370,4 +392,4 @@ async def transcribe_one_clip(path: str, transcribe_audio=None, transcribe_audio
+             "words. Do not guess at the content; ask the user "
+             "to resend or type it out.]"
+         )
+-    return transcript, transcript_note(transcript, path)
++    return transcript, transcript_note(transcript, path, include_audio_path=include_audio_path)
+diff --git a/hermes_cli/config.py b/hermes_cli/config.py
+index 17b00e1271..1075593f6e 100644
+--- a/hermes_cli/config.py
++++ b/hermes_cli/config.py
+@@ -945,7 +945,8 @@ _EXTRA_KNOWN_ROOT_KEYS = {
+     "tool_gateway_declined_tools",  # per-tool Tool Gateway offer declines
+     # Top-level forms read/bridged by gateway/config.py:
+     "group_sessions_per_user", "thread_sessions_per_user",
+-    "stt_echo_transcripts", "reset_triggers", "always_log_local", "filter_silence_narration",
++    "stt_echo_transcripts", "stt_include_audio_path",
++    "reset_triggers", "always_log_local", "filter_silence_narration",
+     "multiplex_profiles", "profile_routes", "platforms", "require_mention",
+     "unauthorized_dm_behavior", "signal", "allow_all_users",
+     "timeouts",          # unified timeout resolution section (agent/deadline.py)
