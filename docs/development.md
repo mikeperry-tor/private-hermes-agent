@@ -247,6 +247,18 @@ same-engine `private-hermes-test` images for the `HEAD` phase while keeping
 Desktop from `5131b69` and on ARM64 Debian 13 (native Docker 29.10.0 and
 rootless Podman 5.4.2, ext4 with POSIX ACLs) from `a6a6f642` to `5605078`.
 
+On Debian 13 ARM64 at `f9aff1a`, rootless Podman passes both variants,
+including the lean upgrade from `a6a6f642`. The user API service can retain
+two mounts at `/run`. Project sharing then stops with
+`CODE_EXECUTOR_BIND_MOUNTS cannot establish the mounted filesystem for /run.`
+If the service has duplicate mounts there, wait until no containers or API
+clients are active, run `systemctl --user restart podman.service`, and retry.
+
+On native Docker, both variants pass with `--skip-browser`, including the
+lean upgrade from `a6a6f642`. Neither completes the WebApp editor check.
+The browser reads the shared file but does not show **Edit** after
+**Open preview**. The Git status and review requests also return HTTP 502.
+
 ### Handling shared-namespace interruptions in tests
 
 Keep `agent-net`, `executor-net`, and `sidecar-egress-net` running while their
@@ -268,14 +280,16 @@ and [Teep](https://github.com/13rac1/teep).
 
 ## Qualification status
 
-Docker Desktop Linux ARM64 and Debian 13 ARM64 rootless Podman are the stack's
-qualified targets. Compose model checks cover both engines but do not qualify
-untested Linux Docker hosts, AMD64 runtimes, other distributions, or third-party
-Compose providers.
+The [packaged Hermes checks](#packaged-hermes-qualification) cover Private
+Hermes `f9aff1a` on Debian 13 ARM64, with the Bot Screen fix from `abae6ec`
+for desktop WebApp checks.
+For native Docker's host-port and LAN limits, see
+[native Linux Docker checks](#native-linux-docker-checks).
 
-| Qualified target | Engine and Compose provider | Filesystem and browser matrix |
+| Tested target | Engine and Compose provider | Filesystem and browser matrix |
 | --- | --- | --- |
 | macOS 26.7.1 ARM64, Linux `7.0.14-linuxkit` VM | Docker Desktop 29.9.3 and Compose 5.7.0 | Named volumes for Hermes and wallet databases; Playwright 1.64.1 (Chromium 156.0.8078.4, Firefox 157.0, WebKit 27.2) |
+| Debian 13 ARM64, kernel `6.12.116+deb13-arm64` | Native Docker 29.10.0 and Compose 5.7.1 | ext4 binds and named volumes with the same Playwright browsers |
 | Debian 13 ARM64, kernel `6.12.116+deb13-arm64` | Rootless Podman 5.4.2 (netavark, overlay) and official Docker Compose 5.7.1 | ext4 binds and named volumes; same Playwright browser matrix |
 
 ### Storage upgrades and recovery
@@ -399,27 +413,34 @@ ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 
 | Check or contract | Docker Desktop ARM64 | Native Linux Docker ARM64 | Rootless Podman ARM64 |
 | --- | --- | --- | --- |
-| `make check` (336 unit tests, 4 Compose models, compilation) | Passed | Passed | Passed |
+| `make check` (unit tests, four Compose models, and compilation) | Passed | Passed, 343 tests | Passed, 343 tests |
 | Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
-| `make hermes-ui-test` (TypeScript and 439 Vitest renderer tests across 22 files) | Passed | Covered by shared build | Covered by shared build |
+| `make hermes-ui-test` (TypeScript and Vitest renderer tests) | Passed, 439 tests | Passed, 448 tests | Passed, 448 tests |
 | `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |
-| `make webapp-test` (4 content modes across Chromium, Firefox, WebKit, Code and Agent terminals, stale-document restart, logout, and off, DNS canary, 12-endpoint MCP) | Passed | Passed | Passed |
+| `make webapp-test` with the lean executor (four content modes, terminals, DNS, and MCP) | Passed | Passed | Passed |
+| `COMPUTER_USE_ENABLED=true make webapp-test` | Untested at this revision | Passed | Passed |
 | `make computer-use-test` (SSH desktop CUA, takeover leases, Chromium sandbox, idle stop, variant switching) | Passed | Passed | Passed |
 | `make browser-use-test` (executor browser harness, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Passed | Passed |
 | `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Passed | Passed | Passed |
 | `make storage-test`, `make images-test`, `make plugins-test`, `make x402_treazury-test` | Passed | Passed | Passed |
 | `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Passed | Passed | Passed |
-| `make podman-paths-test` (39 allowed and forbidden path checks on live stack) | n/a | n/a | Passed |
+| `make podman-paths-test` (allowed and forbidden paths on a running stack) | n/a | n/a | Passed, 40 checks |
 
 Simulated TLS covers authenticated HTTPS checks, Tor routing is verified
 separately from browser containment, and `make onion-test` runs offline with
 `DisableNetwork=1`. Live public ingress, provider attestation, funded treasury
 actions, and AMD64 runtimes are outside this table.
 
+On both Debian engines, Bot Screen streams RFB pixels over localhost and
+simulated HTTPS. The desktop WebApp checks cover ticket expiry and reuse,
+view-only input denial, keyboard control after takeover, revocation of the
+previous viewer's input, and display restart. The separate terminal and
+image download checks pass on both engines.
+
 The connector checks in `tests/hermes_build.py` cover structured TTS errors,
 Slack and Mattermost uploads, and SimpleX file exchange with simulated
-transports on Docker Desktop ARM64. Live providers and messengers, native
-Linux Docker, and rootless Podman remain unverified for these cases.
+transports on all three targets. Live providers and messengers remain
+unverified for these cases.
 
 ## Onion ingress qualification
 
@@ -611,6 +632,11 @@ and verified on `origin/main` (`59e88db4b9323b328228fc2cccfb37e8a13d4d18`). The
 [submission plan](plans/hermes-upstream-prep.md#1-branches-to-submit) records
 the local submission branches, bases, and verification checkpoints for all
 upstream candidate topics.
+
+The W3-1 follow-up at `164b494228` covers RFB tickets for the launch profile
+and named profiles. It passes all 25 checks and 109 Python tests across five
+files on the submission branch. The v1.0.2 image applies the same change in
+[`0016-rfb-profile-scope`](updates-and-plugins.md#downstream-responsibility-inventory).
 
 | Candidate | Recorded passing checks (`v1.0.2` `750c82d8c6`) | Scope |
 | --- | --- | --- |
