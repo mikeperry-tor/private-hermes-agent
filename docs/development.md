@@ -243,14 +243,13 @@ disposable checkout using an older wrapper before testing the in-place
 upgrade. The scratch checkout uses the committed source at `HEAD` for the
 new wrapper; pass `--reuse-current-images` after `make test-build` to reuse the
 same-engine `private-hermes-test` images for the `HEAD` phase while keeping
-`--prior-ref` isolated. The lean upgrade fixture starts from `5131b69`
-on Docker Desktop and `a6a6f642` on Debian 13 ARM64. Rootless Podman
-passes both variants, including the lean upgrade.
-
-On native Docker, both variants pass with `--skip-browser`, including the
-lean upgrade from `a6a6f642`. Neither completes the WebApp editor check.
-The browser reads the shared file but does not show **Edit** after
-**Open preview**. The Git status and review requests also return HTTP 502.
+`--prior-ref` isolated. The tested `--prior-ref` values for lean upgrades are
+`5131b69` on Docker Desktop and `a6a6f642` on Debian 13 ARM64. On Debian, native Docker
+and rootless Podman pass both variants with `--skip-browser`, including the
+lean upgrade. With browser checks enabled, the WebApp can read the shared
+file but the editor check can time out waiting for **Edit** after
+**Open preview** on either engine. On native Docker, Git status and review
+requests also return HTTP 502.
 
 ### Handling shared-namespace interruptions in tests
 
@@ -274,7 +273,7 @@ and [Teep](https://github.com/13rac1/teep).
 ## Qualification status
 
 The [packaged Hermes checks](#packaged-hermes-qualification) cover Private
-Hermes `f9aff1a` on Debian 13 ARM64, with the Bot Screen fix from `abae6ec`
+Hermes `f9aff1a` on Debian 13 ARM64, with the Bot Screen fix from `8d81fa8`
 for desktop WebApp checks.
 For native Docker's host-port and LAN limits, see
 [native Linux Docker checks](#native-linux-docker-checks).
@@ -324,9 +323,8 @@ Separately from automated fixtures, live qualification covers:
   and [onion ingress qualification](#onion-ingress-qualification)).
 - **Live Teep provider attestation and paid inference calls:** Qualified on
   November 14, 2026.
-- **`x402_treazury` live financial flows:** Qualified since November 12, 2026,
-  through the current upstream pin (see
-  [live financial qualification](x402_treazury.md#live-financial-qualification)).
+- For `x402_treazury`, see the [tested pins and scope of live financial
+  testing](x402_treazury.md#current-qualification).
 - **Docker Desktop via WSL:** Last qualified on November 29, 2026.
 
 Outside qualification: Electron browser privacy and untested platforms and
@@ -626,16 +624,11 @@ and verified on `origin/main` (`59e88db4b9323b328228fc2cccfb37e8a13d4d18`). The
 the local submission branches, bases, and verification checkpoints for all
 upstream candidate topics.
 
-The W3-1 follow-up at `164b494228` covers RFB tickets for the launch profile
-and named profiles. It passes all 25 checks and 109 Python tests across five
-files on the submission branch. The v1.0.2 image applies the same change in
-[`0016-rfb-profile-scope`](updates-and-plugins.md#downstream-responsibility-inventory).
-
 | Candidate | Recorded passing checks (`v1.0.2` `750c82d8c6`) | Scope |
 | --- | --- | --- |
 | `W1-1`: managed configuration (`fix/managed-config`) | 25/25 `scripts/check`, 119 Python tests across 14 config, dotenv, and managed-scope files (2 skipped) | Strict reads, dotenv bootstrap and reload precedence, routed interpolation, secret ownership |
-| `W1-2`: SSH workspace fixes (`fix/ssh-workspace`) | 25/25 `scripts/check`, 14 Python files plus `test_ssh_sync_browser_profile.py` lockfile exclusion, `ui-tui` `tsc` and 28 Vitest tests | Browser-profile and launch-lock sync exclusion, checkpoint host refusal, read baselines, search filtering, executor version and path checks before edits |
-| `W1-3`: desktop and browser fixes (`fix/executor-desktop-browser`) | 25/25 `scripts/check`, 145 Python tests across 8 files plus `test_browser_sandbox_stop_identity.py` flattened-cmdline fix | Dependency probe vs. screen liveness, active desktop and permission-mode pinning, Chromium ownership, singleton cleanup, and restart recovery |
+| `W1-2`: SSH workspace fixes (`fix/ssh-workspace`) | 25/25 `scripts/check`, Python tests across 14 files, `ui-tui` `tsc` and 28 Vitest tests | Browser-profile and launch-lock sync exclusion, checkpoint host refusal, read baselines, search filtering, executor version and path checks before edits |
+| `W1-3`: desktop and browser fixes (`fix/executor-desktop-browser`) | 25/25 `scripts/check`, 145 Python tests across 8 files | Dependency probe vs. screen liveness, active desktop and permission-mode pinning, Chromium ownership, singleton cleanup, and restart recovery |
 | `W1-4`: literal SSH and OSC 7 `cwd` (`fix/terminal-ssh-cwd`) | 25/25 `scripts/check`, Desktop UI and Electron Vitest tests | Literal working-directory preservation across OSC 7, shell quoting, and SSH terminal launches |
 | `W1-5`: speech output placement (`fix/tts-output-placement`) | 25/25 `scripts/check`, 18 tests across 5 files | Profile cache placement, gateway audio attachments, and explicit internal playback destinations |
 | `W2-1`: explicit SSH client config (`feat/ssh-client-config`) | 25/25 `scripts/check`, 6 focused SSH and Doctor tests | Pinned `terminal.ssh_config` options across terminal, workspace, streams, and Doctor |
@@ -650,7 +643,7 @@ files on the submission branch. The v1.0.2 image applies the same change in
 | `W4-4`: unwrapped model-facing MCP results (`feat/mcp-unwrap-result`) | 25/25 `scripts/check`, 129 tests across all 17 `tests/tools/mcp/` files (2 skipped) | Returns plain MCP `tools/call` results unwrapped when no non-duplicate `structuredContent` or `_meta` is present, tracks MCP errors out-of-band, and disables prose failure heuristics for MCP tools |
 | `W4-5`: WebApp Technical-mode JSON highlighting (`feat/webapp-technical-json-highlighting`) | 25/25 `scripts/check`, 28 `ui-node` Vitest tests | Pretty-prints embedded JSON lines and colorizes JSON tokens inside WebApp Technical-mode tool disclosures with light and dark theme classes |
 | `W4-6`: Matrix WebApp card and E2EE setup (`feat/matrix-advanced-card-env`) | 25/25 `scripts/check`, 5 tests across 2 files | Registers advanced Matrix room, session-scope, and E2EE env keys, unhides Matrix thread and mention keys, allows password-only Matrix card setup, and adds E2EE token reuse warnings |
-| Combined 17-branch merge on `v1.0.2` (`a61a967fbe`) | 25/25 `scripts/check` (484 files, 0 blocking, 2 advisory), 619 Python tests across 46 files (3 skipped) plus 181 recheck tests across 17 files, 303 Desktop and Electron Vitest tests across 10 files (4 skipped), `ui-tui` `tsc` and 44 Vitest tests, zero-diff OpenRPC and ledger | Full cross-wave compatibility check powering `0001-upstream-candidates.patch` |
+| Combined 17-branch merge on `v1.0.2` (`a61a967fbe`) | 25/25 `scripts/check` (484 files, 0 blocking, 2 advisory), 619 Python tests across 46 files (3 skipped), 303 Desktop and Electron Vitest tests across 10 files (4 skipped), `ui-tui` `tsc` and 44 Vitest tests, zero-diff OpenRPC and ledger | Full cross-wave compatibility check powering `0001-upstream-candidates.patch` |
 | Combined 17-branch merge on `origin/main` (`59e88db4b9`) | 25/25 `scripts/check` (481 files, 0 blocking, 2 advisory), 486 Python tests across 27 focused files (12 skipped), Desktop `tsc --noEmit` and 432 Desktop and Electron Vitest tests across 17 files (4 skipped), `ui-tui` `tsc` and 44 Vitest tests, zero-diff OpenRPC and ledger | Cross-wave compatibility check for the 17 active submission branches on `origin/main` |
 | Deferred: WebApp content privacy (`upstream-pr/webapp-content-privacy`) | Design review only | Shared renderer ownership and authenticated consent storage and API remain open |
 
@@ -674,7 +667,5 @@ files on the submission branch. The v1.0.2 image applies the same change in
   behavior. Native macOS and Windows runtimes, live providers, public ingress,
   OS clipboard integration, and financial operations are outside candidate
   evidence.
-- Detailed wave verification logs are stored locally in ignored
-  `upstream_work/wave-rebase-evidence/main/` and
-  `upstream_work/wave-rebase-evidence/v1.0.2/` (with prior `v1.0.0`, `v0.23.5`,
-  and `v0.23.4` logs in sibling directories).
+- Keep verification logs in the ignored `upstream_work/wave-rebase-evidence/`
+  directory, grouped by target branch or release.

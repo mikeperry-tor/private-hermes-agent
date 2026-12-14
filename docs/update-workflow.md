@@ -261,12 +261,10 @@ docker run --rm --init --entrypoint "" --user 10000:10000 --network none \
   `devDependencies.typescript` from root `package.json`. If upstream bumps that
   version, update the `typescript-<version>` cache directory name above (or
   rebuild the offline test image if a newer compiler is required).
-- **Known container-only baseline behavior:** Inside Docker (`/.dockerenv`),
-  `tests/cron/test_file_permissions.py` fails 4 mode assertions (`0755` and
-  `0644` instead of `0700` and `0600`) identically on unmodified upstream
-  bases, and Windows-only tests skip on Linux. Compare any unexpected failure
-  against the unmodified target base in the same container before treating it
-  as a regression.
+- **Container-specific results:** Compare unexpected failures, including file
+  mode assertions in `tests/cron/test_file_permissions.py`, against the
+  unmodified target base in the same container before treating them as
+  regressions. Windows-only tests skip on Linux.
 
 ### Regenerating OpenRPC contracts and serve-handler ledger
 
