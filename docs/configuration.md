@@ -1223,6 +1223,10 @@ Matrix, Signal, and SimpleX) that run inside the `hermes` gateway container.
   bundled with their external daemons. When you run those daemons on the
   container engine host or LAN, allowlist their endpoints with the
   [local integration settings](#local-inference-and-http-mcp).
+  Use `signal-cli` 0.14.2 or newer for native Signal voice notes. With TTS
+  configured, `/voice on` sends spoken replies as voice notes. Regular audio
+  files remain attachments. Hermes sends the audio inline, so the daemon
+  needs no access to the Hermes filesystem.
 - **Inbound webhook and TCP callback connectors:** Platforms that require
   inbound TCP connections or HTTP callbacks (such as BlueBubbles, WhatsApp
   Cloud, Twilio SMS, or LINE) are not currently exposed because `agent-net`

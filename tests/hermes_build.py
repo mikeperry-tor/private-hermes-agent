@@ -550,7 +550,7 @@ asyncio.run(check_stt())
 import base64
 from gateway.config import PlatformConfig
 from plugins.platforms.signal.adapter import SignalAdapter, _encode_attachment_data_uri
-from plugins.platforms.signal.standalone import _send_signal
+from plugins.platforms.signal.standalone import _send_signal, standalone_send
 
 async def check_signal_data_uri():
     with tempfile.TemporaryDirectory() as tmp:
@@ -569,26 +569,44 @@ async def check_signal_data_uri():
         adapter = SignalAdapter(PlatformConfig(enabled=True,
                                                extra={'http_url': 'http://host.docker.internal:8080',
                                                       'account': '+15550001111'}))
+        events = []
+        def encode(path, filename=None):
+            events.append('encode')
+            return _encode_attachment_data_uri(path, filename)
+
         sent = []
         async def fake_stop(_chat_id): pass
         async def fake_rpc(method, params, **_kw):
+            if method == 'listContacts':
+                return []
+            assert method == 'send', method
+            events.append('send')
             sent.append((method, params))
             return {'timestamp': 123456}
         adapter._stop_typing_indicator = fake_stop
         adapter._rpc = fake_rpc
 
-        res = await adapter.send_voice('+15550002222', str(audio))
+        res = await adapter.play_tts('+15550002222', str(audio))
         assert res.success, res
         assert sent[-1][1]['attachments'] == [uri], sent[-1]
 
+        assert sent[-1][1]['voiceNote'] is True
+        for voice in (False, True):
+            res = await adapter.send_voice('+15550002222', str(audio), is_voice=voice)
+            assert res.success and sent[-1][1].get('voiceNote', False) is voice
+
         res_doc = await adapter.send_document('+15550002222', str(doc), filename='a+b;c.txt')
-        assert res_doc.success, res_doc
+        assert res_doc.success and 'voiceNote' not in sent[-1][1], res_doc
         assert sent[-1][1]['attachments'][0].startswith('data:text/plain;filename=a%2Bb%3Bc.txt;base64,'), sent[-1]
 
         res_empty = await adapter.send_voice('+15550002222', str(empty))
         assert not res_empty.success and 'empty' in (res_empty.error or '').lower(), res_empty
 
-        res_batch = await adapter.send_multiple_images('+15550002222', [(img.as_uri(), '')])
+        events.clear()
+        with patch('plugins.platforms.signal.adapter._encode_attachment_data_uri', encode), \
+             patch('plugins.platforms.signal.adapter.SIGNAL_MAX_ATTACHMENT_SIZE', img.stat().st_size):
+            res_batch = await adapter.send_multiple_images('+15550002222', [(img.as_uri(), '')] * 2)
+        assert events == ['encode', 'send', 'encode', 'send'], events
         assert res_batch.success, res_batch
         assert sent[-1][1]['attachments'][0].startswith('data:image/png;filename=pic.png;base64,'), sent[-1]
 
@@ -601,15 +619,51 @@ async def check_signal_data_uri():
             async def __aenter__(self): return self
             async def __aexit__(self, *_a): pass
             async def post(self, url, json=None):
-                posted.append((url, json))
+                events.append('send')
+                posted.append(json['params'])
                 return FakeResp()
-        with patch('httpx.AsyncClient', FakeClient):
-            out = await _send_signal(
-                {'http_url': 'http://host.docker.internal:8080', 'account': '+15550001111'},
-                '+15550002222', 'cron voice', media_files=[(str(audio), True)],
-            )
-        assert out.get('status') == 'sent' or out.get('success') is True, out
-        assert posted[-1][1]['params']['attachments'] == [uri], posted[-1]
+
+        target = '+15550002222'
+        extra = {'http_url': 'http://host.docker.internal:8080', 'account': '+15550001111'}
+        voice, regular = (str(audio), True), (str(audio), False)
+        events.clear()
+        with patch('httpx.AsyncClient', FakeClient), \
+             patch('plugins.platforms.signal.adapter._encode_attachment_data_uri', encode):
+            out = await _send_signal(extra, target, 'cron voice', [voice, regular, (str(doc), False), voice])
+            assert out.get('success'), out
+            assert events == ['encode', 'send', 'encode', 'encode', 'send', 'encode', 'send'], events
+            assert [p.get('voiceNote', False) for p in posted] == [True, False, True]
+            assert [p['message'] for p in posted] == ['cron voice', '', '']
+            assert posted[0]['attachments'] == posted[2]['attachments'] == [uri]
+            assert posted[1]['attachments'] == [uri, _encode_attachment_data_uri(str(doc))]
+
+            out = await standalone_send(SimpleNamespace(extra=extra), target, '', media_files=[voice],
+                                        force_document=True)
+            assert out.get('success') and 'voiceNote' not in posted[-1], out
+
+            posted.clear()
+            bad = [(str(empty), True), (str(Path(tmp) / 'missing'), False), (tmp, False)]
+            out = await _send_signal(extra, target, '', bad)
+            assert not posted and 'empty' in out['error'].lower(), out
+            assert 'No such file' in out['error'] and 'directory' in out['error'].lower(), out
+            with patch('plugins.platforms.signal.adapter.SIGNAL_MAX_ATTACHMENT_SIZE', 1):
+                out = await _send_signal(extra, target, 'caption', [voice])
+            assert out.get('success') and 'too large' in out['warnings'][0].lower(), out
+            assert len(posted) == 1 and posted[0]['message'] == 'caption'
+            assert 'attachments' not in posted[0] and 'voiceNote' not in posted[0]
+
+            posted.clear()
+            out = await _send_signal(extra, target, 'keep me', [bad[0], regular])
+            assert out.get('success') and 'empty' in out['warnings'][0].lower(), out
+            assert len(posted) == 1 and posted[0]['message'] == 'keep me'
+            assert posted[0]['attachments'] == [uri] and 'voiceNote' not in posted[0]
+
+            events.clear()
+            with patch.object(FakeClient, 'post', side_effect=[TimeoutError(), FakeResp()]) as post:
+                out = await _send_signal(extra, target, '', [voice])
+            assert out.get('success') and events == ['encode'], (out, events)
+            first, retry = [call.kwargs['json']['params'] for call in post.await_args_list]
+            assert first == retry and retry['voiceNote'] is True
 
 asyncio.run(check_signal_data_uri())
 """, check=False)

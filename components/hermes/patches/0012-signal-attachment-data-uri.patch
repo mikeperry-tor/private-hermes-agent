@@ -1,5 +1,5 @@
 diff --git a/plugins/platforms/signal/adapter.py b/plugins/platforms/signal/adapter.py
-index 2206f94ae6..f1335e157c 100644
+index 2206f94ae6..613aea6e5f 100644
 --- a/plugins/platforms/signal/adapter.py
 +++ b/plugins/platforms/signal/adapter.py
 @@ -7,6 +7,7 @@ import base64
@@ -10,10 +10,10 @@ index 2206f94ae6..f1335e157c 100644
  import os
  import random
  import shutil
-@@ -96,6 +97,28 @@ def _ext_to_mime(ext: str) -> str:
+@@ -96,6 +97,61 @@ def _ext_to_mime(ext: str) -> str:
      return mime_for_ext(ext, fallback="application/octet-stream")
- 
- 
+
+
 +def _encode_attachment_data_uri(file_path: str, filename: Optional[str] = None) -> str:
 +    """Encode a local file as an RFC 2397 ``data:`` URI for signal-cli's ``send`` RPC.
 +
@@ -24,7 +24,7 @@ index 2206f94ae6..f1335e157c 100644
 +    with path.open("rb") as fh:
 +        data = fh.read(SIGNAL_MAX_ATTACHMENT_SIZE + 1)
 +    if not data:
-+        raise ValueError(f"Attachment file is empty: {file_path}")
++        raise ValueError("Attachment file is empty")
 +    if len(data) > SIGNAL_MAX_ATTACHMENT_SIZE:
 +        raise ValueError(f"Attachment too large (>{SIGNAL_MAX_ATTACHMENT_SIZE} bytes)")
 +    name = Path(filename).name if filename else path.name
@@ -36,30 +36,78 @@ index 2206f94ae6..f1335e157c 100644
 +    return f"data:{mime};base64,{encoded}"
 +
 +
++def _attachment_batches(media, per_batch):
++    """Plan ordered requests by path. Signal applies voiceNote to the entire request."""
++    batches = []
++    paths = []
++    total = 0
++    for index, (path, voice) in enumerate(media, 1):
++        try:
++            size = Path(path).stat().st_size
++        except OSError:
++            size = 0  # The encoder reports the read error with the attachment number.
++        # Split large requests so the planned bytes fit the existing single-file budget.
++        if paths and (voice != batches[-1][0] or len(paths) >= per_batch
++                      or total + size > SIGNAL_MAX_ATTACHMENT_SIZE):
++            paths = []
++            total = 0
++        if not paths:
++            batches.append((voice, paths))
++        paths.append((index, path))
++        total += size
++    return batches
++
++
++def _encode_batch(paths):
++    attachments, warnings = [], []
++    for index, path in paths:
++        try:
++            attachments.append(_encode_attachment_data_uri(path))
++        except (OSError, ValueError) as exc:
++            reason = (exc.strerror or "File read failed") if isinstance(exc, OSError) else str(exc)
++            warnings.append(f"Skipped attachment {index}: {reason}")
++    return attachments, warnings
++
++
  def _remux_aac_to_m4a(aac_data: bytes) -> Optional[tuple[bytes, str]]:
      """Losslessly remux raw ADTS AAC (Android voice notes, rejected by most STT APIs) to .m4a.
      Returns ``(m4a_bytes, ".m4a")``, or ``None`` when ffmpeg is missing/fails (caller keeps the input)."""
-@@ -801,7 +824,11 @@ class SignalAdapter(BasePlatformAdapter):
-         for image_url, _alt_text in images:
-             file_path, reason, detail = await self._resolve_image_path(image_url)
-             if not reason:
--                attachments.append(file_path)
-+                try:
-+                    attachments.append(await asyncio.to_thread(_encode_attachment_data_uri, file_path))
-+                except (OSError, ValueError) as e:
-+                    skipped["missing"] += 1
-+                    logger.warning("Signal: failed to encode image %s: %s", image_url, e)
-                 continue
-             skipped[reason] += 1
-             logger.warning(*_SKIP_IMAGE_LOG[reason](image_url, detail))
-@@ -885,15 +912,22 @@ class SignalAdapter(BasePlatformAdapter):
+@@ -811,11 +867,16 @@ class SignalAdapter(BasePlatformAdapter):
+             return SendResult(success=False, error="no valid images in batch")
+         logger.info("Signal send_multiple_images: %d/%d images valid, sending in chunks", len(attachments), len(images))
+         base_params = await self._with_target({"account": self.account, "message": ""}, chat_id)
+-        per = SIGNAL_MAX_ATTACHMENTS_PER_MSG
+-        att_batches = [attachments[i:i + per] for i in range(0, len(attachments), per)]
++        att_batches = await asyncio.to_thread(
++            _attachment_batches, [(path, False) for path in attachments], SIGNAL_MAX_ATTACHMENTS_PER_MSG)
+         n_batches = len(att_batches)
+         delivered = False
+-        for idx, att_batch in enumerate(att_batches, start=1):
++        for idx, (_, paths) in enumerate(att_batches, start=1):
++            att_batch, warnings = await asyncio.to_thread(_encode_batch, paths)
++            for warning in warnings:
++                logger.warning("Signal: %s", warning)
++            if not att_batch:
++                continue
+             n = len(att_batch)
+             estimated = scheduler.estimate_wait(n)
+             logger.debug("Signal batch %d/%d: %d attachments, estimated wait=%.1fs", idx, n_batches, n, estimated)
+@@ -824,6 +885,7 @@ class SignalAdapter(BasePlatformAdapter):
+             if await self._send_attachment_batch(scheduler, dict(base_params, attachments=att_batch), n,
+                                                  f"{idx}/{n_batches}"):
+                 delivered = True
++            del att_batch
+         return SendResult(
+             success=delivered,
+             error=None if delivered else "all Signal attachment batches failed")
+@@ -885,15 +947,25 @@ class SignalAdapter(BasePlatformAdapter):
                  "oversize": f"Image too large ({detail} bytes)"}[reason])
          return await self._send_file(chat_id, file_path, caption, "RPC send with attachment failed")
- 
+
 -    async def _send_file(self, chat_id: str, file_path: str, caption: Optional[str], fail_error: str) -> SendResult:
 -        """Send one local file as a Signal attachment via the ``send`` RPC."""
 +    async def _send_file(self, chat_id: str, file_path: str, caption: Optional[str], fail_error: str,
-+                         *, filename: Optional[str] = None) -> SendResult:
++                         *, filename: Optional[str] = None, voice_note: bool = False) -> SendResult:
 +        """Send one local file as an inline ``data:`` URI attachment via the ``send`` RPC."""
 +        try:
 +            attachment = await asyncio.to_thread(_encode_attachment_data_uri, file_path, filename)
@@ -70,60 +118,171 @@ index 2206f94ae6..f1335e157c 100644
          params = await self._with_target(
 -            {"account": self.account, "message": caption or "", "attachments": [file_path]}, chat_id)
 +            {"account": self.account, "message": caption or "", "attachments": [attachment]}, chat_id)
++        if voice_note:
++            params["voiceNote"] = True
          _, err = await self._rpc_send(params, fail_error)
          return err or SendResult(success=True)
- 
+
      async def _send_attachment(self, chat_id: str, file_path: str, media_label: str,
 -                               caption: Optional[str] = None) -> SendResult:
-+                               caption: Optional[str] = None, *, filename: Optional[str] = None) -> SendResult:
++                               caption: Optional[str] = None, *, filename: Optional[str] = None,
++                               voice_note: bool = False) -> SendResult:
          """Send any local file as a Signal attachment (shared by send_document/image_file/voice/video)."""
          await self._stop_typing_indicator(chat_id)
          try:
-@@ -902,10 +936,11 @@ class SignalAdapter(BasePlatformAdapter):
+@@ -902,18 +974,19 @@ class SignalAdapter(BasePlatformAdapter):
              return SendResult(success=False, error=f"{media_label} file not found: {file_path}")
          if file_size > SIGNAL_MAX_ATTACHMENT_SIZE:
              return SendResult(success=False, error=f"{media_label} too large ({file_size} bytes)")
 -        return await self._send_file(chat_id, file_path, caption, f"RPC send {media_label.lower()} failed")
 +        return await self._send_file(
-+            chat_id, file_path, caption, f"RPC send {media_label.lower()} failed", filename=filename)
- 
++            chat_id, file_path, caption, f"RPC send {media_label.lower()} failed", filename=filename, voice_note=voice_note)
+
      async def send_document(self, chat_id, file_path, caption=None, filename=None, **kwargs) -> SendResult:
 -        return await self._send_attachment(chat_id, file_path, "File", caption)
 +        return await self._send_attachment(chat_id, file_path, "File", caption, filename=filename)
- 
+
      async def send_image_file(self, chat_id, image_path, caption=None, reply_to=None, **kwargs) -> SendResult:
          """Native Signal attachment for the gateway MEDIA: delivery path."""
+         return await self._send_attachment(chat_id, image_path, "Image", caption)
+
+-    async def send_voice(self, chat_id, audio_path, caption=None, reply_to=None, **kwargs) -> SendResult:
+-        """Audio attachment — Signal has no distinct voice-message API."""
+-        return await self._send_attachment(chat_id, audio_path, "Audio", caption)
++    async def send_voice(self, chat_id, audio_path, caption=None, reply_to=None, *, is_voice=True, **kwargs) -> SendResult:
++        """Auto-TTS omits is_voice. Media delivery passes False for regular audio files."""
++        return await self._send_attachment(chat_id, audio_path, "Audio", caption, voice_note=is_voice)
+
+     async def send_video(self, chat_id, video_path, caption=None, reply_to=None, **kwargs) -> SendResult:
+         return await self._send_attachment(chat_id, video_path, "Video", caption)
+diff --git a/plugins/platforms/signal/register.py b/plugins/platforms/signal/register.py
+index 208008ec20..befa04b4d7 100644
+--- a/plugins/platforms/signal/register.py
++++ b/plugins/platforms/signal/register.py
+@@ -56,7 +56,7 @@ def register(ctx) -> None:
+         target_ref_syntax_fn=_parse_send_target,
+         # Attachments ride the JSON-RPC param on the final chunk.
+         standalone_send=StandaloneSendPolicy(label="Signal", media=True, empty_list_between_chunks=True,
+-                                             text_direct=True),
++                                             text_direct=True, forward_force_document=True),
+         name="signal", label="Signal", adapter_factory=SignalAdapter,
+         dashboard_description="Connect through a signal-cli REST bridge.",
+         docs_url="https://github.com/bbernhard/signal-cli-rest-api",
 diff --git a/plugins/platforms/signal/standalone.py b/plugins/platforms/signal/standalone.py
-index b17ddcfe53..46f54f76bd 100644
+index b17ddcfe53..457bb81d3a 100644
 --- a/plugins/platforms/signal/standalone.py
 +++ b/plugins/platforms/signal/standalone.py
 @@ -2,11 +2,12 @@
  signal-cli JSON-RPC with Signal formatting, attachment batching and the process-wide rate-limit
  scheduler shared with the gateway adapter. Wired as the plugin's ``standalone_sender_fn``."""
- 
+
 +import asyncio
  import logging
 -import os
  import time
- 
+
  from plugins.platforms.signal import signal_rate_limit as rl
-+from plugins.platforms.signal.adapter import _encode_attachment_data_uri
++from plugins.platforms.signal.adapter import _attachment_batches, _encode_batch
  from plugins.platforms.signal.signal_format import markdown_to_signal
  from gateway.platforms.base import describe_proxy_error, env_proxy_for_redaction  # httpx reads HTTPS_PROXY itself
  from gateway.outbound.senders import _error, _success
-@@ -62,10 +63,12 @@ async def _send_signal(extra, chat_id, message, media_files=None):
-         valid_media = media_files or []
-         attachment_paths = []
-         for media_path, _is_voice in valid_media:
+@@ -59,26 +60,21 @@ async def _send_signal(extra, chat_id, message, media_files=None):
+         http_url, account = extra.get("http_url", "http://127.0.0.1:8080").rstrip("/"), extra.get("account", "")
+         if not account:
+             return {"error": "Signal account not configured"}
+-        valid_media = media_files or []
+-        attachment_paths = []
+-        for media_path, _is_voice in valid_media:
 -            if os.path.exists(media_path):
 -                attachment_paths.append(media_path)
 -            else:
-+            try:
-+                attachment_paths.append(await asyncio.to_thread(_encode_attachment_data_uri, media_path))
-+            except FileNotFoundError:
-                 logger.warning("Signal media file not found, skipping: %s", media_path)
-+            except (OSError, ValueError) as e:
-+                logger.warning("Signal: failed to encode media %s, skipping: %s", media_path, e)
-         # No attachments still means one (text-only) batch; text rides on batch #0 only.
-         per_batch = rl.SIGNAL_MAX_ATTACHMENTS_PER_MSG
-         att_batches = [attachment_paths[i:i + per_batch] for i in range(0, len(attachment_paths), per_batch)] or [[]]
+-                logger.warning("Signal media file not found, skipping: %s", media_path)
+-        # No attachments still means one (text-only) batch; text rides on batch #0 only.
+-        per_batch = rl.SIGNAL_MAX_ATTACHMENTS_PER_MSG
+-        att_batches = [attachment_paths[i:i + per_batch] for i in range(0, len(attachment_paths), per_batch)] or [[]]
+-        n_batches, (plain_text, text_styles) = len(att_batches), markdown_to_signal(message)
++        media = media_files or []
++        batches = await asyncio.to_thread(_attachment_batches, media, rl.SIGNAL_MAX_ATTACHMENTS_PER_MSG) if media else []
++        plain_text, text_styles = markdown_to_signal(message)
++        n_batches = len(batches) or 1
+         recipient = {"groupId": chat_id[6:]} if chat_id.startswith("group:") else {"recipient": [chat_id]}
+
+-        async def _rpc_send(text, *, id_prefix, timeout, attachments=None, styled=False):
++        async def _rpc_send(text, *, id_prefix, timeout, attachments=None, styled=False, voice=False):
+             params = {"account": account, "message": text, **recipient}
+             if styled and text and text_styles:
+                 params["textStyle" if len(text_styles) == 1 else "textStyles"] = (
+                     text_styles[0] if len(text_styles) == 1 else text_styles)
+             if attachments:
+                 params["attachments"] = attachments
++                if voice:
++                    params["voiceNote"] = True
+             payload = {"jsonrpc": "2.0", "method": "send", "params": params,
+                        "id": f"{id_prefix}_{int(time.time() * 1000)}"}
+             async with httpx.AsyncClient(timeout=timeout) as client:
+@@ -86,35 +82,40 @@ async def _send_signal(extra, chat_id, message, media_files=None):
+
+         async def _post(batch_attachments, batch_message):
+             resp = await _rpc_send(batch_message, id_prefix="send", attachments=batch_attachments, styled=True,
++                                   voice=voice_note,
+                                    timeout=rl._signal_send_timeout(len(batch_attachments)))
+             resp.raise_for_status()
+             return resp.json()
+         scheduler = rl.get_scheduler()
+         logger.info("send_message Signal: scheduler state=%s, %d attachment(s) in %d batch(es)",
+-                    scheduler.state(), len(attachment_paths), n_batches)
+-        failed_batches: list[int] = []
+-        for idx, att_batch in enumerate(att_batches):
++                    scheduler.state(), len(media), n_batches)
++        warnings = []
++        attempted = delivered = 0
++        for idx, (voice_note, paths) in enumerate(batches or [(False, [])]):
++            att_batch, skipped = await asyncio.to_thread(_encode_batch, paths) if paths else ([], [])
++            warnings.extend(skipped)
++            if not att_batch and (attempted or idx + 1 < n_batches or not plain_text.strip()):
++                continue
+             n = len(att_batch)
+             if n > 0 and (estimated := scheduler.estimate_wait(n)) >= rl.SIGNAL_BATCH_PACING_NOTICE_THRESHOLD:
+                 # Best-effort one-shot RPC for a user-facing pacing notice.
+                 try:
+-                    await _rpc_send(f"(More images coming — pausing ~{rl._format_wait(estimated)} "
++                    await _rpc_send(f"(More attachments coming, pausing ~{rl._format_wait(estimated)} "
+                                     f"for Signal rate limit, batch {idx + 1}/{n_batches}.)", id_prefix="notice", timeout=30.0)
+                 except Exception as _e:
+                     logger.warning("Signal: inline notice failed: %s", describe_proxy_error(_e, env_proxy_for_redaction(http_url)) or _e)
+-            outcome = await _signal_send_batch(_post, scheduler, rl, idx, n_batches, att_batch, plain_text if idx == 0 else "", http_url)
++            outcome = await _signal_send_batch(
++                _post, scheduler, rl, idx, n_batches, att_batch, plain_text if not attempted else "", http_url)
++            del att_batch
++            attempted += 1
+             if outcome is False:
+-                failed_batches.append(idx + 1)
++                warnings.append(f"Signal batch {idx + 1}/{n_batches} failed after retries")
+             elif outcome is not None:
+-                return outcome
+-        warnings = []
+-        if len(attachment_paths) < len(valid_media):
+-            warnings.append("Some media files were skipped (not found on disk)")
+-        if failed_batches:
+-            warnings.append(f"Signal rate-limited {len(failed_batches)} batch(es) "
+-                            f"(#{', #'.join(str(b) for b in failed_batches)})")
+-        if failed_batches and len(failed_batches) == n_batches:
+-            return _error(f"Signal: every batch ({n_batches}) hit rate limit; no attachments delivered")
++                return dict(outcome, warnings=warnings) if warnings else outcome
++            else:
++                delivered += 1
++        if not delivered:
++            return _error("Signal: " + ("; ".join(warnings) or "no text or attachments to send"))
+         # Result-safe chat identifier for tool transcripts/log consumers.
+         return _success("signal", "group:***" if str(chat_id).startswith("group:") else chat_id, warnings)
+     except Exception as e:
+@@ -122,6 +123,7 @@ async def _send_signal(extra, chat_id, message, media_files=None):
+
+
+ async def standalone_send(pconfig, chat_id, message, *, thread_id=None, media_files=None, force_document=False):
+-    """``standalone_sender_fn``: attachments ride the JSON-RPC ``attachments`` param (thread_id and
+-    force_document have no Signal equivalent)."""
++    """Send explicit voice notes unless the caller requests documents."""
++    if force_document and media_files:
++        media_files = [(path, False) for path, _ in media_files]
+     return await _send_signal(getattr(pconfig, "extra", None) or {}, chat_id, message, media_files=media_files)
