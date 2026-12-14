@@ -416,6 +416,11 @@ separately from browser containment, and `make onion-test` runs offline with
 `DisableNetwork=1`. Live public ingress, provider attestation, funded treasury
 actions, and AMD64 runtimes are outside this table.
 
+The connector checks in `tests/hermes_build.py` cover structured TTS errors,
+Slack and Mattermost uploads, and SimpleX file exchange with simulated
+transports on Docker Desktop ARM64. Live providers and messengers, native
+Linux Docker, and rootless Podman remain unverified for these cases.
+
 ## Onion ingress qualification
 
 - **`make onion-test`:** Runs with `DisableNetwork=1` and a test-only byte

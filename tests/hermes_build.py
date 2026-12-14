@@ -674,6 +674,12 @@ asyncio.run(check_signal_data_uri())
     if result.returncode:
         raise RuntimeError(result.stderr)
     print('PASS: TTS format fallback, connector audio, and Google Chat upload types')
+    result = run('run', '--rm', '--network', 'none', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',
+                 '--tmpfs', '/mnt/simplex-files', '--entrypoint', PYTHON, IMAGE,
+                 '-c', (ROOT / 'tests/hermes_attachments.py').read_text(), check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
+    print('PASS: Slack and Mattermost audio uploads and SimpleX file transfers')
     print('PASS: native dispatch/version, selected rebuilt renderer, strict modes and profile-override resistance')
 
 

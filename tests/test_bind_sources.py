@@ -22,6 +22,21 @@ class BindSourceTests(unittest.TestCase):
             deployment.check_bind_sources(command or ['compose'], arguments)
             return render
 
+    def test_simplex_requires_a_dedicated_directory_only_when_launching_hermes(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(deployment, 'ROOT', Path(folder).resolve()):
+            shared = deployment.ROOT / 'data/simplex-files'
+            shared.parent.mkdir()
+            services = {'hermes': {'volumes': [mount(shared, '/mnt/simplex-files')]}, 'executor': {}}
+            self.check(services, ['up', '--no-deps', 'executor'])
+            with self.assertRaisesRegex(RuntimeError, 'SIMPLEX_FILES_ENABLED'):
+                self.check(services, ['up', 'hermes'])
+            shared.symlink_to(shared.parent)
+            with self.assertRaisesRegex(RuntimeError, 'without symlinks'):
+                self.check(services, ['up', 'hermes'])
+            shared.unlink()
+            shared.mkdir()
+            self.check(services, ['up', 'hermes'])
+
     def test_existing_source_and_no_deps_scope(self):
         with tempfile.TemporaryDirectory() as folder:
             missing = Path(folder) / 'absent'

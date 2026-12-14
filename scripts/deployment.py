@@ -422,6 +422,8 @@ def settings(extra=(), options=(), *, allow_unused_teep=False, env=None):
 
 
 def compose(config, all_ingress=False, extra=()):
+    if config.simplex_files:
+        extra = ('compose.simplex.yaml', *extra)
     return [*compose_base(), *compose_files(config.funnel or all_ingress, extra)]
 
 
@@ -762,6 +764,11 @@ def inspect_launch(command, launch, *, dry_run=False, require_offline=False):
             source = mount.get('source')
             if source and not (run_target and destination in overrides):
                 source = source.replace('$$', '$')
+            if name == 'hermes' and destination == '/mnt/simplex-files':
+                folder = ROOT / 'data/simplex-files'
+                if source != str(folder) or not folder.is_dir() or folder.resolve() != folder:
+                    raise RuntimeError('Create data/simplex-files as a dedicated directory without symlinks '
+                                       'or set SIMPLEX_FILES_ENABLED=false.')
             if not source or not Path(source).exists():
                 raise RuntimeError(f'Required bind source missing for service {name}: {source}. '
                                    'Restore the source or run its documented initialization before launching.')

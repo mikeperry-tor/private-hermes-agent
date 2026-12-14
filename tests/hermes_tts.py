@@ -82,6 +82,9 @@ with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=respond), \
 
     for rejection in ((500, 'Opus encoding failed'),
                       (500, 'Sample rate 44100 Hz is not supported'),
+                      (400, {'error': {'code': 'unsupported_response_format', 'message': 'Invalid format'}}),
+                      (422, {'errors': {'response_format': ['Unsupported value']}}),
+                      (422, {'errors': [{'loc': ['body', 'response_format'], 'msg': 'unsupported'}]}),
                       (400, {'error': {'message': 'Unsupported response_format'}}),
                       (422, {'detail': [{'loc': ['body', 'response_format'], 'msg': 'unsupported'}]})):
         synthesize('signal', rejection)

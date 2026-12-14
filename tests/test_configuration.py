@@ -22,6 +22,27 @@ class OperatorConfigurationTests(unittest.TestCase):
         env.update(overrides)
         return env
 
+    def test_simplex_files_mount_is_opt_in_and_limited_to_hermes(self):
+        import deployment
+        from unittest.mock import patch
+
+        options = ['--env-file', '/dev/null']
+        for enabled in ('true', 'false'):
+            config, prefix = deployment.settings(options=options, env={'SIMPLEX_FILES_ENABLED': enabled})
+            for engine in ('docker', 'podman'):
+                with patch.object(deployment, 'engine', return_value=engine):
+                    files = deployment.compose(config)[len(deployment.compose_base()):]
+                result = subprocess.run([*prefix, *compose_base(), *files, *options, 'config', '--format', 'json'],
+                                        cwd=ROOT, text=True, capture_output=True, check=True)
+                services = json.loads(result.stdout)['services']
+                mounts = [(name, m['source'], m['bind']['create_host_path'])
+                          for name, svc in services.items() for m in svc.get('volumes', [])
+                          if m['target'] == '/mnt/simplex-files']
+                expected = [('hermes', str(ROOT / 'data/simplex-files'), False)]
+                self.assertEqual(mounts, expected if enabled == 'true' else [])
+        with self.assertRaisesRegex(ValueError, 'SIMPLEX_FILES_ENABLED'):
+            deployment.settings(options=options, env={'SIMPLEX_FILES_ENABLED': 'invalid'})
+
     def test_computer_use_selects_one_executor_and_scoped_syscall_policy(self):
         models = {}
         for enabled in ('false', 'true'):

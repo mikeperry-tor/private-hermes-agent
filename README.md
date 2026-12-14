@@ -420,8 +420,9 @@ persistent Hermes plugins. See
 [updates, plugins, and privacy defaults](docs/updates-and-plugins.md) for
 applying plugin updates and understanding plugin authority.
 
-Back up any host directories listed in `CODE_EXECUTOR_BIND_MOUNTS` separately,
-and copy backup archives off-machine for disaster recovery; see
+Back up any directories listed in `CODE_EXECUTOR_BIND_MOUNTS` and the optional
+SimpleX transfer directory separately. Copy archives off-machine for disaster
+recovery. See
 [backup scope](docs/configuration.md#backup-scope).
 
 ## Service hardening

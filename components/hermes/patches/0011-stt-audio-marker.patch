@@ -90,19 +90,30 @@ index 2d07f0aef6..b8ab4ebb37 100644
 
 
 diff --git a/gateway/run_inbound_transcription.py b/gateway/run_inbound_transcription.py
-index f8c8b338b4..2150d92516 100644
+index f8c8b338b4..30e7ba5470 100644
 --- a/gateway/run_inbound_transcription.py
 +++ b/gateway/run_inbound_transcription.py
-@@ -152,7 +152,7 @@ class GatewayInboundTranscriptionMixin:
+@@ -152,13 +152,18 @@ class GatewayInboundTranscriptionMixin:
      """STT enrichment and the once-only echo of pending voice transcripts."""
 
      async def _enrich_message_with_transcription(
 -        self, user_text: str, audio_paths: list[str], clip_memo: Optional[dict] = None
-+        self, user_text: str, audio_paths: list[str], clip_memo: Optional[dict] = None, *, source=None
++        self, user_text: str, audio_paths: list[str], clip_memo: Optional[dict] = None, *, source=None, event=None
      ) -> tuple[str, list[str]]:
          """Transcribe voice clips with the configured STT provider and prepend the transcripts →
          ``(enriched_text, successful_transcripts)``; the transcripts (input order; empty if every clip
-@@ -177,6 +177,8 @@ class GatewayInboundTranscriptionMixin:
+         failed or STT is disabled) let callers echo them back before the agent loop. ``clip_memo``
+         (path → ``_transcribe_one_clip`` result) skips clips an earlier pass already transcribed."""
+         from gateway.run import _probe_audio_duration
++        # Keep upload paths even when STT deduplicates identical bytes from a voice note.
++        uploads = dict.fromkeys(
++            path for path, mime in zip(getattr(event, "media_urls", ()) or (), getattr(event, "media_types", ()) or ())
++            if path in audio_paths and (mime or "").endswith("; disposition=attachment")
++        )
+         audio_paths = await asyncio.to_thread(_dedupe_audio_paths, audio_paths)
+         if not stt_enabled_for_turn(self):
+             notes = []
+@@ -177,6 +182,8 @@ class GatewayInboundTranscriptionMixin:
              logger.error("Transcription module unavailable: %s", e)
              return self._prepend_media_prefix("[voice message could not be transcribed]", user_text), []
 
@@ -111,32 +122,40 @@ index f8c8b338b4..2150d92516 100644
          enriched_parts = []
          successful_transcripts: list[str] = []
          for path in audio_paths:
-@@ -196,6 +198,8 @@ class GatewayInboundTranscriptionMixin:
+@@ -196,11 +203,16 @@ class GatewayInboundTranscriptionMixin:
                          clip_memo[path] = (transcript, note)
                  if transcript is not None:
                      successful_transcripts.append(transcript)
-+                    if not include_path:
++                    if not include_path and path not in uploads:
 +                        note = f'"{transcript}"'
                  enriched_parts.append(note)
              except Exception as e:
                  logger.error("Transcription error: %s", e)
-@@ -211,7 +215,7 @@ class GatewayInboundTranscriptionMixin:
+                 enriched_parts.append(self._untranscribed_audio_note(path))
+
++        for path in uploads:
++            if path not in audio_paths:
++                enriched_parts.append(f"[User sent audio: {self._agent_audio_path(path)}]")
+         if enriched_parts:
+             user_text = self._prepend_media_prefix("\n\n".join(enriched_parts), user_text)
+         return user_text, successful_transcripts
+@@ -211,7 +223,7 @@ class GatewayInboundTranscriptionMixin:
          handed = await asyncio.to_thread(take_handed_off_clips, event, audio_paths)  # paid when it arrived busy
          shown = {path for path, (_transcript, was_shown) in handed.items() if was_shown}
          clips: dict = {path: (transcript, transcript_note(transcript, path)) for path, (transcript, _s) in handed.items()}
 -        message_text, _ = await self._enrich_message_with_transcription(message_text, audio_paths, clips)
-+        message_text, _ = await self._enrich_message_with_transcription(message_text, audio_paths, clips, source=source)
++        message_text, _ = await self._enrich_message_with_transcription(message_text, audio_paths, clips, source=source, event=event)
          # ``clips`` holds each clip once, in order (enrichment dedupes repeated paths and bytes).
          _successful_transcripts = [transcript for path, (transcript, _note) in clips.items()
                                     if transcript is not None and path not in shown]
-@@ -263,14 +267,17 @@ class GatewayInboundTranscriptionMixin:
+@@ -263,14 +275,17 @@ class GatewayInboundTranscriptionMixin:
              handed = await asyncio.to_thread(take_handed_off_clips, event, audio_paths)
              clip_memo = {path: (tx, transcript_note(tx, path)) for path, (tx, _shown) in handed.items()}
              event._gateway_pending_stt_clips = clip_memo
 -        enriched_text, successful_transcripts = await self._enrich_message_with_transcription(text, audio_paths, clip_memo)
 +        source = getattr(event, "source", None)
 +        enriched_text, successful_transcripts = await self._enrich_message_with_transcription(
-+            text, audio_paths, clip_memo, source=source,
++            text, audio_paths, clip_memo, source=source, event=event,
 +        )
          # A voice note merged in during the await dropped a cache that did not exist yet; re-run on
          # the merged media rather than publish a transcript that silently omits the new note.
@@ -145,7 +164,7 @@ index f8c8b338b4..2150d92516 100644
              text = user_text if user_text is not None else (getattr(event, "text", "") or "")
              enriched_text, successful_transcripts = await self._enrich_message_with_transcription(
 -                text, audio_paths, clip_memo,
-+                text, audio_paths, clip_memo, source=source,
++                text, audio_paths, clip_memo, source=source, event=event,
              )
          event._gateway_pending_stt_text = enriched_text
          event._gateway_pending_stt_transcripts = list(successful_transcripts)
@@ -175,3 +194,30 @@ index c99c90ced0..b1760ac62b 100644
      "dashboard.sessions": "hermes_cli/web_server_session_relay.py sessions_mode() (legacy|gateway; unset = gateway, legacy on Hermes Cloud)",
      "terminal.ssh_config": "terminal_backends/backends.py _ssh_config_from_config() (OpenSSH -F file for terminal.backend: ssh)",
  }
+diff --git a/plugins/platforms/mattermost/adapter.py b/plugins/platforms/mattermost/adapter.py
+index e866cc6e28..b49caccec4 100644
+--- a/plugins/platforms/mattermost/adapter.py
++++ b/plugins/platforms/mattermost/adapter.py
+@@ -599,7 +599,8 @@ class MattermostAdapter(BasePlatformAdapter):
+                             await cache_fns[prefix](file_data, Path(fname).suffix or _INBOUND_CACHE_EXT[prefix]))
+                     else:
+                         media_urls.append(await cache_document_from_bytes_async(file_data, fname))
+-                    media_types.append(mime)
++                    # Mattermost exposes audio as file uploads without a voice-note flag.
++                    media_types.append(mime + "; disposition=attachment" if prefix == "audio/" else mime)
+             except Exception as exc:
+                 logger.warning("Mattermost: error downloading file %s: %s", fid, exc)
+         return media_urls, media_types
+diff --git a/plugins/platforms/slack/adapter.py b/plugins/platforms/slack/adapter.py
+index ac93f45d3f..12f9008371 100644
+--- a/plugins/platforms/slack/adapter.py
++++ b/plugins/platforms/slack/adapter.py
+@@ -4903,6 +4903,8 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
+             ext = _resolve_slack_audio_ext(f, mimetype)
+             cached = await self._download_slack_file(url, ext, audio=True, team_id=team_id)
+             if kind == "audio":
++                if not _is_slack_voice_clip(f):
++                    mimetype += "; disposition=attachment"
+                 return cached, mimetype, ""
+             # Voice clips are audio-only MP4 Slack may label video/mp4; cache
+             # as audio/* so the gateway routes to STT, not video understanding.

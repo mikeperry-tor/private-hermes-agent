@@ -136,7 +136,8 @@ Update this table in place as each phase and branch completes.
   - `components/hermes/patches/0011-stt-audio-marker.patch` (adds
     `stt.include_audio_path` with the `HERMES_STT_INCLUDE_AUDIO_PATH`
     environment fallback to omit the trailing `[User sent audio: <path>]` line
-    after successful STT; Private Hermes defaults
+    after successful voice transcription. Slack and Mattermost audio uploads
+    retain their paths. Private Hermes defaults
     `HERMES_STT_INCLUDE_AUDIO_PATH=false` in `compose.yaml` while keeping
     upstream's default `true`).
   - `components/hermes/patches/0012-signal-attachment-data-uri.patch` (encodes
@@ -144,10 +145,12 @@ Update this table in place as each phase and branch completes.
     inline `data:<mime>;filename=<name>;base64,<data>` URIs so a containerized
     Hermes gateway works with a host or remote `signal-cli` HTTP daemon).
   - `components/hermes/patches/0013-tts-opus-fallback.patch` (switches to MP3
-    on OpenAI-compatible Opus encoder and sample rate errors before the SDK
+    on OpenAI-compatible format, Opus encoder, and sample rate errors before the SDK
     retries, then uses Hermes's local Ogg/Opus conversion).
   - `components/hermes/patches/0014-google-chat-audio-mime.patch` (sets the
     Google Chat audio upload type from the file extension).
+  - `components/hermes/patches/0015-simplex-transfers.patch` (shares files
+    with a separate SimpleX daemon through an opt-in directory).
   Promote these to later wave branches on the next release upgrade or drop them
   if upstream adopts equivalent changes.
 

@@ -37,6 +37,7 @@ class Settings:
     executor_bind_mounts: str = ''
     project_name: str = DEFAULT_PROJECT_NAME
     network_prefix: str = DEFAULT_NETWORK_PREFIX
+    simplex_files: bool = False
 
     @classmethod
     def read(cls, values):
@@ -75,7 +76,8 @@ class Settings:
             raise ValueError('TAILSCALE_FUNNEL_PORT must be 443, 8443 or 10000')
         teep = boolean(values.get('teep_enabled', 'true'), 'TEEP_ENABLED')
         return cls(onion, funnel, bind, local_port, username, host, public_port, node, external_content,
-                   teep, values.get('code_executor_bind_mounts', ''), project_name, network_prefix)
+                   teep, values.get('code_executor_bind_mounts', ''), project_name, network_prefix,
+                   boolean(values.get('simplex_files_enabled', 'false'), 'SIMPLEX_FILES_ENABLED'))
 
 
 def authorities(host, port_number, default_port):
