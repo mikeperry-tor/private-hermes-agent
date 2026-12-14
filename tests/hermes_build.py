@@ -666,6 +666,52 @@ async def check_signal_data_uri():
             assert first == retry and retry['voiceNote'] is True
 
 asyncio.run(check_signal_data_uri())
+
+# 5. OpenAI-compatible TTS falls back from opus to mp3 on HTTP 500 Opus sample-rate errors.
+from speech.synthesis.openai_compatible import (
+    _is_response_format_rejection, _openai_speech_create_with_format_fallback,
+)
+
+class _StatusErr(Exception):
+    def __init__(self, status_code, message):
+        super().__init__(message)
+        self.status_code = status_code
+
+assert _is_response_format_rejection(
+    _StatusErr(500, 'Error : Opus only supports sample rates of 8000, 12000, 16000, 24000, and 48000.')
+)
+assert not _is_response_format_rejection(_StatusErr(500, 'internal database error'))
+assert not _is_response_format_rejection(_StatusErr(422, 'bad voice id'))
+
+calls = []
+class _FakeSpeech:
+    def create(self, **kwargs):
+        calls.append(kwargs)
+        if kwargs.get('response_format') == 'opus':
+            raise _StatusErr(500, 'Opus only supports sample rates of 8000, 12000, 16000, 24000, and 48000.')
+        return 'mp3-stream'
+_fake_client = SimpleNamespace(audio=SimpleNamespace(speech=_FakeSpeech()))
+assert _openai_speech_create_with_format_fallback(
+    _fake_client, {'model': 'tts-1', 'voice': 'alloy', 'input': 'hi', 'response_format': 'opus'}
+) == 'mp3-stream'
+assert [c['response_format'] for c in calls] == ['opus', 'mp3'], calls
+
+# Unrelated 500 errors still propagate without retry.
+calls.clear()
+class _Fake500Speech:
+    def create(self, **kwargs):
+        calls.append(kwargs)
+        raise _StatusErr(500, 'upstream timeout')
+_fail_client = SimpleNamespace(audio=SimpleNamespace(speech=_Fake500Speech()))
+try:
+    _openai_speech_create_with_format_fallback(
+        _fail_client, {'model': 'tts-1', 'voice': 'alloy', 'input': 'hi', 'response_format': 'opus'}
+    )
+except _StatusErr:
+    pass
+else:
+    raise AssertionError('Expected unrelated HTTP 500 to propagate')
+assert len(calls) == 1, calls
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)

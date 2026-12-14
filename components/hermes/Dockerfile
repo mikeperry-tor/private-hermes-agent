@@ -42,6 +42,7 @@ COPY --from=webapp-build /opt/hermes/plugins/kanban/ /opt/hermes/plugins/kanban/
 COPY --from=webapp-build /opt/hermes/plugins/platforms/signal/ /opt/hermes/plugins/platforms/signal/
 COPY --from=webapp-build /opt/hermes/session_rules/ /opt/hermes/session_rules/
 COPY --from=webapp-build /opt/hermes/skills/ /opt/hermes/skills/
+COPY --from=webapp-build /opt/hermes/speech/ /opt/hermes/speech/
 COPY --from=webapp-build /opt/hermes/terminal_backends/ /opt/hermes/terminal_backends/
 COPY --from=webapp-build /opt/hermes/tools/ /opt/hermes/tools/
 COPY --from=webapp-build /opt/hermes/tui_gateway/ /opt/hermes/tui_gateway/

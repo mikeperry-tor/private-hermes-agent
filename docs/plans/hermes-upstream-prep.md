@@ -143,6 +143,10 @@ Update this table in place as each phase and branch completes.
     outbound Signal attachments, including `/voice on` auto-TTS audio clips, as
     inline `data:<mime>;filename=<name>;base64,<data>` URIs so a containerized
     Hermes gateway works with a host or remote `signal-cli` HTTP daemon).
+  - `components/hermes/patches/0013-tts-opus-fallback.patch` (extends OpenAI-
+    compatible TTS format fallback so HTTP 500 Opus encoding errors retry once
+    as `mp3` before local `.ogg` transcoding while unrelated 5xx errors still
+    propagate).
   Promote these to later wave branches on the next release upgrade or drop them
   if upstream adopts equivalent changes.
 
