@@ -1,0 +1,132 @@
+"""Offline audio delivery checks run by hermes_build.py inside the packaged image."""
+import asyncio
+import json
+from pathlib import Path
+import subprocess
+from unittest.mock import AsyncMock, Mock, patch
+
+import httpx
+import openai
+
+from gateway.platforms.base import build_auto_tts_output_path
+from plugins.platforms.google_chat import adapter as chat
+from speech.synthesis import openai_compatible as speech
+from tools import tts_tool
+
+
+def audio_bytes(rate, codec, container):
+    return subprocess.check_output([
+        'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'sine=sample_rate={rate}:duration=0.25',
+        '-c:a', codec, '-f', container, 'pipe:1',
+    ])
+
+
+def probe(path):
+    return subprocess.check_output([
+        'ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name,sample_rate',
+        '-of', 'csv=p=0', path,
+    ], text=True).strip()
+
+
+mp3 = audio_bytes(22050, 'libmp3lame', 'mp3')
+opus = audio_bytes(48000, 'libopus', 'ogg')
+rate_error = (500, {'error': {'message': 'Opus only supports sample rates of 8000, 12000, 16000, 24000, and 48000.'}})
+calls = []
+
+
+def respond(request):
+    fmt = json.loads(request.content)['response_format']
+    calls.append((fmt, request.headers['x-idempotency-key']))
+    if len(calls) <= len(errors):
+        status, body = errors[len(calls) - 1]
+        if isinstance(body, str):
+            return httpx.Response(status, text=body)
+        return httpx.Response(status, json=body)
+    return httpx.Response(200, content=opus if fmt == 'opus' else mp3)
+
+
+def synthesize(platform, *failures):
+    global errors
+    errors = failures
+    calls.clear()
+    result = json.loads(tts_tool._text_to_speech_single(
+        'test', build_auto_tts_output_path(platform), provider='openai', tts_config={},
+        command_provider_config=None, want_opus=tts_tool.wants_opus_voice(platform), instructions=None,
+    ))
+    assert result.get('success'), result
+    return result['file_path']
+
+
+def formats():
+    return [fmt for fmt, key in calls]
+
+
+# Intercept HTTP below the SDK so the tests exercise its retry policy and response hooks.
+with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=respond), \
+     patch.object(speech, '_resolve_openai_audio_client_config', return_value=('test', 'https://mock.invalid/v1', False)), \
+     patch('time.sleep'):
+    assert probe(synthesize('signal')) == 'opus,48000' and formats() == ['opus']
+    for platform in ('telegram', 'matrix', 'whatsapp', 'signal'):
+        ogg_path = synthesize(platform, rate_error)
+        assert formats() == ['opus', 'mp3'] and calls[0][1] != calls[1][1], (platform, calls)
+        assert probe(ogg_path) == 'opus,48000', platform
+
+    with patch('gateway.platform_registry.registered_trait', return_value=True):
+        synthesize('custom', (500, {'detail': 'Unsupported sample rate: 22050 Hz'}))
+        assert formats() == ['opus', 'mp3'], calls
+
+    for platform in ('bluebubbles', 'buzz', 'discord', 'line', 'mattermost', 'photon', 'relay',
+                     'simplex', 'slack', 'teams', 'whatsapp_cloud', 'google_chat'):
+        mp3_path = synthesize(platform)
+        assert formats() == ['mp3'] and probe(mp3_path) == 'mp3,22050', (platform, calls)
+
+    for rejection in ((500, 'Opus encoding failed'),
+                      (500, 'Sample rate 44100 Hz is not supported'),
+                      (400, {'error': {'message': 'Unsupported response_format'}}),
+                      (422, {'detail': [{'loc': ['body', 'response_format'], 'msg': 'unsupported'}]})):
+        synthesize('signal', rejection)
+        assert formats() == ['opus', 'mp3'], calls
+
+    transient = (500, {'error': {'message': 'Worker offline for model opus-reader'}})
+    synthesize('signal', transient, transient)
+    assert formats() == ['opus'] * 3, calls
+    synthesize('signal', rate_error, rate_error)
+    assert formats() == ['opus', 'mp3', 'mp3'], calls
+    synthesize('slack', rate_error)
+    assert formats() == ['mp3', 'mp3'], calls
+
+    for status, body in ((422, {'detail': 'Invalid voice OpusReader'}),
+                         (400, {'message': 'Invalid voice', 'input': {'response_format': 'opus'}}),
+                         (500, {'message': 'timeout', 'input': 'Unsupported sample rate: 22050 Hz'})):
+        calls.clear()
+        errors = [(status, body)] * 3
+        try:
+            speech._generate_openai_tts('test', ogg_path, {})
+        except openai.APIStatusError as exc:
+            assert exc.status_code == status
+        else:
+            raise AssertionError((status, body, calls))
+        assert formats() == ['opus'] * (3 if status == 500 else 1), calls
+
+    with patch('gateway.platforms.base.transcode_to_ogg_opus', return_value=None):
+        renamed = synthesize('signal', rate_error)
+        assert Path(renamed).suffix == '.mp3' and probe(renamed) == 'mp3,22050'
+
+
+async def check_google_chat():
+    adapter = chat.GoogleChatAdapter.__new__(chat.GoogleChatAdapter)
+    adapter._last_sender_by_chat = {}
+    adapter._last_inbound_thread = {}
+    api = Mock()
+    api.media().upload().execute.return_value = {'attachmentDataRef': {'attachmentUploadToken': 'test'}}
+    api.spaces().messages().create().execute.return_value = {'name': 'test'}
+    adapter._acquire_user_chat_api = AsyncMock(return_value=(api, 'test'))
+    adapter._consume_typing_card_with_text = AsyncMock()
+    for path, mime in ((mp3_path, 'audio/mpeg'), (ogg_path, 'audio/ogg')):
+        with patch.object(chat, 'MediaFileUpload') as upload:
+            result = await adapter.play_tts('spaces/test', path)
+            assert result.success, result
+            upload.assert_called_once_with(path, mimetype=mime, resumable=False)
+
+
+asyncio.run(check_google_chat())

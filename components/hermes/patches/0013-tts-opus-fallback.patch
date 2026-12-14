@@ -1,39 +1,93 @@
 diff --git a/speech/synthesis/openai_compatible.py b/speech/synthesis/openai_compatible.py
-index a258fc081b..4203710aea 100644
+index a258fc081b..ba3ad38e4b 100644
 --- a/speech/synthesis/openai_compatible.py
 +++ b/speech/synthesis/openai_compatible.py
-@@ -93,21 +93,25 @@ def _openai_extra_body(oai_config: dict[str, Any]) -> dict[str, Any]:
- 
- 
- def _is_response_format_rejection(exc: Exception) -> bool:
+@@ -9,7 +9,9 @@ through :func:`_origin` at call time.
+ from __future__ import annotations
+
+ import logging
++import re
+ import uuid
++from functools import partial
+ from typing import Any, Dict, Optional
+ from urllib.parse import urljoin
+
+@@ -92,22 +94,49 @@ def _openai_extra_body(oai_config: dict[str, Any]) -> dict[str, Any]:
+     return extra_body
+
+
+-def _is_response_format_rejection(exc: Exception) -> bool:
 -    """True when a speech.create() error is a backend rejecting response_format.
-+    """True when a speech.create() error is a backend rejecting response_format or Opus encoding.
- 
-     Several self-hosted OpenAI-compatible speech servers (Speaches/Kokoro,
-     etc.) implement only ``mp3``/``wav``/``flac``/``pcm`` and 4xx a request for
-     ``response_format="opus"`` outright — ``{"type": "literal_error", "loc":
+-
+-    Several self-hosted OpenAI-compatible speech servers (Speaches/Kokoro,
+-    etc.) implement only ``mp3``/``wav``/``flac``/``pcm`` and 4xx a request for
+-    ``response_format="opus"`` outright — ``{"type": "literal_error", "loc":
 -    ["body", "response_format"], ...}`` with HTTP 400/422 — before any audio
 -    bytes exist. The post-synthesis ``_repair_ogg_container`` hook only helps
 -    backends that *ignore* the parameter and write playable bytes; a rejection
 -    never reaches it. This predicate is intentionally narrow so unrelated
 -    4xx errors still propagate.
-+    ["body", "response_format"], ...}`` with HTTP 400/422 — or fail with HTTP
-+    500 when encoding Opus from an unsupported model sample rate (for example,
-+    22050 Hz in libsndfile). The post-synthesis ``_repair_ogg_container`` hook
-+    only helps backends that *ignore* the parameter and write playable bytes; a
-+    rejection or encoder failure never reaches it. This predicate stays narrow
-+    so unrelated 4xx and 5xx errors still propagate.
-     """
-     status = getattr(exc, "status_code", None)
+-    """
+-    status = getattr(exc, "status_code", None)
 -    if status not in (400, 422):
--        return False
++def _opus_rejection(status, body) -> bool:
++    """Match format validation and encoder errors without searching echoed request fields."""
++    if status not in (400, 422, 500):
++        return False
++    if isinstance(body, dict):
++        loc = body.get("loc")
++        if status != 500 and (body.get("param") == "response_format" or
++                              (isinstance(loc, list) and "response_format" in loc)):
++            return True
++        return any(_opus_rejection(status, body.get(key)) for key in ("error", "detail", "message", "msg"))
++    if isinstance(body, list):
++        return any(_opus_rejection(status, item) for item in body)
++    if not isinstance(body, str):
+         return False
 -    return "response_format" in str(exc)
-+    message = str(exc)
-+    if status in (400, 422):
-+        return "response_format" in message or "opus" in message.lower()
-+    if status == 500:
-+        return "opus" in message.lower()
-+    return False
- 
- 
++    if status != 500 and "response_format" in body:
++        return True
++    return bool(re.search(
++        r"\b(?:opus only supports sample rates?|unsupported sample[ _-]?rate|"
++        r"sample[ _-]?rate(?: of)?(?: \d+(?: hz)?)? (?:is )?(?:unsupported|not supported)|"
++        r"unsupported (?:audio )?(?:format|codec):? [\'\"]?opus|opus (?:format|codec) (?:is )?not supported|"
++        r"opus (?:encoding|encoder) (?:failed|error)|failed to encode (?:as |to )?opus)\b",
++        body, re.IGNORECASE,
++    ))
++
++
++def _is_response_format_rejection(exc: Exception) -> bool:
++    return _opus_rejection(getattr(exc, "status_code", None), getattr(exc, "body", None) or str(exc))
++
++
++def _stop_opus_retries(opus_key, response) -> None:
++    """Tell the OpenAI SDK to surface deterministic Opus failures before it retries."""
++    if response.status_code not in (400, 422, 500):
++        return
++    # The MP3 request uses the same client with a fresh key.
++    if response.request.headers.get("x-idempotency-key") != opus_key:
++        return
++    response.read()
++    try:
++        body = response.json()
++    except ValueError:
++        body = response.text
++    if _opus_rejection(response.status_code, body):
++        response.headers["x-should-retry"] = "false"
+
+
  def _openai_speech_create_with_format_fallback(client, create_kwargs: dict[str, Any]):
+@@ -186,7 +215,12 @@ def _generate_openai_tts(
+         create_kwargs["instructions"] = instructions
+     if extra_body := _openai_extra_body(oai_config):
+         create_kwargs["extra_body"] = extra_body
+-    client = _origin()._import_openai_client()(api_key=api_key, base_url=base_url)
++    options = {}
++    if create_kwargs["response_format"] == "opus":
++        from openai import DefaultHttpxClient
++        hook = partial(_stop_opus_retries, create_kwargs["extra_headers"]["x-idempotency-key"])
++        options["http_client"] = DefaultHttpxClient(event_hooks={"response": [hook]})
++    client = _origin()._import_openai_client()(api_key=api_key, base_url=base_url, **options)
+     try:
+         _openai_speech_create_with_format_fallback(client, create_kwargs).stream_to_file(output_path)
+         return output_path
