@@ -141,10 +141,9 @@ Update this table in place as each phase and branch completes.
     `HERMES_STT_INCLUDE_AUDIO_PATH=false` in `compose.yaml` while keeping
     upstream's default `true`).
   - `components/hermes/patches/0012-signal-attachment-data-uri.patch` (encodes
-    outbound Signal attachments as inline data URIs, removes `signal` from
-    `OPUS_VOICE_PLATFORMS`, and transcodes Signal voice notes to AAC in M4A
-    without a filename so `/voice on` auto-TTS works on Signal iOS as well as
-    Android and Desktop).
+    outbound Signal attachments as inline data URIs and converts voice notes
+    from both `text_to_speech` and `/voice on` to AAC in M4A without a filename
+    for Signal iOS).
   - `components/hermes/patches/0013-tts-opus-fallback.patch` (switches to MP3
     on OpenAI-compatible format, Opus encoder, and sample rate errors before the SDK
     retries, then uses Hermes's local Ogg/Opus conversion).

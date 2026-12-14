@@ -12,8 +12,8 @@ index 2206f94ae6..5924b08a9c 100644
  import shutil
 @@ -96,6 +97,115 @@ def _ext_to_mime(ext: str) -> str:
      return mime_for_ext(ext, fallback="application/octet-stream")
- 
- 
+
+
 +def _transcode_voice_note_to_m4a(src_path: Path) -> Optional[bytes]:
 +    """Transcode an audio file to AAC-LC in M4A for Signal iOS/Android/Desktop voice notes.
 +    Returns M4A bytes, or ``None`` if ffmpeg is unavailable or fails."""
@@ -157,7 +157,7 @@ index 2206f94ae6..5924b08a9c 100644
 @@ -885,15 +1001,26 @@ class SignalAdapter(BasePlatformAdapter):
                  "oversize": f"Image too large ({detail} bytes)"}[reason])
          return await self._send_file(chat_id, file_path, caption, "RPC send with attachment failed")
- 
+
 -    async def _send_file(self, chat_id: str, file_path: str, caption: Optional[str], fail_error: str) -> SendResult:
 -        """Send one local file as a Signal attachment via the ``send`` RPC."""
 +    async def _send_file(self, chat_id: str, file_path: str, caption: Optional[str], fail_error: str,
@@ -177,7 +177,7 @@ index 2206f94ae6..5924b08a9c 100644
 +            params["voiceNote"] = True
          _, err = await self._rpc_send(params, fail_error)
          return err or SendResult(success=True)
- 
+
      async def _send_attachment(self, chat_id: str, file_path: str, media_label: str,
 -                               caption: Optional[str] = None) -> SendResult:
 +                               caption: Optional[str] = None, *, filename: Optional[str] = None,
@@ -192,22 +192,22 @@ index 2206f94ae6..5924b08a9c 100644
 -        return await self._send_file(chat_id, file_path, caption, f"RPC send {media_label.lower()} failed")
 +        return await self._send_file(
 +            chat_id, file_path, caption, f"RPC send {media_label.lower()} failed", filename=filename, voice_note=voice_note)
- 
+
      async def send_document(self, chat_id, file_path, caption=None, filename=None, **kwargs) -> SendResult:
 -        return await self._send_attachment(chat_id, file_path, "File", caption)
 +        return await self._send_attachment(chat_id, file_path, "File", caption, filename=filename)
- 
+
      async def send_image_file(self, chat_id, image_path, caption=None, reply_to=None, **kwargs) -> SendResult:
          """Native Signal attachment for the gateway MEDIA: delivery path."""
          return await self._send_attachment(chat_id, image_path, "Image", caption)
- 
+
 -    async def send_voice(self, chat_id, audio_path, caption=None, reply_to=None, **kwargs) -> SendResult:
 -        """Audio attachment — Signal has no distinct voice-message API."""
 -        return await self._send_attachment(chat_id, audio_path, "Audio", caption)
 +    async def send_voice(self, chat_id, audio_path, caption=None, reply_to=None, *, is_voice=True, **kwargs) -> SendResult:
 +        """Auto-TTS omits is_voice. Media delivery passes False for regular audio files."""
 +        return await self._send_attachment(chat_id, audio_path, "Audio", caption, voice_note=is_voice)
- 
+
      async def send_video(self, chat_id, video_path, caption=None, reply_to=None, **kwargs) -> SendResult:
          return await self._send_attachment(chat_id, video_path, "Video", caption)
 diff --git a/plugins/platforms/signal/register.py b/plugins/platforms/signal/register.py
@@ -230,12 +230,12 @@ index b17ddcfe53..1655b4478c 100644
 @@ -2,11 +2,12 @@
  signal-cli JSON-RPC with Signal formatting, attachment batching and the process-wide rate-limit
  scheduler shared with the gateway adapter. Wired as the plugin's ``standalone_sender_fn``."""
- 
+
 +import asyncio
  import logging
 -import os
  import time
- 
+
  from plugins.platforms.signal import signal_rate_limit as rl
 +from plugins.platforms.signal.adapter import _attachment_batches, _encode_batch
  from plugins.platforms.signal.signal_format import markdown_to_signal
@@ -261,7 +261,7 @@ index b17ddcfe53..1655b4478c 100644
 +        plain_text, text_styles = markdown_to_signal(message)
 +        n_batches = len(batches) or 1
          recipient = {"groupId": chat_id[6:]} if chat_id.startswith("group:") else {"recipient": [chat_id]}
- 
+
 -        async def _rpc_send(text, *, id_prefix, timeout, attachments=None, styled=False):
 +        async def _rpc_send(text, *, id_prefix, timeout, attachments=None, styled=False, voice=False):
              params = {"account": account, "message": text, **recipient}
@@ -276,7 +276,7 @@ index b17ddcfe53..1655b4478c 100644
                         "id": f"{id_prefix}_{int(time.time() * 1000)}"}
              async with httpx.AsyncClient(timeout=timeout) as client:
 @@ -86,35 +82,41 @@ async def _send_signal(extra, chat_id, message, media_files=None):
- 
+
          async def _post(batch_attachments, batch_message):
              resp = await _rpc_send(batch_message, id_prefix="send", attachments=batch_attachments, styled=True,
 +                                   voice=voice_note,
@@ -333,8 +333,8 @@ index b17ddcfe53..1655b4478c 100644
          return _success("signal", "group:***" if str(chat_id).startswith("group:") else chat_id, warnings)
      except Exception as e:
 @@ -122,6 +124,7 @@ async def _send_signal(extra, chat_id, message, media_files=None):
- 
- 
+
+
  async def standalone_send(pconfig, chat_id, message, *, thread_id=None, media_files=None, force_document=False):
 -    """``standalone_sender_fn``: attachments ride the JSON-RPC ``attachments`` param (thread_id and
 -    force_document have no Signal equivalent)."""
@@ -342,17 +342,3 @@ index b17ddcfe53..1655b4478c 100644
 +    if force_document and media_files:
 +        media_files = [(path, False) for path, _ in media_files]
      return await _send_signal(getattr(pconfig, "extra", None) or {}, chat_id, message, media_files=media_files)
-diff --git a/tools/tts_tool.py b/tools/tts_tool.py
-index e85fe1fe83..ad8e2b6d9d 100644
---- a/tools/tts_tool.py
-+++ b/tools/tts_tool.py
-@@ -140,7 +140,8 @@ def _get_provider(tts_config: dict[str, Any]) -> str:
- 
- 
- # Platforms whose native voice-bubble delivery requires Ogg/Opus (MP3 renders broken there).
--OPUS_VOICE_PLATFORMS = frozenset({"telegram", "matrix", "whatsapp", "signal"})
-+# Signal iOS does not play Ogg/Opus voice memos; Signal uses AAC in M4A instead.
-+OPUS_VOICE_PLATFORMS = frozenset({"telegram", "matrix", "whatsapp"})
- 
- 
- def wants_opus_voice(platform: str) -> bool:

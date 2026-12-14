@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,7 +11,8 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 import openai
 
-from gateway.platforms.base import build_auto_tts_output_path
+from gateway.config import PlatformConfig
+from gateway.platforms.base import BasePlatformAdapter, build_auto_tts_output_path
 from plugins.platforms.google_chat import adapter as chat
 from plugins.platforms.signal import adapter as signal_adapter
 from speech.audio_container import sniff_container
@@ -70,7 +72,7 @@ with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=respond), \
      patch.object(speech, '_resolve_openai_audio_client_config', return_value=('test', 'https://mock.invalid/v1', False)), \
      patch('time.sleep'):
     assert probe(synthesize('telegram')) == 'opus,48000' and formats() == ['opus']
-    for platform in ('telegram', 'matrix', 'whatsapp'):
+    for platform in ('telegram', 'matrix', 'whatsapp', 'signal'):
         ogg_path = synthesize(platform, rate_error)
         assert formats() == ['opus', 'mp3'] and calls[0][1] != calls[1][1], (platform, calls)
         assert probe(ogg_path) == 'opus,48000', platform
@@ -80,20 +82,16 @@ with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=respond), \
         assert formats() == ['opus', 'mp3'], calls
 
     for platform in ('bluebubbles', 'buzz', 'discord', 'line', 'mattermost', 'photon', 'relay',
-                     'signal', 'simplex', 'slack', 'teams', 'whatsapp_cloud', 'google_chat'):
+                     'simplex', 'slack', 'teams', 'whatsapp_cloud', 'google_chat'):
         mp3_path = synthesize(platform)
         assert formats() == ['mp3'] and probe(mp3_path) == 'mp3,22050', (platform, calls)
 
-    # Signal voice notes transcode MP3 and Ogg/Opus to AAC in M4A (audio/mp4, no filename) for iOS.
-    for src_path in (mp3_path, ogg_path):
-        voice_uri = signal_adapter._encode_attachment_data_uri(src_path, voice_note=True)
-        assert voice_uri.startswith('data:audio/mp4;base64,') and 'filename=' not in voice_uri, voice_uri[:80]
-        raw_m4a = base64.b64decode(voice_uri.split(',', 1)[1])
-        assert sniff_container(raw_m4a) == 'm4a', sniff_container(raw_m4a)
-        with tempfile.NamedTemporaryFile(suffix='.m4a') as tmp_m4a:
-            tmp_m4a.write(raw_m4a)
-            tmp_m4a.flush()
-            assert probe(tmp_m4a.name).startswith('aac,'), probe(tmp_m4a.name)
+    with patch.dict(os.environ, HERMES_SESSION_PLATFORM='signal'), \
+         patch.object(tts_tool, '_load_tts_config', return_value={'provider': 'openai'}):
+        speech_result = json.loads(tts_tool.text_to_speech_tool('test'))
+    assert speech_result.get('success'), speech_result
+    media, _ = BasePlatformAdapter.extract_media(speech_result['media_tag'])
+    assert media == [(speech_result['file_path'], True)], media
 
     for rejection in ((500, 'Opus encoding failed'),
                       (500, 'Sample rate 44100 Hz is not supported'),
@@ -131,6 +129,27 @@ with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=respond), \
         assert Path(renamed).suffix == '.mp3' and probe(renamed) == 'mp3,22050'
 
 
+async def check_signal():
+    adapter = signal_adapter.SignalAdapter(PlatformConfig(enabled=True, extra={
+        'http_url': 'http://localhost:8080', 'account': '+15550001111',
+    }))
+    adapter._stop_typing_indicator = AsyncMock()
+    adapter._rpc_send = AsyncMock(return_value=(None, None))
+    for path, is_voice in media + [(mp3_path, True)]:
+        result = await adapter.send_voice('group:test', path, is_voice=is_voice)
+        assert result.success, result
+        params = adapter._rpc_send.await_args.args[0]
+        assert params['voiceNote'] is True
+        voice_uri, = params['attachments']
+        assert voice_uri.startswith('data:audio/mp4;base64,') and 'filename=' not in voice_uri, voice_uri[:80]
+        raw_m4a = base64.b64decode(voice_uri.split(',', 1)[1])
+        assert sniff_container(raw_m4a) == 'm4a', sniff_container(raw_m4a)
+        with tempfile.NamedTemporaryFile(suffix='.m4a') as tmp_m4a:
+            tmp_m4a.write(raw_m4a)
+            tmp_m4a.flush()
+            assert probe(tmp_m4a.name).startswith('aac,'), probe(tmp_m4a.name)
+
+
 async def check_google_chat():
     adapter = chat.GoogleChatAdapter.__new__(chat.GoogleChatAdapter)
     adapter._last_sender_by_chat = {}
@@ -147,4 +166,5 @@ async def check_google_chat():
             upload.assert_called_once_with(path, mimetype=mime, resumable=False)
 
 
+asyncio.run(check_signal())
 asyncio.run(check_google_chat())
