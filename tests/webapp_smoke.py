@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import secrets
-import socket
 import subprocess
 import sys
 import tempfile
@@ -332,6 +331,8 @@ for host,port in (('10.203.85.2',9120),('10.203.85.3',8080),('10.203.85.3',19120
                 smoke.compose('restart', 'hermes')
                 wait_ready()
                 step('READY_OFF', send='restart')
+                # A soft stop waits for the browser's open gateway WebSocket.
+                smoke.compose('stop', '--timeout', '-1', 'webapp-proxy', timeout=15)
                 os.environ['WEBAPP_EXTERNAL_CONTENT'] = 'off'
                 values['external_content'] = 'off'
                 (folder / 'proxy.cfg').write_text(render_proxy(values))
@@ -437,10 +438,7 @@ else: raise AssertionError('Missing authentication provider did not refuse start
             result = smoke.compose('run', '--rm', 'setup', check=False)
             assert result.returncode != 0, 'Invalid credentials were accepted'
             smoke.python('hermes', "from hermes_cli.config import load_config; assert load_config()['webapp']['enabled'] is True")
-            with socket.create_connection(('127.0.0.1', 19120), timeout=3) as idle_client:
-                idle_client.sendall(b'GET /login HTTP/1.1\r\nHost: 127.0.0.1:19120\r\nConnection: keep-alive\r\n\r\n')
-                assert b'200' in idle_client.recv(1024), 'Expected HTTP 200 on keep-alive connection'
-                smoke.compose('stop', '--timeout', '-1', 'webapp-proxy', timeout=15)
+            smoke.compose('stop', 'webapp-proxy')
             try:
                 http('/login')
             except OSError:

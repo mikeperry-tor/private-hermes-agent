@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 from playwright.sync_api import sync_playwright
+from browser_readiness import wait_for_gateway_ready, watch_gateway_ready
 
 password = Path(sys.argv[1]).read_text()
 ORIGIN = 'http://127.0.0.1:19120'
@@ -36,11 +37,14 @@ with sync_playwright() as p:
             page.evaluate("() => { void fetch('/auth/logout', {method:'POST'}); }")
         assert logout.value.status in (200, 204, 302, 303), logout.value.status
         page.goto('about:blank')
+        gateway = watch_gateway_ready(page)
         login()
         assert EXTERNAL in fetch(page,'/api/private-content/policy')['body']['origins']
         assert fetch(page,'/api/private-content/consent',{'origin':EXTERNAL,'remember':False})['status']==200
         assert fetch(page,'/api/private-content/image',{'url':EXTERNAL+'/revoked.png'})['status']==403
         assert fetch(page,'/api/private-content/consent',{'origin':EXTERNAL,'remember':True})['status']==200
+        wait_for_gateway_ready(page, gateway)
+        assert gateway.sockets > gateway.closes, 'Gateway WebSocket closed before proxy shutdown'
         print('READY_OFF',flush=True)
         assert input()=='off'
         # Keep this old ask document alive. Newly forbidden backend operations
