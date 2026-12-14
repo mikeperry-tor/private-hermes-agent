@@ -61,6 +61,7 @@ def main():
         'src/app/capabilities/catalog/catalog-idle-prefetch.test.ts',
         'src/app/capabilities/catalog/private-catalog.test.ts',
         'src/app/settings/private-voice-settings.test.tsx',
+        'src/lib/private-voice.test.ts', 'src/lib/voice-live.routing.test.ts',
         'src/app/redesign/status-roles.test.ts',
         'src/components/assistant-ui/tool/fallback.test.ts')
     print('PASS: full renderer TypeScript check and focused media, preview, and terminal tests')

@@ -2108,12 +2108,12 @@ index 01a9c879fe..e410c303e3 100644
            className={
              stale
 diff --git a/apps/desktop/src/app/settings/config-settings.tsx b/apps/desktop/src/app/settings/config-settings.tsx
-index e1662c0..8c5046e 100644
+index e1662c0..fc7ee35 100644
 --- a/apps/desktop/src/app/settings/config-settings.tsx
 +++ b/apps/desktop/src/app/settings/config-settings.tsx
 @@ -5,11 +5,13 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
  import { type SetURLSearchParams, useSearchParams } from 'react-router'
- 
+
  import { Button } from '@/components/ui/button'
 +import { useExternalPolicy } from '@/components/ui/private-content'
  import { Input } from '@/components/ui/input'
@@ -2125,13 +2125,7 @@ index e1662c0..8c5046e 100644
  import { isSubmitEnter } from '@/lib/ime'
  import { asText } from '@/lib/text'
  import { confirm } from '@/store/confirm'
-@@ -268,15 +270,18 @@ function isUnifiedGlobalModel(
-   return Boolean(redesign && activeSectionId === 'model' && !agentModel && (subpage === 'main' || subpage === undefined))
- }
- 
--function filterConfigVisibleFields(
-+export function filterConfigVisibleFields(
-   activeSectionId: string,
+@@ -273,10 +275,13 @@ function filterConfigVisibleFields(
    fields: [string, ConfigFieldSchema][],
    config: HermesConfigRecord,
    agentModel: boolean | undefined,
@@ -2144,23 +2138,23 @@ index e1662c0..8c5046e 100644
 +    activeSectionId === 'voice'
 +      ? fields.filter(([key]) => voiceFieldVisible(key, config) && (!privateVoiceMode || !key.startsWith('voice.gpt_live.')))
 +      : fields
- 
+
    return voiceFiltered.filter(
      ([key]) =>
 @@ -701,6 +706,9 @@ function ConfigSettingsInner({
        : agentModel || subpage === undefined || configSubpageForField(activeSectionId, key) === subpage
    )
- 
+
 +  const deployment = useExternalPolicy()
 +  const privateVoiceMode = isBrowserHostedDesktop() && deployment?.mode !== 'browser_native'
 +
    const { showModelSettings, showDesktopSettings, showAttachments, portalSafety, showSharedMetrics } =
      useConfigSectionVisibility({ activeSectionId, agentModel, subpage, hasOwner: Boolean(owner) })
- 
+
 @@ -847,7 +855,14 @@ function ConfigSettingsInner({
      )
    }
- 
+
 -  const visibleFields = filterConfigVisibleFields(activeSectionId, fields, config, agentModel, unifiedGlobalModel)
 +  const visibleFields = filterConfigVisibleFields(
 +    activeSectionId,
@@ -2173,34 +2167,28 @@ index e1662c0..8c5046e 100644
    if (portalSafety) {
      return renderPage(
        <PortalSafetySettings
-@@ -895,6 +910,10 @@ function ConfigSettingsInner({
-           descriptionExtra={
-             key === 'memory.provider' && isExternalMemoryProvider(getNested(config, key)) ? (
-               <MemoryConnect profile={scopeProfile} provider={String(getNested(config, key))} />
-+            ) : privateVoiceMode && key === 'voice.voice_chat_mode' ? (
-+              <p className="text-muted-foreground text-xs">
-+                GPT-Live uses direct browser WebRTC and is unavailable in private content modes.
-+              </p>
-             ) : undefined
-           }
-           descriptionOverride={
-@@ -907,7 +926,9 @@ function ConfigSettingsInner({
-           enumOptions={
-             key === 'tts.elevenlabs.voice_id'
-               ? enumOptionsFor(key, getNested(config, key), config, elevenLabsVoiceOptions ?? undefined)
--              : enumOptionsFor(key, getNested(config, key), config)
-+              : privateVoiceMode && key === 'voice.voice_chat_mode'
-+                ? ['chained']
-+                : enumOptionsFor(key, getNested(config, key), config)
-           }
-           labelOverride={compactAgent ? agentRows[key]?.[0] : undefined}
-           onChange={value => updateConfig(setConfigField(config, key, value))}
+@@ -875,7 +890,14 @@ function ConfigSettingsInner({
+
+   const renderField = ([key, field]: [string, ConfigFieldSchema]) => (
+     <div className="scroll-mt-6 rounded-lg" id={`setting-field-${key}`} key={key}>
+-      {key === 'delegation.model' ? (
++      {privateVoiceMode && key === 'voice.voice_chat_mode' ? (
++        <ListRow
++          action={VOICE_MODE_LABELS.chained}
++          data-tour={`field-${key}`}
++          description="GPT-Live uses direct browser WebRTC and is unavailable in private content modes."
++          title={compactAgent ? agentRows[key]?.[0] : 'Voice chat mode'}
++        />
++      ) : key === 'delegation.model' ? (
+         <SubagentModelGate scope={writeScope ?? scopeProfile}>
+           <DelegationRouteRow config={config} onConfigChange={updateConfig} scope={writeScope ?? scopeProfile} />
+         </SubagentModelGate>
 diff --git a/apps/desktop/src/app/settings/private-voice-settings.test.tsx b/apps/desktop/src/app/settings/private-voice-settings.test.tsx
 new file mode 100644
-index 0000000..c8ef1f9
+index 0000000..ab0fb5a
 --- /dev/null
 +++ b/apps/desktop/src/app/settings/private-voice-settings.test.tsx
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,119 @@
 +// @vitest-environment jsdom
 +import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 +import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
@@ -2239,7 +2227,7 @@ index 0000000..c8ef1f9
 +
 +const VOICE_CONFIG = {
 +  voice: {
-+    voice_chat_mode: 'chained',
++    voice_chat_mode: 'gpt-live',
 +    max_recording_seconds: 120,
 +    gpt_live: {
 +      voice: 'marin',
@@ -2300,7 +2288,9 @@ index 0000000..c8ef1f9
 +
 +    const modeRow = document.getElementById('setting-field-voice.voice_chat_mode')
 +    expect(modeRow).not.toBeNull()
-+    expect(within(modeRow!).getByRole('combobox').textContent).toContain('Chained')
++    expect(within(modeRow!).getByText('Chained')).toBeTruthy()
++    expect(modeRow!.querySelector('button, input, [role="combobox"]')).toBeNull()
++    expect(saveHermesConfig).not.toHaveBeenCalled()
 +  })
 +
 +  it('keeps gpt_live fields available in browser_native mode', async () => {
@@ -2310,9 +2300,113 @@ index 0000000..c8ef1f9
 +      expect(document.getElementById('setting-field-voice.gpt_live.voice')).not.toBeNull()
 +    })
 +
++    const modeRow = document.getElementById('setting-field-voice.voice_chat_mode')!
++    expect(within(modeRow).getByRole('combobox').textContent).toMatch(/gpt.live/i)
 +    expect(document.getElementById('setting-field-voice.gpt_live.instructions')).not.toBeNull()
 +    expect(
 +      screen.queryByText('GPT-Live uses direct browser WebRTC and is unavailable in private content modes.')
 +    ).toBeNull()
 +  })
 +})
+diff --git a/apps/desktop/src/lib/private-voice.test.ts b/apps/desktop/src/lib/private-voice.test.ts
+new file mode 100644
+index 0000000..9fe9af3
+--- /dev/null
++++ b/apps/desktop/src/lib/private-voice.test.ts
+@@ -0,0 +1,59 @@
++// @vitest-environment jsdom
++import { afterEach, expect, it, vi } from 'vitest'
++
++const handlers = { onClosed: vi.fn(), onDelegation: vi.fn(), onError: vi.fn() }
++const owner = { connectionId: 'saved-gateway', profile: 'research' }
++
++async function setup(mode: string) {
++  document.documentElement.dataset.hermesDesktopHost = 'browser'
++  const policy = vi.fn(async () => Response.json({ mode, origins: [] }))
++  vi.stubGlobal('fetch', policy)
++  const api = vi.fn(async () => ({ ok: true, available: true, mode: 'gpt-live' }))
++  Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { api } })
++  const { setApiRequestConnection } = await import('@/hermes')
++  setApiRequestConnection(owner.connectionId)
++  const { fetchVoiceLiveStatus, VoiceLiveSession } = await import('./voice-live')
++  const microphone = vi.fn()
++  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: microphone } })
++  const peer = vi.fn(function () { throw new Error('peer constructed') })
++  vi.stubGlobal('RTCPeerConnection', peer)
++  return { api, fetchVoiceLiveStatus, microphone, peer, policy, session: new VoiceLiveSession(handlers, owner) }
++}
++
++afterEach(() => {
++  delete document.documentElement.dataset.hermesDesktopHost
++  Reflect.deleteProperty(window, 'hermesDesktop')
++  Reflect.deleteProperty(navigator, 'mediaDevices')
++  vi.unstubAllGlobals()
++  vi.resetModules()
++})
++
++it.each(['tor_proxied', 'ask', 'off', 'invalid'])('blocks saved gateway voice in %s', async mode => {
++  const { api, fetchVoiceLiveStatus, microphone, peer, session } = await setup(mode)
++  expect(await fetchVoiceLiveStatus()).toBeNull()
++  await expect(session.start([])).rejects.toThrow(/WebRTC/)
++  expect(api).not.toHaveBeenCalled()
++  expect(peer).not.toHaveBeenCalled()
++  expect(microphone).not.toHaveBeenCalled()
++})
++
++it('checks the local deployment again before starting a saved gateway session', async () => {
++  const { api, fetchVoiceLiveStatus, peer, policy, session } = await setup('browser_native')
++  expect(await fetchVoiceLiveStatus()).toMatchObject({ mode: 'gpt-live', available: true })
++  expect(api).toHaveBeenCalledWith(expect.objectContaining({ connectionId: owner.connectionId }))
++  policy.mockResolvedValueOnce(Response.json({ mode: 'off', origins: [] }))
++  await expect(session.start([])).rejects.toThrow(/WebRTC/)
++  policy.mockRejectedValueOnce(new Error('offline'))
++  await expect(session.start([])).rejects.toThrow('offline')
++  expect(peer).not.toHaveBeenCalled()
++  await expect(session.start([])).rejects.toThrow('peer constructed')
++  expect(peer).toHaveBeenCalledTimes(1)
++})
++
++it('does not open a peer if closed while waiting for local policy', async () => {
++  const { peer, session } = await setup('browser_native')
++  const pending = session.start([])
++  session.close()
++  await pending
++  expect(peer).not.toHaveBeenCalled()
++})
+diff --git a/apps/desktop/src/lib/voice-live.ts b/apps/desktop/src/lib/voice-live.ts
+index 6bd9406..8b668f2 100644
+--- a/apps/desktop/src/lib/voice-live.ts
++++ b/apps/desktop/src/lib/voice-live.ts
+@@ -1,5 +1,7 @@
+ import { type OwnerScope, ownerScoped, profileScoped } from '@/api/client'
++import { allowBrowserVoiceLive, browserContentMode } from '@/components/ui/private-content'
+ import { hermesApi } from '@/hermes'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+
+ /**
+  * GPT-Live voice chat: the full-duplex voice frontend that DELEGATES to Hermes.
+@@ -80,6 +82,11 @@ const CONTEXT_MAX_FRAGMENTS = 80
+
+ export async function fetchVoiceLiveStatus(): Promise<null | VoiceLiveStatus> {
+   try {
++    // Null selects chained voice and hides the composer's gateway mode picker.
++    if (isBrowserHostedDesktop() && (await browserContentMode()) !== 'browser_native') {
++      return null
++    }
++
+     const response = await hermesApi<{ ok: boolean } & VoiceLiveStatus>({
+       ...profileScoped(),
+       path: '/api/audio/voice-live/status'
+@@ -276,6 +283,12 @@ export class VoiceLiveSession {
+   }
+
+   async start(history: LiveHistoryMessage[]): Promise<void> {
++    if (isBrowserHostedDesktop() && !(await allowBrowserVoiceLive())) {
++      throw new Error('Deployment policy disables GPT-Live WebRTC.')
++    }
++    if (this.finalized) {
++      return
++    }
+     if (this.peer) {
+       throw new Error('GPT-Live session already started')
+     }

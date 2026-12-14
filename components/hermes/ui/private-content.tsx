@@ -21,14 +21,17 @@ async function request(path: string, payload?: object) {
   return data
 }
 
+async function readPolicy(): Promise<Policy> {
+  const next = await request('policy')
+  if (!['tor_proxied', 'ask', 'off', 'browser_native'].includes(next.mode) || !Array.isArray(next.origins) || !next.origins.every((origin: unknown) => typeof origin === 'string')) {
+    throw new Error('Invalid deployment policy')
+  }
+  return next
+}
+
 function loadPolicy() {
   if (!pending) {
-    pending = request('policy').then(next => {
-      if (!['tor_proxied', 'ask', 'off', 'browser_native'].includes(next.mode) || !Array.isArray(next.origins) || !next.origins.every((origin: unknown) => typeof origin === 'string')) {
-        throw new Error('Invalid deployment policy')
-      }
-      publish(next)
-    }).catch(() => { publish({ mode: 'off', origins: [], error: 'Could not read external-content policy. Reload this page.' }) })
+    pending = readPolicy().then(publish).catch(() => { publish({ mode: 'off', origins: [], error: 'Could not read external-content policy. Reload this page.' }) })
   }
   return pending
 }
@@ -36,6 +39,12 @@ function loadPolicy() {
 export async function browserContentMode() {
   await loadPolicy()
   return policy?.mode || 'off'
+}
+
+// A saved gateway can still offer live voice after the local deployment changes.
+// Require both the page policy and a fresh local decision before opening a peer.
+export async function allowBrowserVoiceLive() {
+  return (await browserContentMode()) === 'browser_native' && (await readPolicy()).mode === 'browser_native'
 }
 
 // Browser image Save and Copy actions use the same transport and

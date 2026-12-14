@@ -367,13 +367,15 @@ placeholders.
   `browser_cdp`, `browser_dialog`, and `browser_vault` are disabled in every
   mode. Start a new conversation after changing modes to refresh advertised
   tools.
-- **`gpt-live` WebRTC voice:** `gpt-live` voice chat (which opens a direct
-  browser WebRTC connection to OpenAI outside container firewalls and CSP
-  `connect-src`) is available only in `browser_native` mode. In private modes,
-  managed policy pins `voice.voice_chat_mode` to `chained`, the gateway refuses
-  `POST /api/audio/voice-live/session` with HTTP 403 and reports `gpt-live`
-  unavailable on `GET /api/audio/voice-live/status`, and the WebApp restricts
-  voice mode selection to `chained` while hiding `voice.gpt_live.*` fields.
+- **Live voice.** In private modes, the WebApp uses `chained` voice even when
+  a saved gateway offers `gpt-live`. Settings shows the effective mode as
+  read-only and hides `voice.gpt_live.*`. Editing other settings preserves the
+  profile's voice preference for `browser_native`.
+  The WebApp requires both the page policy and a fresh response from the local
+  deployment to allow `browser_native` before it opens a WebRTC connection.
+  The local gateway also reports live voice unavailable at
+  `GET /api/audio/voice-live/status` and rejects
+  `POST /api/audio/voice-live/session` with HTTP 403 in private modes.
 - **Executor desktop and Bot Screen:** `computer_use` and `browser_exec` follow
   `COMPUTER_USE_ENABLED` (see
   [optional executor desktop](configuration.md#optional-executor-desktop)).

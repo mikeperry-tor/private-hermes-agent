@@ -59,8 +59,6 @@ def policy(env):
             "executor_workspace": "/workspace/browser-use",
         },
     }
-    if content != "browser_native":
-        config["voice"] = {"voice_chat_mode": "chained"}
     hint = (
         "terminal, execute_code, read_file, write_file, patch, and search_files run on an isolated "
         "Linux SSH executor without the hermes CLI, HERMES_HOME, or access to the user's browser "

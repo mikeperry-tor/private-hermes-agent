@@ -93,11 +93,11 @@ profile_cwd = home / 'profile workspace'
 profile_cwd.mkdir()
 (home / 'config.yaml').write_text(
     '{"terminal":{"backend":"local","ssh_host":"profile.invalid","cwd":"/opt/data/profile workspace"},'
-    '"webapp":{"terminal_environment":"gateway"},'
+    '"webapp":{"terminal_environment":"gateway"},"voice":{"voice_chat_mode":"gpt-live"},'
     '"context_references":{"fetch_urls":true},"tools":{"disabled":[]}}')
 from hermes_cli.env_loader import load_hermes_dotenv
 from hermes_cli.config_backend import get_config_backend
-from hermes_cli.config import reload_env
+from hermes_cli.config import read_raw_config, reload_env, save_config
 from hermes_cli.config_effective import load_user_config_effective
 from hermes_cli.managed_scope import load_managed_config, load_managed_env
 from hermes_cli.web_host_terminal import resolve_argv
@@ -122,6 +122,13 @@ for _ in range(2):
     from agent.prompt_builder import build_environment_hints
     env_hints = build_environment_hints()
     assert 'isolated Linux SSH executor' in env_hints and 'profile-override-hint' not in env_hints
+
+# A bulk save in private mode must retain the preference for browser_native.
+profile = read_raw_config()
+profile['voice']['max_recording_seconds'] = 90
+save_config(profile)
+saved = read_raw_config()['voice']
+assert saved['max_recording_seconds'] == 90 and saved['voice_chat_mode'] == 'gpt-live'
 """)
     # No alternate/unpatched renderer path: native resolver selects our artifact.
     result = run('run', '--rm', '--network', 'none', '--entrypoint', PYTHON, IMAGE, '-c',
