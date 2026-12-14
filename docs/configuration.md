@@ -1334,6 +1334,32 @@ when enabling E2EE:
   `/discardsession` in existing Element rooms so Element starts a fresh Megolm
   session with the bot's device.
 
+#### Suppressing shutdown and startup notifications
+
+By default, Hermes sends a shutdown notice to each connector's configured home
+channel when the gateway stops and a back-online notice when the gateway starts
+again. To suppress these notices for a connector, set
+`platforms.<platform>.gateway_restart_notification` to `false` in the profile's
+`config.yaml` (replacing `<platform>` with the connector name, such as `matrix`,
+`telegram`, `discord`, `slack`, `signal`, or `simplex`):
+
+```sh
+# Default profile (/opt/data/config.yaml)
+python3 scripts/stack.py compose run --rm --no-deps hermes-config set platforms.<platform>.gateway_restart_notification false
+
+# Named profile (/opt/data/profiles/<name>/config.yaml)
+python3 scripts/stack.py compose run --rm --no-deps -e HERMES_HOME=/opt/data/profiles/<name> hermes-config set platforms.<platform>.gateway_restart_notification false
+```
+
+To restore the default behavior, run the same command with `true`.
+
+`gateway_restart_notification` is configured per platform (there is no global
+toggle or environment variable) and also suppresses shutdown notices for active
+chats, interrupted cron jobs, and in-chat `/restart` completion on that
+platform. Restart the stack (`make down` followed by `make up`) for the running
+gateway to load the updated setting; the shutdown during that first restart
+still uses the previously loaded value.
+
 ### Named profiles on the multiplexed gateway
 
 The `hermes` service runs `hermes gateway run`, which multiplexes the default
