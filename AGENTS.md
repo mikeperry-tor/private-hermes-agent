@@ -347,6 +347,12 @@ delegation request. Scale review to the change.
   tests sharing fixed networks or runtime state. Keep live financial secrets out
   of fixtures, qualify filesystem and locking behavior on the target platform,
   and avoid prose snapshots or tests that merely mirror implementation details.
+- Put behavioral and regression tests for upstream-candidate Hermes patches in
+  upstream `pytest` or `vitest` suites (on the owning wave branch or inside a
+  standalone `00NN-*.patch`), and keep Private Hermes `tests/` focused on
+  wrapper integration, isolation boundaries, and minimal built-image smoke
+  checks (see
+  [test ownership for upstream candidates](docs/update-workflow.md#test-ownership-for-upstream-candidates)).
 - Record engine, provider, and platform limits, omitted checks, and missing
   coverage. Controlled fixtures do not prove live public ingress, settlement,
   provider attestation, or support for untested platforms.

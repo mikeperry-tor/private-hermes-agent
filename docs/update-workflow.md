@@ -202,6 +202,28 @@ running stack and the upstream wave branches in sync in the same task:
    [hermes-upstream-prep.md](plans/hermes-upstream-prep.md) until promoted to a
    wave branch or dropped.
 
+### Test ownership for upstream candidates
+
+Split tests for upstream-candidate Hermes changes between upstream suites and
+Private Hermes checks rather than duplicating unit coverage across both:
+
+- **Upstream behavior and edge cases:** Put behavioral and regression tests in
+  upstream `pytest` or `vitest` suites. For active wave topics, commit those
+  tests on the owning wave branch in `upstream_work/hermes-agent/` (and keep
+  them out of `0001-upstream-candidates.patch`). For standalone
+  `components/hermes/patches/00NN-<topic>.patch` candidates, carry focused
+  upstream `tests/` files directly in the patch (they apply in the disposable
+  `webapp-build` stage and are omitted from the final runtime image). Verify
+  them alongside `scripts/check` using
+  [Offline Docker verification for upstream branches](#offline-docker-verification-for-upstream-branches).
+- **Built-image and wrapper integration:** Keep Private Hermes `tests/`
+  (`tests/hermes_build.py`, `make test`, `make webapp-test`, and related
+  suites) focused on what upstream tests cannot prove: that patches apply and
+  reach the final built runtime image (a minimal smoke check against copied
+  runtime modules or rebuilt frontend bundles), and that Private Hermes's
+  Compose configuration, managed policy, mounts, and network or browser
+  boundaries wire into the patched behavior.
+
 ### Shared-path conflict rules
 
 Apply these rules across both release rebases and combined merges:

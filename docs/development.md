@@ -58,7 +58,9 @@ make test
 
 Stop any running deployment before running live test targets: tests reuse the
 pinned stack subnets, and preflight rejects overlapping subnets before creating
-resources.
+resources. For how upstream-candidate Hermes tests split between upstream
+suites and Private Hermes image or integration checks, see
+[test ownership for upstream candidates](update-workflow.md#test-ownership-for-upstream-candidates).
 
 ### Makefile test targets
 
