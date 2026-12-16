@@ -151,6 +151,15 @@ Update this table in place as each phase and branch completes.
     Google Chat audio upload type from the file extension).
   - `components/hermes/patches/0015-simplex-transfers.patch` (shares files
     with a separate SimpleX daemon through an opt-in directory).
+  - `components/hermes/patches/0017-pre-tool-call-fail-closed.patch` (fails
+    closed with a warning and block verdict when `_dispatch_pre_tool_call_hooks`
+    raises in `tools/calls.py`, `agent/tool_executor.py`, or
+    `agent/agent_runtime_helpers.py`).
+  - `components/hermes/patches/0018-cron-smart-approval.patch` (adds `smart`
+    and `always_llm` modes to `approvals.cron_mode`, adds
+    `approvals.cron_smart_policy`, binds per-run approval session keys in
+    `_CronRunScope`, and passes the bounded raw cron job prompt inside
+    `<cron_job_task>` for guardian scope review).
   Promote these to later wave branches on the next release upgrade or drop them
   if upstream adopts equivalent changes.
 
