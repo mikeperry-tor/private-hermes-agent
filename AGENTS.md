@@ -1,12 +1,5 @@
 # Agent instructions for Private Hermes
 
-**Completeness check:** This file ends with the exact line `END OF AGENTS.md`.
-If that line is missing from your instructions (or your harness reports
-truncation), read the remainder of `AGENTS.md` before starting work. Keep
-`END OF AGENTS.md` as the final line when editing this file. You must follow
-the FULL set of AGENTS.md rules, from this instruction through the final
-`END OF AGENTS.md` marker.
-
 This repository is a small deployment wrapper for Hermes Agent, not a general
 agent platform. It combines SSH-isolated code execution, transparent Tor egress,
 Teep inference, x402_treazury research tools, and an authenticated webapp with
@@ -33,7 +26,9 @@ contracts and defaults live there rather than in copies here.
 | Derived Hermes image, patches, plugins, and privacy defaults | [updates, plugins, and privacy](docs/updates-and-plugins.md) |
 | Upgrading to a new official Hermes release | [Hermes update workflow](docs/update-workflow.md) |
 | Test commands, engine parity, and qualification status | [development and qualification](docs/development.md) |
-| Creating, executing, revising, or completing a staged plan | [planning workflow](docs/planning-workflow.md) |
+| Independent subagent review, fixups, and integration boundaries | [review workflow](docs/workflows/review.md) |
+| Creating, executing, revising, or completing a staged plan | [planning workflow](docs/workflows/planning.md) |
+| Documentation maintenance, prose rules, and approved terms | [writing style](docs/writing-style.md) |
 
 - Read plans under `docs/plans/` that touch the area you are changing and
   inspect the implementation before changing a shared interface. Plans describe
@@ -182,6 +177,8 @@ invariants across all changes:
   for demonstrated Docker vs. rootless Podman differences.
 - Fail visibly with useful reasons and no secret values. Do not mask failures
   with broad exception handling, silent fallback, or unconditional success.
+  Reject malformed, ambiguous, or unrecognized entries in active security,
+  network, and policy inputs so bad settings cannot silently weaken isolation.
 - Do not introduce arbitrary container resource limits, storage quotas, or work
   deadlines. Base safeguards on component requirements and observed failure
   modes, allow for Tor latency, and distinguish slow progress from failure.
@@ -210,7 +207,8 @@ invariants across all changes:
   use strict error handling (`set -eu`) with quoted expansions in shell scripts.
 - Root `.env` is the unified operator input. Add settings to `.env.example` and
   explicit service mappings together. Do not load the entire file into services
-  or place image or source versions there. Pins live in Compose and Dockerfiles.
+  (which leaks unrelated secrets) or put image or source versions there (pins
+  live in Compose and Dockerfiles so upgrades do not keep stale pins).
 - `config/` holds private editable configuration; `data/` holds persistent bind
   data. Hermes and wallet state use named volumes because the qualified Docker
   Desktop bind filesystem fails database and locking requirements. Do not move
@@ -223,9 +221,10 @@ invariants across all changes:
   conditions. Do not edit compiled bundles or patch at startup to conceal an
   unreproducible build.
 - Never hand-edit `components/hermes/patches/0001-upstream-candidates.patch` or
-  leave candidate-topic fixes only on `stack-patches/<release>/combined`. Keep
-  fixes to active upstream candidate topics in sync with their owning wave
-  branches in `upstream_work/hermes-agent/` in the same task, following
+  leave candidate-topic fixes only on `stack-patches/<release>/combined`; both
+  are regenerated from wave branches and edits there are lost on re-export.
+  Keep fixes in sync with their owning wave branches in
+  `upstream_work/hermes-agent/` in the same task, following
   [maintaining candidate fixes between upgrades](docs/update-workflow.md#maintaining-candidate-fixes-between-upgrades).
 - Preserve intentional plugin installation through Hermes's plugin CLI, prepared
   environments, and persistent storage. Distinguish operator-requested plugin
@@ -237,89 +236,22 @@ invariants across all changes:
 ## Independent review and planning
 
 Use independent subagents for design challenge, audits, and implementation
-review as a normal part of engineering work, without waiting for a separate
-delegation request. Scale review to the change.
+review without waiting for a separate delegation request.
 
-### Independent subagent review
-
-- **Applies independently of plans:** Run independent review for any non-trivial
-  code, Compose, firewall, ingress, policy, storage, behavioral, or substantive
-  documentation change, including standalone fixes and single-commit work that
-  need no plan file. Only trivial edits (small documentation tweaks, typo or
-  comment fixes, and isolated minor unit-test edits) skip independent review.
-- **Pre-implementation design review:** Before substantive implementation or
-  architectural changes, have an independent design reviewer challenge the
-  approach, verify component ownership and guarantees against the code and
-  pinned revisions, identify removable responsibilities, and test whether a
-  simpler design suffices. Resolve material design findings before building on
-  that decision.
-- **Fresh, non-author isolation:** Every independent review or audit must run in
-  a newly spawned subagent with a fresh conversation and no prior turns or
-  inherited history. Give the subagent the parent's full tool, Git, MCP, and
-  network capabilities (rather than a stripped-down subagent type that blocks
-  Git history or MCP tools), and instruct it in its brief to perform a read-only
-  review without modifying files or repository state. Never reuse the
-  implementation agent or a prior review conversation, and never have a reviewer
-  review any changes they suggest.
-- **Self-contained coordinator brief:** Supply intent, constraints, baseline,
-  exact reviewed commit SHA or snapshot (including new files), owning guides,
-  validation evidence, known gaps, and prior findings. Give the reviewer access
-  to the checkout and Git history.
-
-### Review method and findings
-
-- **Independent assessment:** Record an initial assessment before consulting
-  the author's rationale or prior findings, then reconcile it with prior
-  findings and fixes. Trace surrounding consumers, complete call chains,
-  failure paths, unchanged high-risk boundaries, and test coverage. Verify any
-  assumptions about upstream contracts, behavior, and component interactions
-  against `reference_repos/` (checking that each checkout matches the pinned
-  revision).
-- **Simplification and complexity challenge:** Look for simpler alternate
-  designs, especially ones that can rely on upstream components, sub-components,
-  or built-in behavior rather than new patches, services, or stack code. Flag
-  over-engineering, double enforcement, collapsible behaviors, parallel state,
-  fragile ownership, speculative machinery, or other awkward, overly complex
-  behaviors that can be simplified or removed. Suggest simpler alternate designs
-  and evaluate concrete simplifications against the contracts they must preserve.
-- **Pattern-sweep prior findings across the branch:** When follow-up fixes or
-  multiple commits accumulate, each subsequent review pass and the final
-  combined review must trace **all prior findings and fixes** through the
-  surrounding code for recurring causes, shared invalid assumptions,
-  excessively complicated or fragile design patterns that could be simplified
-  or removed, and coverage gaps elsewhere in the branch. Per-commit or
-  per-phase approval does not replace a final combined review of the
-  complete change.
-- **Documentation review:** Review substantive documentation changes (standalone
-  or paired with code) for [writing style](#writing-style) compliance, factual
-  accuracy against the implementation, Dockerfiles, Compose files, and pinned
-  `reference_repos/` revisions, and preservation of current operational
-  procedures, error conditions, security boundaries, and qualification limits.
-  Check structure, complexity, scope, single ownership, valid local links and
-  anchors, and audience fit (operator `README.md` vs. maintainer guides).
-- **Verification discipline:** Reviewers verify from the snapshot, source
-  inspection, and recorded evidence; they must not re-run already-run tests or
-  lifecycle suites unless explicitly asked or to confirm a suspected finding
-  with the smallest focused check needed (stating what was not re-run).
-- **Resolving findings and accurate reporting:** Treat reviewer suggestions as
-  proposals rather than automatic scope expansion. Fix material defects before
-  dependent work, evaluate compelling simplifications on merit, explain rejected
-  or deferred items, and re-review when fixes invalidate earlier evidence.
-  Report implemented, validated, and independently reviewed work separately, and
-  disclose unavailable reviews rather than claiming completion.
-
-### Planning
-
-- Use a committed plan under `docs/plans/` only when the user requests one, when
-  continuing an existing plan, or when staged work genuinely spans multiple
-  dependent phases with distinct design decisions and acceptance gates. Routine
-  single-commit or multi-step fixes use the independent review workflow above
-  without creating a plan file.
-- Before creating, revising, executing, or completing a plan, follow
-  [docs/planning-workflow.md](docs/planning-workflow.md). It owns plan
-  structure, phase gates, evidence tracking, and removing completed plans after
-  final review acceptance (unless retained as a reference at the user's
-  request).
+- **Independent subagent review:** Before substantive implementation or
+  architectural changes and for every non-trivial code, Compose, firewall,
+  ingress, policy, storage, behavioral, or substantive documentation change
+  (including standalone fixes), spawn a fresh full-capability subagent with a
+  read-only brief per [docs/workflows/review.md](docs/workflows/review.md).
+- **Verify read sites:** Before claiming a consumer lacks a check or requesting
+  per-consumer tests on a `.env` setting, Compose variable, config option, or
+  field, name the read site. If no code reads it, that unused option or
+  unverified field is itself the finding.
+- **Multi-phase plans:** Use a committed plan under `docs/plans/` when the user
+  requests one, when continuing an open plan, or when staged work spans
+  multiple dependent phases with distinct design decisions, commit boundaries,
+  and review checkpoints. Follow
+  [docs/workflows/planning.md](docs/workflows/planning.md).
 
 ## Validation and authority
 
@@ -363,167 +295,68 @@ delegation request. Scale review to the change.
   Funnel enrollment, payments, funded wallet operations, or destructive changes
   to private state. Perform these only when task authorization is provided; a
   plan or review recommendation alone grants none of these actions.
-- Never shell-source private environment files or print private values
-  unnecessarily.
+- Never shell-source private environment files (`.env` is data, not shell code,
+  and sourcing executes expansions or mangles special characters) or print
+  private values unnecessarily.
 
 ## Git and commits
 
-- **Development commits:** Commit coherent work during development and at plan
-  phase boundaries, including completed changes. This is standing authorization
-  for local commits; do not wait for a separate request. Never commit failing
-  intermediate work as a completed phase.
-- **Commit format:** Follow
-  [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for
-  subjects (for example, `fix(ssh): preserve workspace sync`) and wrap prose in
-  subjects and bodies to 80 columns (long URLs, paths, or hashes do not need
-  artificial line breaks). For changes that fix a substantial bug or limitation,
-  use two body paragraphs: describe the prior problem in past tense, then
-  describe the fix in present tense (see [Writing style](#writing-style)). The
-  two-paragraph body is optional for routine documentation cleanup or plan
-  updates.
+- **Development commits and fixup lifecycle:** Commit coherent work during
+  development and at phase boundaries (standing authorization for local
+  commits; never commit failing intermediate work as a completed phase). Keep
+  multi-phase history bisectable: track series-introduced defects with
+  `git commit --fixup=<introducing-SHA>` and squash them into their introducing
+  commits after the next integration-boundary review converges (see
+  [docs/workflows/review.md](docs/workflows/review.md)). Only rewrite commits
+  within the local unpublished working branch; never rewrite commits prior to
+  the branch's starting baseline or any shared, pushed, or open-PR history
+  without explicit user authorization, and never squash
+  `stack-patches/<release>/combined`.
+- **Bug-fix commits:** Put each standalone or pre-existing bug fix in its own
+  commit, named as a fix, with a failing-without-fix regression test (for code
+  or behavioral defects) and updated docs so fixes stay revertible and
+  verifiable (series-introduced defects use `--fixup` commits above). Never mix
+  unrelated refactors or features into a bug-fix commit, and never add code
+  that preserves known wrong behavior so other work can proceed (fix it or
+  record it as deferred work).
+- **Commit format:** Use
+  [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
+  subjects (for example, `fix(ssh): preserve workspace sync`) and wrap prose to
+  80 columns (except long URLs, paths, or hashes). Explain the problem,
+  rationale, user-visible effect, and how to verify it (code explains how; the
+  owning guide holds the contract). For substantial bugs or limitations, use
+  two body paragraphs: describe the prior problem in past tense, then the fix
+  in present tense (optional for routine doc or plan updates).
 - **Worktree and staging hygiene:** Preserve unrelated tracked, untracked, and
-  ignored files. Stage only named intended files; never use `git add .` or
-  `git add -A`, and do not rewrite git history without authorization. If an
-  unrelated file has unexpected local edits, leave them untouched and ask the
-  user if they collide with your task. Keep reference checkouts, secrets, wallet
-  data, runtime state, and generated private evidence out of commits.
+  ignored files. Stage only named intended files (never `git add .` or
+  `git add -A`), leave unexpected local edits untouched (ask if they collide),
+  and keep reference checkouts, secrets, wallet data, runtime state, and
+  private evidence out of commits.
 - **Handoff:** Report what changed, the validation and reviews performed, the
-  committed revision or remaining uncommitted work, and material limitations or
-  next steps.
+  committed revision or remaining uncommitted work, and limits or next steps,
+  distinguishing implementation, validation, review completion, and permission
+  to push, merge, publish, or perform funded operations.
 
 ## Documentation and writing style
 
-### Maintain current documentation
+Follow [docs/writing-style.md](docs/writing-style.md) for maintained docs,
+plans, commits, PR and issue drafts, code comments, user-visible messages, and
+handoff notes.
 
-- Maintained guides, component READMEs, and examples describe current behavior,
-  support boundaries, and durable limits. Update the owning section in place and
-  remove superseded claims.
-  - Place each rule, caveat, and detail once in its owning section, integrated
-    into the surrounding structure, and link from elsewhere (a brief safety
-    reminder linking to the owning section is fine at the point of action).
-  - Never append new topics to the bottom of a file or under an unrelated
-    heading, never duplicate reference tables across two guides, and keep test
-    notes in verification sections rather than operator setup sections. When a
-    setting, default, policy, or contract changes, search across all maintained
-    docs to remove every stale copy in the same change.
-- Keep [README.md](README.md) user-facing only: explain the stack, its
-  components, the problems they solve, setup, everyday operation, and practical
-  limits. Put implementation details, development procedures, and qualification
-  evidence under `docs/` and link to them.
-- Keep development journals, changelogs, dated probe narratives, review logs,
-  "initially", "later", and "retested" histories, and retired plan phase or gate
-  codes out of permanent docs (and do not relocate them into archive or handoff
-  files). Summarize testing contracts, boundaries, and entrypoints rather than
-  narrating individual tests' internal mocks, fixtures, or assertion order (test
-  source files own their own mechanics). Execution chronology belongs in active
-  plans; Git history preserves completed work. Keep active and deferred work and
-  next actions clear; completed plans retained at the user's request stay marked
-  as references.
-- Preserve concise, attributable qualification status (version or source pin,
-  platform, checks establishing the contract, missing coverage, and limits), and
-  keep raw logs and reports in ignored private storage. Runtime sequencing,
-  recovery procedures, version pins, upgrade steps, and submission provenance
-  remain valid when they explain a current fact.
-- When revising documentation, preserve current procedures, recovery steps,
-  error conditions, security boundaries, and qualification limits while removing
-  superseded or redundant detail.
-  - When condensing prose, do not merge distinct `make` targets, Docker vs.
-    rootless Podman behavior, or ingress and content modes into one generalized
-    claim that blurs their differences. Keep every documented command runnable,
-    including required flags or environment variables (such as
-    `CONTAINER_ENGINE=podman`).
-  - Verify factual claims against the implementation, Dockerfiles, Compose
-    files, and pinned `reference_repos/` revisions.
-  - Before renaming headings, changing exact diagnostic strings, or editing
-    documented keys or code blocks, cross-check markdown inbound links and any
-    tests or scripts that assert on exact diagnostic strings or `.env` keys.
-- Keep the user-facing name `x402_treazury`, not an endpoint-specific nickname.
-
-### Writing style
-
-These rules apply to all prose: documentation, plans, commit messages, PR and
-issue drafts, code comments, and handoff notes.
-
-- Write directly in plain English for human readers, and be concrete at the
-  reader's level of detail. State the behavior, setting, command, or failure
-  mode directly rather than using vague shorthand, invented jargon, or
-  bureaucratic pseudo-legal framing (for example, "the affected operation",
-  "captured policy eligibility", "historical completion authority", "truthful
-  current behavior", or "does not certify the candidate"). Say what the code
-  does ("rejects the request", "does not fall back", "requires login"),
-  reserving terms such as "authority", "claim", and "proof" for concrete
-  security, financial, or protocol mechanisms. Use file paths, function names,
-  and implementation details in commit bodies, code comments, and maintainer
-  docs where they clarify the change, without turning prose into pseudocode.
-- State what a feature does rather than piling up defensive negative disclaimers
-  about what it does not do or does not prove. State a shared scope limit or
-  qualification boundary once at the top of a document or section rather than
-  repeating the same boilerplate caveat after every subsection or list item.
-  Only add inline caveats that prevent a concrete misunderstanding or safety
-  mistake.
-- Keep internal process terms (qualification runs, replay branches, cleanup
-  passes, or plan phases) out of user-facing docs, commit messages, and
-  upstream PR and issue drafts.
-- Omit filler qualifiers (`"ordinary"`, `"applicable"`, `"disposable"`,
-  `"harmless"`, `"affected"`, `"actual"`, `"deliberate"`, `"relevant"`,
-  `"truthful"`, `"honest"`, `"usable"`, `"real"`). Use distinguishing
-  adjectives (`"selected"`, `"configured"`, `"native"`, `"existing"`,
-  `"matching"`, `"explicit"`, `"saved"`, `"current"`, `"retained"`) only when
-  they separate two concrete cases in context (for example, a `configured`
-  `.env` setting vs. a built-in default, `native` Linux Docker vs. Docker
-  Desktop, or `saved` credentials vs. a freshly generated secret).
-- Write complete, grammatical sentences with articles (`a`, `an`, `the`) and
-  clear active subjects. Avoid clipped telegram-style prose, dangling modifiers
-  (write "HAProxy rejects the request rather than falling back to direct
-  access", not "the request is rejected rather than falling back to direct
-  access"), and `+` used as a prose conjunction (write `and` or `with`).
-- Do not stack nouns or modifiers into dense noun-chains (such as "shared-
-  namespace owner recovery qualification check" or "managed startup policy
-  enforcement"); break them into clear subject-verb clauses.
-- Do not pack multiple concepts into slash-joined compounds (such as
-  "identity/mount/profile/cwd restoration", "policy/credential/storage
-  validation", or "host/VM", "auth/consent", "outage/recovery"). Spell out
-  separate items with commas and conjunctions, or split them into bullets.
-  Reserve slashes for file paths, URLs, `owner/repo` names, and standard
-  protocol or identifier forms such as `HTTP(S)`, `UID/GID`, or `IPv4/IPv6`.
-- Keep paragraphs short (generally 1-4 sentences, one idea per paragraph) and
-  keep Markdown table cells concise as rendered (a short phrase, 1-2 sentences,
-  or 1-4 primary links per index cell -- never multi-paragraph walls of text).
-  Break multi-part details, options, and edge cases into headings, tables, or
-  bulleted lists with clear lead-ins.
-- Always use the Oxford (serial) comma (`a, b, and c`).
-- Use plain ASCII punctuation and symbols instead of Unicode special characters.
-  Avoid curly quotes, em and en dashes, ellipses, arrows, multiplication signs,
-  box-drawing characters, and decorative symbols; use ASCII equivalents such as
-  `"`, `'`, `-`, `--`, `...`, `->`, `x`, and ASCII diagrams instead. Exceptions
-  are non-English text, English loanwords that keep their diacritics (such as
-  "protégé"), and verbatim quotes of external text or UI literals.
-- Enforce clear tense boundaries:
-  - Maintained docs, READMEs, and code comments describe **current** behavior
-    in present tense. Do not narrate prior code states, how the code evolved, or
-    investigation chronology (concrete upgrade or migration steps and factual
-    provenance such as version pins or submission dates remain valid where they
-    help readers).
-  - Commit messages and PR descriptions state the prior bug or limitation in
-    **past tense** and the new behavior or fix in **present tense**. Never
-    describe both the old broken state and the new state in present tense.
-
-### Target writing style examples
-
-- Avoid: "Explicit configuration of the selected ingress/inference settings
-  does not invalidate existing saved wallet credentials or rerun native
-  startup/bootstrap validation."
-  Prefer: "Changing ingress or inference settings preserves wallet credentials
-  and skips setup."
-- Avoid: "Process-local inert values satisfy unused ingress/inference
-  interpolation without mutating actual operator files or running the affected
-  operation."
-  Prefer: "Maintenance commands substitute placeholder values for unused ingress
-  and inference variables in memory, leaving `.env` and running containers
-  unchanged."
-- Avoid: "Ordinary serving schedules independent refill opportunities per group;
-  explicit bootstrap retains prompt allocation of its captured claims."
-  Prefer: "During normal operation, each wallet group schedules refills
-  independently, while bootstrap funds its initial wallet immediately."
-
-END OF AGENTS.md
+- **Single ownership and accuracy:** Update the owning guide in place and
+  remove superseded claims; keep [README.md](README.md) user-facing only, keep
+  journals, changelogs, retired plan codes, internal process terms, and opaque
+  audit IDs out of docs, commits, comments, and PR drafts, preserve distinct
+  `make` targets and Docker vs. Podman behavior, cross-check inbound links and
+  diagnostic-string or `.env`-key test assertions before editing them, and keep
+  the name `x402_treazury`. Verify security and architecture docs and plans
+  against code, Dockerfiles, Compose files, and pinned `reference_repos/`
+  revisions (with an adversarial check on security claims) before checking
+  style.
+- **Plain, exact prose:** Use plain English, active subjects, Oxford commas,
+  and plain ASCII punctuation. Omit filler qualifiers, rating words
+  (`sanity check`, `simple`, `quick`), dense noun-chains, slash-joined
+  compounds, and unnecessary metaphors. Use present tense in docs and comments;
+  in commits and PRs, state prior bugs in past tense and fixes in present
+  tense. See `docs/writing-style.md` for examples and approved terms (including
+  `defense in depth` vs. `double enforcement`).

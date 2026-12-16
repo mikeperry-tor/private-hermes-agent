@@ -2,7 +2,7 @@
 
 Use this workflow alongside
 [derived Hermes build and patch maintenance](updates-and-plugins.md#derived-hermes-build-and-patch-maintenance)
-and the [planning workflow](planning-workflow.md) when upgrading the pinned
+and the [planning workflow](workflows/planning.md) when upgrading the pinned
 Hermes Agent release.
 
 ## Review the upstream diff and build inputs
@@ -113,7 +113,7 @@ replay or cherry-pick the needed topics onto `<release-commit>` from
    replay before packaging.
 5. **Pause for the stack upgrade, export the patch, and qualify:** Pause the
    upstream preparation plan per
-   [planned pauses and multi-stage transitions](planning-workflow.md#planned-pauses-and-multi-stage-transitions),
+   [planned pauses and multi-stage transitions](workflows/planning.md#planned-pauses-and-multi-stage-transitions),
    then execute the Private Hermes stack upgrade. Export
    `<release-commit>..stack-patches/<release>/combined` as
    `components/hermes/patches/0001-upstream-candidates.patch`. Exclude upstream
@@ -152,7 +152,7 @@ opening PRs so rapid `origin/main` refactors are absorbed once.
    newly adopted topics.
 2. **Transition checkpoints, rebase, and clean commit history:** Transition
    per-branch checkpoints in the upstream preparation plan per
-   [planned pauses and multi-stage transitions](planning-workflow.md#planned-pauses-and-multi-stage-transitions),
+   [planned pauses and multi-stage transitions](workflows/planning.md#planned-pauses-and-multi-stage-transitions),
    and rebase all active wave branches from `<release-commit>` onto
    `origin/main` in wave dependency order. As each wave branch is rebased (and
    before rebasing dependent waves onto it), fold any accumulated small fixup

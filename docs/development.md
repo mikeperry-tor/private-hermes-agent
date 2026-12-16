@@ -3,7 +3,7 @@
 For operator setup, see [the README](../README.md). For network design and
 execution boundaries, see [architecture and isolation](architecture.md). Read
 [AGENTS.md](../AGENTS.md) before changing the stack, and follow the
-[planning workflow](planning-workflow.md) for substantial staged work.
+[planning workflow](workflows/planning.md) for substantial staged work.
 
 ## Repository layout and build behavior
 

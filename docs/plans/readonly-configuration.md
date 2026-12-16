@@ -2,7 +2,7 @@
 
 Status: proposed; no runtime changes made.
 Engine-parity planning baseline: `rootless-podman-support`, `1a6d298`.
-Follow the [planning workflow](../planning-workflow.md) before implementation.
+Follow the [planning workflow](../workflows/planning.md) before implementation.
 
 ## Objective
 

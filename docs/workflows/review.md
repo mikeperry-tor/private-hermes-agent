@@ -1,0 +1,254 @@
+# Independent subagent review workflow
+
+Use independent subagents for design challenge, audits, and implementation
+review as a normal part of engineering work, without waiting for a separate
+delegation request. Scale review to the change.
+
+Use this workflow alongside [AGENTS.md](../../AGENTS.md) and, for staged
+multi-phase work, [the planning workflow](planning.md). This document owns
+review isolation, reviewer briefs, `--fixup` tracking, integration-boundary
+review, squashing mechanics, and review methods; `planning.md` links here
+rather than duplicating these rules.
+
+## Independent subagent review
+
+- **Applies independently of plans:** Run independent review for any
+  non-trivial code, Compose, firewall, ingress, policy, storage, behavioral, or
+  substantive documentation change, including standalone fixes and
+  single-commit work that need no plan file. Only trivial edits (small
+  documentation tweaks, typo or comment fixes, and isolated minor unit-test
+  adjustments) skip independent review.
+- **Pre-implementation design review:** Before substantive implementation or
+  architectural changes, have an independent design reviewer challenge scope,
+  approach, trust boundaries, and necessity. The reviewer verifies component
+  ownership and upstream guarantees against the codebase and pinned revisions,
+  checks that proposed behavior, tests, and documentation agree, identifies
+  removable responsibilities, and tests whether a simpler design suffices.
+  Resolve material findings before building on that decision.
+- **Fresh, non-author isolation:** Every independent review or audit must run
+  in a newly spawned subagent with a fresh conversation and no prior turns or
+  inherited history, so prior context and authorship do not anchor the reviewer
+  to the author's assumptions or hide blind spots. Give the subagent the
+  parent's full inherited capability set (shell commands, Git history,
+  scripting, MCP tools, and network access -- not a limited read-only subagent
+  type that prevents verifying claims against Git history or external docs),
+  and instruct it in its brief to perform a read-only review without modifying
+  files or repository state. Never reuse the implementation agent or a prior
+  review conversation, and never have a reviewer review changes they suggested.
+- **Broad review scope and additive coordinator guidance:** Every independent
+  review verifies compliance with `AGENTS.md` rules and inspects freely for
+  other bugs, concurrency or lock races, isolation regressions, failure-mode
+  gaps, edge cases, or simpler alternate designs -- never limiting the review
+  to a fixed checklist. Coordinators may add targeted review questions, risk
+  areas, or audit angles to the brief as suggestive, additive focus areas
+  without restricting what the reviewer may examine or report. When running
+  parallel or multi-angle audits, assign distinct audit questions as additive
+  focus areas (never exclusively) so each auditor still inspects freely for
+  other defects and prior issues, and have each auditor flag scope or method
+  gaps.
+- **Coordinator responsibilities and factual briefs:** The coordinating agent
+  integrates findings, parallelizes independent analysis where useful, assigns
+  clear file ownership for delegated edits, avoids fixed reviewer counts or
+  duplicate checks without a concrete reason, and owns completion. Keep
+  reviewer briefs factual rather than persuasive: supply user intent,
+  constraints, scope, starting baseline SHA, exact reviewed commit SHA or
+  uncommitted snapshot (including new files), preserved security invariants,
+  active plan (when reviewing planned work), owning guides, validation
+  evidence, and known gaps, with access to the checkout and Git history.
+  Include prior findings when the review needs them (such as fixup reviews and
+  integration-boundary sweeps for recurring causes), and omit them when
+  requesting an independent pass without prior findings.
+- **Uncommitted snapshots:** When reviewing an uncommitted snapshot, identify
+  the base SHA, exact diff, and contents of new files. Correct findings in the
+  uncommitted patch, then independently review the resulting commit SHA once
+  committed; reviewing an uncommitted snapshot never replaces reviewing the
+  committed SHA because staging errors, omitted new files, or last-minute edits
+  can change what lands in Git.
+- **Exact SHAs, fixups, integration boundaries, and squashing:**
+  - Independently review each phase commit SHA, each review round's `--fixup`
+    commit or commits (multiple `--fixup` commits produced from one review
+    round may be reviewed together in one pass), and each standalone fix commit
+    as work progresses.
+  - Address review findings for defects introduced by commits in the current
+    series with `git commit --fixup=<introducing-SHA>`, including a regression
+    test that fails without the fix (for code or behavioral defects). Put
+    pre-existing bugs discovered during other work in standalone fix commits
+    named as fixes in the subject, with regression tests.
+  - Keep `--fixup` commits unsquashed until the next **integration boundary**
+    (a named intermediate integration boundary in a large multi-phase plan, the
+    final integration boundary in a smaller plan, or before final handoff for
+    multi-commit standalone work).
+  - At the integration boundary, run a fresh independent review over the
+    accumulated commits since the previous boundary (or starting baseline), the
+    full unsquashed `--fixup` set, complete call chains, and all prior findings
+    to check for recurring causes, cross-phase interactions, coverage gaps, and
+    complexity, simplification, or alternate-design opportunities.
+    - Treat a large or clustered set of fixups as a strong signal that the
+      approach or implementation is too fragile or too complex. When that
+      happens, the reviewer must diagnose the underlying pattern and propose
+      concrete, simpler alternate designs (naming what state, checks, or
+      branches can be removed or collapsed while preserving security
+      invariants).
+    - When a simpler design removes the recurring failure class, refactor or
+      replace the fragile code (updating the plan if needed) instead of adding
+      more incremental fixups. In each boundary fix round, commit the boundary
+      fixes or refactors as `--fixup` commits targeting the introducing phase
+      commit (or as a replacement commit if replacing an entire phase) and run
+      one fresh boundary re-review covering both the new fixups and the updated
+      boundary diff until zero unresolved material findings remain. If the
+      coordinator declines a proposed alternate design, record why the current
+      design is necessary.
+  - **Local-branch squashing boundary:** Only squash `--fixup` commits within
+    the local unpublished working branch. Never rewrite commits prior to the
+    working branch's starting baseline or any shared, pushed, or open-PR
+    history without explicit user authorization (which breaks collaborator
+    checkouts and invalidates open PR review context), and never squash
+    `stack-patches/<release>/combined` (which destroys the per-topic wave merge
+    provenance needed to replay upstream candidate branches; see
+    [maintaining candidate fixes between upgrades](../update-workflow.md#maintaining-candidate-fixes-between-upgrades)).
+    On a pushed or open-PR branch without rewrite authorization, put fixes in
+    normal follow-up commits rather than `--fixup` commits.
+  - Once the integration-boundary review converges, if any `--fixup` commits
+    (or full-phase replacement commits) exist in the boundary, squash the
+    `--fixup` commits into their introducing commits (and drop any superseded
+    phase commit replaced by a replacement commit) on the local unpublished
+    working branch, keeping logical implementation commits and standalone
+    pre-existing bug-fix commits clean and intact. Then verify tree parity
+    (`git diff <pre-squash-HEAD> HEAD` is empty), rerun invalidated checks, and
+    run a fresh independent **post-squash review** on the resulting clean
+    squashed commits. Run both the pre-squash boundary review (over unsquashed
+    `--fixup` commits for pattern matching) and the post-squash review (over
+    clean squashed commits) because each form surfaces different bugs. If a
+    post-squash review, whole-changeset review, or plan-free cleanup review
+    finds a material defect after the pre-squash boundary pass has already
+    converged, resolve it with `--fixup`, squash on the local unpublished
+    branch with empty `git diff <pre-squash-HEAD> HEAD` tree parity, rerun
+    invalidated checks, and re-review the resulting clean diff in one pass
+    under the 3-review-round limit below. If zero `--fixup` or replacement
+    commits were produced in the boundary, no squash or post-squash review is
+    needed.
+  - **Convergence and escalation limit:** Base loop limits on **review rounds**
+    (not `--fixup` commit count, since one review may produce multiple separate
+    `--fixup` commits across different introducing commits). To prevent
+    unbounded agent churn and unresolved architectural tradeoffs from looping
+    without human judgment, cap automatic convergence loops at **3 review
+    rounds** per design review, per phase, per integration boundary, per
+    whole-changeset loop, or per cleanup loop. If unresolved material findings
+    remain after 3 review rounds, or if successive reviewers oscillate between
+    competing design or simplification tradeoffs, stop looping and escalate to
+    the user with the concrete tradeoffs and remaining findings.
+  - Before completion, ensure a fresh independent review covers the net
+    combined diff from the starting baseline (`git diff <base>..HEAD`).
+    Per-commit approval never replaces combined review, with two narrow
+    exceptions:
+    - For small single-commit standalone work, one review may cover both the
+      exact SHA and the combined state when its brief and inspection explicitly
+      examine both. If Round 1 finds defects, commit the `--fixup` commits and
+      review them in Round 2; if Round 2 is clean, squash into the introducing
+      commit on the local unpublished branch, verify tree parity
+      (`git diff <pre-squash-HEAD> HEAD` is empty), rerun invalidated checks,
+      and run one fresh post-squash review on the clean squashed commit
+      (without a separate pre-squash boundary pass). If unresolved material
+      defects persist after Round 2, run the full integration-boundary
+      simplification review as Round 3; if material findings still remain after
+      Round 3 (or if reviewers oscillate), stop and escalate to the user under
+      the 3-review-round limit above.
+    - If a post-squash (or zero-fixup) final boundary review already examined
+      the unchanged net diff (`git diff <base>..HEAD`) as a single unit with no
+      subsequent non-plan edits, skip a duplicate pre-cleanup whole-changeset
+      review of the same unchanged diff (this does not skip the mandatory
+      cleanup review of the plan-free branch in [planning.md](planning.md)).
+
+## Review method and findings
+
+- **Independent assessment and source verification:** Record an initial
+  assessment before consulting the author's rationale or prior findings (when
+  supplied), then reconcile it with prior findings and fixes. Treat commit
+  messages, plan rationale, documentation statements, and prior approvals as
+  claims to verify against the diff and source rather than evidence of
+  correctness. Trace surrounding consumers, complete call chains, failure
+  paths, unchanged high-risk boundaries, and test coverage directly. Verify
+  assumptions about upstream contracts, behavior, and component interactions
+  against Dockerfiles, Compose files, and `reference_repos/` (checking that
+  each checkout matches the pinned revision).
+- **Verify read sites:** Before claiming that a consumer lacks a check, or
+  requesting per-consumer tests on a `.env` setting, Compose variable, config
+  option, or data field, name the read site. When no code reads a setting or
+  field, say so: a parsed field that carries security or policy state and is
+  never checked, or a config option that no code reads, is itself the finding.
+- **Cite the governing rule:** When a finding cites a repository policy or
+  workflow requirement, name the governing rule (document and section) so the
+  author and maintainers can verify whether the rule applies as intended. A
+  finding that asks the stack to relax a refusal, restriction, or isolation
+  boundary must name the governing rule that requires the change, or be posed
+  as a question.
+- **Audit planned work against the plan:** When reviewing planned work, check
+  intended scope, acceptance evidence, documented deviations, missing portions,
+  unsupported completion claims, and unexplained departures. Agreement with the
+  plan does not establish correctness.
+- **Simplification and complexity challenge:** Look for simpler alternate
+  designs, especially ones that rely on upstream components or built-in
+  behavior rather than new patches, services, or stack code, and especially
+  when fixups cluster in one area. Flag over-engineering, double enforcement
+  (re-checking the same property instead of defense in depth; see
+  [writing style](../writing-style.md#approved-terms)), parallel state, fragile
+  ownership, speculative machinery, or other overly complex behaviors that can
+  be simplified or removed. Evaluate concrete simplifications against the
+  contracts they must preserve without expanding into speculative redesign.
+- **Concrete failure scenarios, concurrency, secrets, and test boundaries:**
+  Exercise allowed-path, forbidden-path, dependency-failure, restart, and
+  upgrade scenarios tied to the changed contracts, and verify that active
+  security, network, and policy parsers reject malformed, ambiguous, or
+  unrecognized entries rather than silently dropping or normalizing them.
+  - For changes touching shared, file-locked (such as `.operation.lock`),
+    threaded, or async state read under a lock, review by enumeration: list
+    every read site, trace where the value is used after releasing the lock,
+    and verify what protects the value between read and use (holding the lock
+    through mutation, atomic write-and-replace, or rechecking before commit).
+  - For secret generation, comparison, and storage, verify CSPRNG generation
+    (`secrets`) for credentials, tokens, and salts, constant-time comparisons
+    (`hmac.compare_digest`) for secrets, tokens, and hashes, and atomic
+    restrictive permissions (`0600` or `0700`) on secret-bearing files,
+    preserved across backup and restore, to prevent predictable tokens, timing
+    leaks, and world-readable secret windows.
+  - Treat production code bypasses and test helpers as part of the security
+    boundary so test shortcuts cannot mask regressions or leak into production:
+    production code must not add test-only bypass switches that weaken
+    authentication, isolation, or egress enforcement, positive-path integration
+    tests must exercise production enforcement rather than weakened policy
+    overrides (preserving isolated test fixtures such as offline
+    `DisableNetwork=1` Tor), and test helpers must not weaken isolation, bypass
+    production checks, substitute canned success results for production
+    verification, or mutate shared operator or global state.
+- **Pattern-sweep prior findings across the branch:** During
+  integration-boundary reviews and final combined review, trace all prior
+  findings and fixups through surrounding code for recurring causes, shared
+  invalid assumptions, overly complex or fragile design patterns that can be
+  simplified or removed, and regression-coverage gaps elsewhere in the branch.
+- **Documentation review (technical first, style last):** Substantive
+  documentation and plan changes state operational and security facts, so
+  verify technical accuracy before reviewing prose style. Check each claim
+  about stack behavior, commands, defaults, error conditions, security
+  boundaries, and qualification limits against the implementation, Dockerfiles,
+  Compose files, and pinned `reference_repos/` revisions; perform an
+  adversarial check (attacker, gain, and control) on security and isolation
+  claims. Findings name the source line that contradicts the text. Then check
+  structure, single ownership, audience fit (`README.md` vs. `docs/`), valid
+  local links and anchors, and [writing style](../writing-style.md) compliance.
+- **Verification discipline:** Reviewers verify from the snapshot, source
+  inspection, and recorded validation evidence; they must not re-run
+  already-run tests or lifecycle suites unless explicitly asked or to confirm a
+  suspected finding with the smallest focused check needed (stating what was
+  not re-run). Avoiding duplicate runs saves time, prevents collisions on
+  shared test networks, and keeps focus on design and logic flaws that passing
+  tests missed.
+- **Resolving findings and accurate reporting:** Treat reviewer suggestions as
+  proposals rather than automatic scope expansion. Fix material defects before
+  dependent work and before declaring completion, apply simplifications that
+  remove state, checks, or branches while preserving security invariants,
+  explain rejected or deferred items, and re-review when fixes invalidate
+  earlier evidence. Report concrete findings, examined areas with no issues,
+  and explicit review limits (focused checks do not establish repository-wide
+  assurance). Report implementation, validation, and independent review status
+  separately; if subagent tooling or fresh conversations are unavailable,
+  disclose the gap and never claim independent review occurred.

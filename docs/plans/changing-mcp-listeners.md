@@ -5,7 +5,7 @@ This task creates the plan only; it does not change runtime behavior.
 Baseline: branch `webapp-private-content`, commit
 `e09d5f736c2be3404fc6534a9422567a3d2d28ed`.
 Engine-parity amendment baseline: `rootless-podman-support`, `3f66fa5`.
-Follow the [planning workflow](../planning-workflow.md) before implementation.
+Follow the [planning workflow](../workflows/planning.md) before implementation.
 
 ## Intent and current behavior
 

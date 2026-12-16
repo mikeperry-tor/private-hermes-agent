@@ -28,7 +28,7 @@ upgrades.
 - **Two-stage `v1.0.2` strategy:** Follow
   [Rebuild the candidate patch for a new release](../update-workflow.md#rebuild-the-candidate-patch-for-a-new-release)
   and
-  [planned pauses and multi-stage transitions](../planning-workflow.md#planned-pauses-and-multi-stage-transitions):
+  [planned pauses and multi-stage transitions](../workflows/planning.md#planned-pauses-and-multi-stage-transitions):
   - **Stage 1 (`0b92776a3d` -> `v1.0.2` `750c82d8c6ea29fe0d431cd71d4baef86692eb64`):**
     Snapshot `backup/0b92776a3d/*`, rebase `W1-1` through `W3-3` onto `v1.0.2`
     while folding the 4 synced wave hotfix commits (`0014`-`0017`) into their
@@ -343,7 +343,7 @@ npm lockfile changes. Save Phase 1 verification logs under
    `backup/0b92776a3d/*` and the promoted `0011`-`0020` patches.
 3. **Pause for the Private Hermes `v1.0.2` stack upgrade:** Resolve any review
    findings, update this plan in place per
-   [planned pauses and multi-stage transitions](../planning-workflow.md#planned-pauses-and-multi-stage-transitions),
+   [planned pauses and multi-stage transitions](../workflows/planning.md#planned-pauses-and-multi-stage-transitions),
    and commit. Then execute the Private Hermes `v1.0.2` stack upgrade under
    [docs/update-workflow.md](../update-workflow.md): audit
    `2e0157dd9..750c82d8c6`, update `components/hermes/Dockerfile` and
@@ -381,7 +381,7 @@ cross-engine qualification and the operator confirms Stage 2 timing:
    offline Docker test images if npm or Python test dependencies changed.
 3. **Transition checkpoints, rebase, and clean commit history onto `MAIN_SHA`:**
    Transition per-branch checkpoint rows in place per
-   [planned pauses and multi-stage transitions](../planning-workflow.md#planned-pauses-and-multi-stage-transitions).
+   [planned pauses and multi-stage transitions](../workflows/planning.md#planned-pauses-and-multi-stage-transitions).
    Rebase all 17 branches onto `MAIN_SHA` in wave dependency order, folding any
    accumulated small fixup commits into their owning logical commits as each
    wave is rebased (never rewriting or force-pushing a branch that already has

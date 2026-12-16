@@ -2,7 +2,7 @@
 
 Status: planned. Part 2, dependent on
 the implemented [safe defaults and passive media](../webapp.md#external-content-policy).
-Execution follows the [planning workflow](../planning-workflow.md) and
+Execution follows the [planning workflow](../workflows/planning.md) and
 [repository instructions](../../AGENTS.md).
 
 Planning baseline: branch `main`, commit `2d0ec55`. This revision is planning

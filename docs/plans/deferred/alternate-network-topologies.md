@@ -6,7 +6,7 @@ This was extracted from the completed capability-reduction work; the implemented
 restricted-privilege result is documented in
 [architecture](../../architecture.md#hermes-capability-boundary) and
 [development](../../development.md#qualification-and-maintenance).
-Follow the [planning workflow](../../planning-workflow.md) before reactivation.
+Follow the [planning workflow](../../workflows/planning.md) before reactivation.
 
 ## Why this is deferred
 

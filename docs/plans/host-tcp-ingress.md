@@ -18,7 +18,7 @@ Working branch: `main`. Starting commit:
 
 1. Run `git status --short`, `git branch --show-current`, and
    `git log --oneline 57eeebcbc1d6f0efd82b2401f98c8b10140d7177..HEAD`.
-   Read this plan and the [planning workflow](../planning-workflow.md).
+   Read this plan and the [planning workflow](../workflows/planning.md).
 2. Run `git diff 57eeebcbc1d6f0efd82b2401f98c8b10140d7177..HEAD` and
    inspect any uncommitted changes before resuming. Skip a checkpoint marked
    Done when its commit and recorded evidence match the checkout.

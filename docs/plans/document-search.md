@@ -2,7 +2,7 @@
 
 Status: proposed; no document-search services, ingestion, or paid model calls enabled.
 Engine-parity amendment baseline: `rootless-podman-support`, `3f66fa5`.
-Follow the [planning workflow](../planning-workflow.md) before implementation.
+Follow the [planning workflow](../workflows/planning.md) before implementation.
 
 ## Objective and selection requirement
 
