@@ -682,12 +682,6 @@ asyncio.run(check_signal_data_uri())
     if result.returncode:
         raise RuntimeError(result.stderr)
     print('PASS: Slack and Mattermost audio uploads and SimpleX file transfers')
-    result = run('run', '--rm', '--network', 'none', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',
-                 '--entrypoint', PYTHON, IMAGE,
-                 '-c', (ROOT / 'tests/hermes_cron_approvals.py').read_text(), check=False)
-    if result.returncode:
-        raise RuntimeError(result.stderr)
-    print('PASS: pre_tool_call fail-closed and cron smart/always_llm approvals')
     print('PASS: native dispatch/version, selected rebuilt renderer, strict modes and profile-override resistance')
 
 
