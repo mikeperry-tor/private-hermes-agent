@@ -427,6 +427,7 @@ services:
   hermes-config:
     profiles: [maintenance]
     image: *hermes-image
+    init: true
     user: "10000:10000"
     network_mode: none
     entrypoint: [/opt/hermes/.venv/bin/hermes, config]
