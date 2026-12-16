@@ -292,28 +292,11 @@ for upgrade steps.
 | `0015-simplex-transfers` | The live adapter stages [SimpleX transfers](configuration.md#simplex-file-transfers) in the shared directory and caches received files in Hermes. | Verify with `tests/hermes_build.py`. Drop when upstream supports separate daemon and gateway filesystems. |
 | `0016-rfb-profile-scope` | The RFB viewer uses the gateway server's profile scope so it can resolve the launch profile when opening the executor display. | Verify with `COMPUTER_USE_ENABLED=true make webapp-test`. Drop on the next release upgrade because W3-1 already includes the fix on its `origin/main` base. |
 | `0017-pre-tool-call-fail-closed` | All three tool dispatch paths block execution when a `pre_tool_call` dispatch raises. Warnings and tool results report the exception type and omit its text. | Verify built images with `tests/hermes_build.py` (which runs `tests/hermes_cron_approvals.py`) and run `tests/agent/test_pre_tool_dispatch_failures.py` in patched Hermes. Promote to a wave branch or drop when upstream blocks dispatch failures safely. |
-| `0018-cron-smart-approval` | [Cron approvals](#cron-approvals) add guardian review and isolate each run's denial count. | Verify built images with `tests/hermes_build.py` (which runs `tests/hermes_cron_approvals.py`) and run `tests/approval/test_cron_smart_approval.py` in patched Hermes. Promote to a wave branch or drop when upstream supports these modes. |
+| `0018-cron-smart-approval` | [Cron approvals](configuration.md#cron-approvals) add guardian review (`smart` and `always_llm`), `approvals.cron_smart_policy`, bounded `<cron_job_task>` scope context, and per-run denial-count isolation. | Verify built images with `tests/hermes_build.py` (which runs `tests/hermes_cron_approvals.py`) and run `tests/approval/test_cron_smart_approval.py` in patched Hermes. Promote to a wave branch or drop when upstream supports these modes. |
 
-Both patches include their tests in the Hermes source tree. Follow the
+Both patches include their upstream tests in the Hermes source tree. Follow the
 [offline test instructions](update-workflow.md#offline-docker-verification-for-upstream-branches)
 with the patches applied to the pinned source.
-
-### Cron approvals
-
-With `approvals.cron_mode: smart`, the guardian reviews `execute_code` and
-flagged terminal commands, including remote repository writes, unless a
-permanent grant covers the command. With `always_llm`, the guardian also
-reviews unflagged and allowlisted terminal commands. Both modes require an
-explicit approval from the guardian. A failed policy read, an escalation,
-or a finding that requires a human blocks the reviewed action.
-
-Hermes applies the existing command restrictions first. Global
-`approvals.mode: off` and YOLO skip guardian review. Preconfirmed commands
-and backends that Hermes exempts from approval prompts also skip this review.
-
-A non-empty `approvals.cron_smart_policy` replaces `approvals.smart_policy`
-for cron runs. The guardian receives the job name and up to 4,000 characters
-of the stored prompt in `<cron_job_task>` to check the scope of the action.
 
 ### Managed container config and executor packaging
 

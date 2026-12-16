@@ -166,6 +166,53 @@ Hermes's configuration migration also updates the default
 explicit values. This governs how long an unanswered clarification pauses a chat
 turn and does not affect network or payment deadlines.
 
+## Cron approvals
+
+Scheduled cron jobs run without an interactive user present to answer approval
+prompts. In each profile's `config.yaml`, `approvals.cron_mode` controls how
+Hermes handles `execute_code` and `terminal` calls during cron runs (default
+`deny`):
+
+| `approvals.cron_mode` | Behavior in cron runs |
+| --- | --- |
+| `deny` (default) | Blocks `execute_code`, flagged `terminal` commands, remote repository writes, and approval-gated writes or plugin actions unless covered by `command_allowlist` (`terminal` only). |
+| `approve` | Auto-approves `execute_code`, flagged `terminal` commands, and approval-gated actions during cron runs. |
+| `smart` | Routes `execute_code`, flagged `terminal` commands, and remote repository writes (unless covered by `command_allowlist`) to the guardian LLM (`auxiliary.approval`). Blocks any non-`APPROVE` verdict (`DENY`, `ESCALATE`, failed policy read, or LLM error), manual-only findings, scan-incomplete commands, and `_run_approval_gate` actions (such as SSH-config or shell-rc writes and plugin escalations). |
+| `always_llm` | Same fail-closed guardian review as `smart`, except it also reviews unflagged and `command_allowlist`-matched `terminal` commands so every `terminal` and `execute_code` call in cron requires guardian approval. |
+
+Hardline catastrophic-command blocks and explicit `approvals.deny` globs run
+before `approvals.cron_mode` and remain non-bypassable. Global
+`approvals.mode: off`, YOLO mode, preconfirmed commands, and backends that
+Hermes exempts from approval prompts skip guardian review.
+
+To customize the guardian's rules for scheduled jobs without changing
+interactive sessions, set `approvals.cron_smart_policy` in the profile's
+`config.yaml`. A non-empty `approvals.cron_smart_policy` replaces
+`approvals.smart_policy` in the guardian's system prompt during cron runs; when
+empty, `approvals.smart_policy` applies. During cron guardian review, Hermes
+also passes the job's name and up to 4,000 characters of the stored job prompt
+inside a delimited `<cron_job_task>` block in the user prompt so the guardian
+can check whether a command fits the scheduled task.
+
+Configure these settings per profile with `hermes-config` (or run
+`hermes config set` in the WebApp **Agent** terminal when
+`WEBAPP_TERMINAL_ENVIRONMENT=agent`):
+
+```sh
+# Default profile (/opt/data/config.yaml)
+python3 scripts/stack.py compose run --rm --no-deps hermes-config set approvals.cron_mode always_llm
+python3 scripts/stack.py compose run --rm --no-deps hermes-config set approvals.cron_smart_policy \
+  "This profile triages scheduled intake tasks. DENY any attempt to execute submitted code or PoCs."
+
+# Named profile (/opt/data/profiles/<name>/config.yaml)
+python3 scripts/stack.py compose run --rm --no-deps -e HERMES_HOME=/opt/data/profiles/<name> \
+  hermes-config set approvals.cron_mode always_llm
+```
+
+You can also isolate trusted cron jobs on a dedicated
+[named profile](#named-profiles-on-the-multiplexed-gateway) so other profiles
+keep `approvals.cron_mode: deny`.
+
 ## Optional executor desktop
 
 `COMPUTER_USE_ENABLED` defaults to `false`, selecting the lean Alpine executor
