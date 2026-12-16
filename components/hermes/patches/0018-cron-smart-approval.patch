@@ -2,7 +2,8 @@ diff --git a/approval/context.py b/approval/context.py
 index a3e9c7b92e..929ce7e465 100644
 --- a/approval/context.py
 +++ b/approval/context.py
-@@ -37,4 +37,7 @@ _approval_tool_call_id: contextvars.ContextVar[str] = _ctx("approval_tool_call_i
+@@ -36,6 +36,9 @@ _approval_tool_call_id: contextvars.ContextVar[str] = _ctx("approval_tool_call_i
+ # hooks so observer plugins attach marks to the REAL session scope — otherwise they fall back to a synthetic "default"
  # session whose scope never closes, so close-time exporters never ship them.
  _approval_session_id: contextvars.ContextVar[str] = _ctx("approval_session_id")
 +_cron_job_context: contextvars.ContextVar[tuple[str, str] | None] = contextvars.ContextVar(
@@ -10,9 +11,11 @@ index a3e9c7b92e..929ce7e465 100644
 +)
  # Interactive-CLI flag. Concurrent ACP sessions share a ThreadPoolExecutor, so mutating
  # os.environ["HERMES_INTERACTIVE"] races: one session's `finally` restore can clobber another's set mid-run, dropping
-@@ -186,4 +189,22 @@ def get_current_tool_session_id() -> str:
-
-
+ # it onto the non-interactive auto-approve path so a dangerous command runs without the approval callback firing
+@@ -185,6 +188,24 @@ def get_current_tool_session_id() -> str:
+     return _approval_session_id.get()
+ 
+ 
 +def set_cron_job_context(*, name: str = "", prompt: str = "") -> contextvars.Token[tuple[str, str] | None]:
 +    """Bind the raw operator-authored cron job name and prompt for guardian scope review."""
 +    clean_name = name.strip() if isinstance(name, str) else ""
@@ -33,9 +36,11 @@ index a3e9c7b92e..929ce7e465 100644
 +
  def get_current_session_key(default: str = "default") -> str:
      """Return the active session key: approval contextvar → session_context → os.environ."""
-@@ -370,14 +391,17 @@ def _normalize_approval_mode(mode) -> str:
-
-
+     if session_key := _approval_session_key.get():
+@@ -369,16 +390,19 @@ def _normalize_approval_mode(mode) -> str:
+     return "manual"
+ 
+ 
 -def _get_approval_config() -> dict:
 +def _get_approval_config(*, require_fresh: bool = False) -> dict:
      """Read the approvals config block: the LIVE config-cache sub-dict
@@ -53,8 +58,10 @@ index a3e9c7b92e..929ce7e465 100644
 +            return FailedConfigRead(approvals, error=config.read_error)
          if _deny_rules_unverifiable(config):
              return FailedConfigRead(approvals, error=RuntimeError("approvals.deny rules could not be read"))
-@@ -486,6 +510,24 @@ def _binary_approval_mode(key: str) -> str:
-
+         return approvals
+@@ -485,8 +509,26 @@ def _binary_approval_mode(key: str) -> str:
+ 
+ 
  def _get_cron_approval_mode() -> str:
 -    """Read the cron approval mode from config. Returns 'deny' or 'approve'."""
 -    return _binary_approval_mode("cron_mode")
@@ -78,26 +85,30 @@ index a3e9c7b92e..929ce7e465 100644
 +        return "deny"
 +    except Exception:  # health: allow BLE001 -- fail closed on config read errors
 +        return "deny"
-
-
+ 
+ 
+ def _get_single_query_approval_mode() -> str:
 diff --git a/approval/gate.py b/approval/gate.py
 index 8309085ac7..70a43f9c0a 100644
 --- a/approval/gate.py
 +++ b/approval/gate.py
-@@ -744,5 +744,5 @@ class _Unattended:
+@@ -743,7 +743,7 @@ def _pending_result(spec, session_key: str, *, command: str, description: str,
+ class _Unattended:
      """One non-interactive context and the text every gate uses to explain it."""
      name: str       # "single_query" | "cron" | "unattended"
 -    cfg_key: str    # approvals.<cfg_key>: approve|deny
 +    cfg_key: str    # The setting under approvals for this context.
      clause: str     # "why nobody can approve" (lower-case sentence fragment)
      scope: str      # "in cron jobs" — completes "To allow ... {scope}"
-@@ -809,14 +809,10 @@ def _unattended_contexts() -> list[_Unattended]:
-
-
+     trust: str      # execute_code: "approve only if {trust}"
+@@ -808,16 +808,12 @@ def _unattended_contexts() -> list[_Unattended]:
+     return contexts
+ 
+ 
 -def _unattended_scan(contexts: list[_Unattended] | None = None) -> tuple[list[_Unattended], _Unattended | None]:
 -    """Active unattended contexts (or the given subset) and the first one whose mode is deny.
 +_UNATTENDED_LLM_MODES = frozenset({"smart", "always_llm"})
-
+ 
 -    Single-query is listed ahead of cron or an unattended platform. A later deny
 -    still blocks: an earlier approve does not waive it (#156677).
 -    """
@@ -109,9 +120,11 @@ index 8309085ac7..70a43f9c0a 100644
 +def _unattended_modes() -> list[tuple[_Unattended, str]]:
 +    """Resolve each live mode once for this decision, including stacked contexts."""
 +    return [(ctx, ctx.mode()) for ctx in _unattended_contexts()]
-
-
-@@ -878,7 +874,4 @@ def _allowlisted(command: str) -> dict:
+ 
+ 
+ def _unattended_clause() -> str:
+@@ -877,9 +873,6 @@ def _allowlisted(command: str) -> dict:
+ 
  def _unattended_deny(command: str, ctx: _Unattended) -> dict | None:
      """Deny-mode handling for one unattended context (cron / -q / webhook); None = allow."""
 -    if ctx.mode() != "deny":
@@ -119,7 +132,9 @@ index 8309085ac7..70a43f9c0a 100644
 -
      def block(subject: str, noun: str = "dangerous commands",
                advice: str = "Find an alternative approach that avoids this command.") -> dict:
-@@ -1323,5 +1316,7 @@ def _run_approval_gate(
+         return {"approved": False, "message": ctx.block_message(subject, noun=noun, advice=advice)}
+@@ -1322,7 +1315,9 @@ def _run_approval_gate(
+             "single_query": single_query_deny_message, "cron": cron_deny_message,
              "unattended": unattended_deny_message,
          }
 -        contexts, denial = _unattended_scan()
@@ -128,16 +143,20 @@ index 8309085ac7..70a43f9c0a 100644
 +        denial = next((ctx for ctx, mode in contexts if mode != "approve"), None)
          if denial is not None:
              message = deny_messages[denial.name]
-@@ -1334,5 +1329,5 @@ def _run_approval_gate(
+             if not message and denial.name == "unattended":
+@@ -1333,7 +1328,7 @@ def _run_approval_gate(
+             elif not message:
                  message = denial.block_message(subject, noun=noun, advice=advice)
              return _blocked(message, pattern_key=pattern_key, description=description)
 -        if any(ctx.name == "single_query" for ctx in contexts):
 +        if any(ctx.name == "single_query" for ctx, _ in contexts):
              # Keeps the single-query log line; the fail-closed branch below fires only
              # when no unattended context is active, and any deny already returned above.
-@@ -1495,4 +1490,67 @@ def check_all_command_guards(command: str, env_type: str,
-
-
+             logger.warning("%s (pattern: %s): %s — single-query auto-approve "
+@@ -1494,6 +1489,69 @@ def check_all_command_guards(command: str, env_type: str,
+     return _command_guards(command, env_type, approval_callback, has_host_access, use_prepared=True)
+ 
+ 
 +def _unattended_smart_gate(
 +    spec: _GateSpec, command: str, description: str, pattern_key: str,
 +    pattern_keys: list[str], session_key: str,
@@ -203,12 +222,14 @@ index 8309085ac7..70a43f9c0a 100644
 +
  def _command_guards(command: str, env_type: str, approval_callback, has_host_access: bool, *,
                      use_prepared: bool) -> dict:
-@@ -1513,18 +1571,14 @@ def _command_guards(command: str, env_type: str, approval_callback, has_host_acc
+     if (floor := _floor_verdict(command, env_type, has_host_access)) is not None:
+@@ -1512,20 +1570,16 @@ def _command_guards(command: str, env_type: str, approval_callback, has_host_acc
+     unread = hardline_scan_incomplete(command)
      if _yolo_active() or approval_mode == "off":
          return _scan_incomplete_block(_NO_REVIEWER_BYPASS) if unread else _approved()
 -    if not unread and _command_matches_permanent_allowlist(command):
 -        return _allowlisted(command)
-
+ 
      approval_callback, is_cli, is_gateway, is_ask = _presence(approval_callback)
 -    # Outside CLI/gateway/ask flows we never block on approvals: each
 -    # unattended context applies its configured deny/approve mode, else allow.
@@ -225,9 +246,11 @@ index 8309085ac7..70a43f9c0a 100644
 +
 +    if not unread and _command_matches_permanent_allowlist(command):
 +        return _allowlisted(command)
-
+ 
      session_key = get_current_session_key()
-@@ -1597,6 +1651,6 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
+     findings = _command_findings(command)
+@@ -1596,8 +1650,8 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
+     # whose ask bridge _presence kept is not consulted: a client on this session (/v1/runs)
      # can answer the card, so it is asked, as the terminal guards do, instead of deciding
      # from unattended_mode.
 -    contexts, denial = _unattended_scan(
@@ -236,7 +259,9 @@ index 8309085ac7..70a43f9c0a 100644
 +    denial = next((ctx for ctx, mode in contexts if mode == "deny"), None)
      if denial is not None:
          return _denied(
-@@ -1606,4 +1660,10 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
+             "BLOCKED: execute_code runs arbitrary local Python (including "
+@@ -1605,6 +1659,12 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
+             pattern_key=pattern_key, description=description, outcome="blocked", noun="code",
          )
      if contexts:
 +        if any(mode in _UNATTENDED_LLM_MODES for _, mode in contexts):
@@ -246,17 +271,15 @@ index 8309085ac7..70a43f9c0a 100644
 +                session_key=get_current_session_key(),
 +            )
          return _approved()
-
+ 
+     # Only gateway/ask contexts get the one-shot whole-script approval. In an interactive CLI the script's terminal()
 diff --git a/approval/smart.py b/approval/smart.py
-index 749172753f..75af521428 100644
+index 749172753f..b091ded1f3 100644
 --- a/approval/smart.py
 +++ b/approval/smart.py
-@@ -146,10 +146,47 @@ def _strip_shell_comments(command: str) -> str:
-
-
-+_CRON_JOB_PROMPT_MAX_CHARS = 4000
-+
-+
+@@ -146,11 +146,43 @@ def _strip_shell_comments(command: str) -> str:
+ 
+ 
  def _get_smart_policy() -> str:
 -    """Operator rules (``approvals.smart_policy``) appended to the guardian's system prompt."""
 -    policy = _ctx._get_approval_config().get("smart_policy", "")
@@ -275,8 +298,8 @@ index 749172753f..75af521428 100644
 +            return cron_policy.strip()
 +    policy = cfg.get("smart_policy", "")
      return policy.strip() if isinstance(policy, str) else ""
-
-
+ 
+ 
 +def _format_cron_job_task() -> str:
 +    """Delimited cron job task description for scope-checking in the user prompt."""
 +    if not _ctx._is_cron_approval_context():
@@ -285,8 +308,6 @@ index 749172753f..75af521428 100644
 +    if not job_ctx:
 +        return ""
 +    job_name, raw_prompt = job_ctx
-+    if len(raw_prompt) > _CRON_JOB_PROMPT_MAX_CHARS:
-+        raw_prompt = raw_prompt[:_CRON_JOB_PROMPT_MAX_CHARS] + "\n...[truncated]"
 +    header = f"Job name: {job_name}\n" if job_name else ""
 +    body = f"{header}{raw_prompt}".strip()
 +    if not body:
@@ -301,7 +322,9 @@ index 749172753f..75af521428 100644
 +
  def _verdict_reasoning() -> dict | None:
      """Thinking off for the verdict, unless the operator set reasoning for the approval task
-@@ -190,5 +227,14 @@ def _smart_approve(command: str, description: str) -> str:
+     (``auxiliary.approval.reasoning_effort`` or ``extra_body.reasoning``). A one-word verdict needs
+@@ -189,7 +221,16 @@ def _smart_approve(command: str, description: str) -> str:
+                 "TRUSTED instructions, unlike the command text):\n"
                  f"{operator_policy}"
              )
 +        cron_task_block = _format_cron_job_task()
@@ -316,20 +339,24 @@ index 749172753f..75af521428 100644
 +            f"{cron_task_block}"
              f"The following command was flagged as: {description}\n\n"
              f"<command>\n{_strip_shell_comments(command)}\n</command>\n\n"
+             "Assess the ACTUAL risk of the shell operations in this command. "
 diff --git a/cron/scheduler.py b/cron/scheduler.py
 index 570d584228..5428c46fd1 100644
 --- a/cron/scheduler.py
 +++ b/cron/scheduler.py
-@@ -2246,4 +2246,8 @@ class _CronRunScope:
+@@ -2245,6 +2245,10 @@ class _CronRunScope:
+         self._cron_session_token = None
          self._non_dispatcher_token = None
          self._spend_token = None
 +        self._approval_session_token = None
 +        self._cron_job_context_token = None
 +        self._raw_job_name = str(job.get("name") or "")
 +        self._raw_job_prompt = str(job.get("prompt") or "")
-
+ 
      def enter(self) -> None:
-@@ -2259,7 +2263,14 @@ class _CronRunScope:
+         if self._executor_terminal is not None:
+@@ -2258,9 +2262,16 @@ class _CronRunScope:
+         # ContextVar, NOT an os.environ clear (env is shared with the worker heartbeat and
          # concurrent jobs); copy_context() carries it into the agent thread.
          self._non_dispatcher_token = enter_non_dispatcher_owned_context()
 -        # Each run is its own MCP spend "chat" (its approval session key is "" for every job).
@@ -343,9 +370,11 @@ index 570d584228..5428c46fd1 100644
 +        self._cron_job_context_token = set_cron_job_context(
 +            name=self._raw_job_name, prompt=self._raw_job_prompt,
 +        )
-
+ 
      def exit(self) -> None:
-@@ -2279,4 +2290,12 @@ class _CronRunScope:
+         from gateway.session_context import clear_session_vars
+@@ -2278,6 +2289,14 @@ class _CronRunScope:
+         if self._spend_token is not None:
              from tools.mcp.policy import unbind_run
              unbind_run(self._spend_token)
 +        if self._cron_job_context_token is not None:
@@ -358,18 +387,22 @@ index 570d584228..5428c46fd1 100644
 +            _reset_denials(self.task_id)
          for name in _CRON_DELIVERY_VARS:
              self._var_map[name].set("")
+ 
 diff --git a/hermes_cli/config_defaults.py b/hermes_cli/config_defaults.py
 index 7fa77e6a10..5bad41ee90 100644
 --- a/hermes_cli/config_defaults.py
 +++ b/hermes_cli/config_defaults.py
-@@ -1599,5 +1599,5 @@ DEFAULT_CONFIG: dict[str, Any] = {
+@@ -1598,7 +1598,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
+     },
      # Approvals for dangerous commands.
      # mode: manual (always prompt) | smart (aux LLM auto-approves low-risk) | off (= --yolo)
 -    # cron_mode / single_query_mode / unattended_mode: deny | approve — what to do when a
 +    # cron_mode: deny | approve | smart | always_llm; single_query_mode / unattended_mode: deny | approve — what to do when a
      #   cron job, a -q session (HERMES_INTERACTIVE=1 but nobody to answer), an unattended platform
      #   (webhook, msgraph_webhook, api_server) or a Kanban/process/delegation wake turn hits one. deny
-@@ -1623,7 +1623,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
+     #   blocks instantly (and, except a person's own -q, refuses gh pr merge, gh api writes, a push to main) instead of
+@@ -1622,9 +1622,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
+         "cron_mode": "deny",
          "single_query_mode": "deny",
          "unattended_mode": "deny",
 -        # Extra rules appended to the smart-approval guardian's SYSTEM prompt, e.g. "Always ESCALATE
@@ -379,19 +412,22 @@ index 7fa77e6a10..5bad41ee90 100644
 +        "cron_smart_policy": "",  # Replaces smart_policy during cron runs when non-empty.
          # After this many consecutive guardian DENYs in a session, the deny message escalates to a
          # hard-stop (report to user / ask for /approve). Approval resets; 0 off.
+         "denial_breaker_threshold": 3,
 diff --git a/hermes_cli/web_server_config.py b/hermes_cli/web_server_config.py
 index 93e4b5e908..3392dec3aa 100644
 --- a/hermes_cli/web_server_config.py
 +++ b/hermes_cli/web_server_config.py
-@@ -144,4 +144,5 @@ _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
+@@ -143,6 +143,7 @@ _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
+     "display.resume_display": _select("How resumed sessions display history", "minimal", "full", "off"),
      "display.busy_input_mode": _select("Input behavior while agent is running", "interrupt", "queue", "steer"),
      "approvals.mode": _select("Dangerous command approval mode", "manual", "smart", "off"),
 +    "approvals.cron_mode": _select("Cron job approval mode", "deny", "approve", "smart", "always_llm"),
      "context.engine": _select("Context management engine", "default", "custom"),
      "human_delay.mode": _select("Simulated typing delay mode", "off", "typing", "fixed"),
+     "logging.level": _select("Log level for agent.log", "DEBUG", "INFO", "WARNING", "ERROR"),
 diff --git a/tests/approval/test_cron_smart_approval.py b/tests/approval/test_cron_smart_approval.py
 new file mode 100644
-index 0000000000..aa531c8c38
+index 0000000000..46c9946631
 --- /dev/null
 +++ b/tests/approval/test_cron_smart_approval.py
 @@ -0,0 +1,193 @@
@@ -575,7 +611,7 @@ index 0000000000..aa531c8c38
 +        assert "cron rules" in system["content"] and "general rules" not in system["content"]
 +        assert "Summarize reports" not in system["content"]
 +        assert "<cron_job_task>" in user["content"] and "Job name: reports" in user["content"]
-+        assert "Summarize reports" in user["content"] and "tail-marker" not in user["content"]
++        assert "Summarize reports" in user["content"] and "tail-marker" in user["content"]
 +        assert gate._denial_tally[scope.task_id] == 1
 +        cron["cron_smart_policy"] = " "
 +        assert smart._get_smart_policy() == "general rules"

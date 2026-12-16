@@ -158,7 +158,7 @@ Update this table in place as each phase and branch completes.
   - `components/hermes/patches/0018-cron-smart-approval.patch` (adds `smart`
     and `always_llm` modes to `approvals.cron_mode`, adds
     `approvals.cron_smart_policy`, binds per-run approval session keys in
-    `_CronRunScope`, and passes the bounded raw cron job prompt inside
+    `_CronRunScope`, and passes the raw cron job prompt inside
     `<cron_job_task>` for guardian scope review).
   Promote these to later wave branches on the next release upgrade or drop them
   if upstream adopts equivalent changes.

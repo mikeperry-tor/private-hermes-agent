@@ -190,9 +190,9 @@ interactive sessions, set `approvals.cron_smart_policy` in the profile's
 `config.yaml`. A non-empty `approvals.cron_smart_policy` replaces
 `approvals.smart_policy` in the guardian's system prompt during cron runs; when
 empty, `approvals.smart_policy` applies. During cron guardian review, Hermes
-also passes the job's name and up to 4,000 characters of the stored job prompt
-inside a delimited `<cron_job_task>` block in the user prompt so the guardian
-can check whether a command fits the scheduled task.
+also passes the job's name and the stored job prompt inside a delimited
+`<cron_job_task>` block in the user prompt so the guardian can check whether a
+command fits the scheduled task.
 
 Configure these settings per profile with `hermes-config` (or run
 `hermes config set` in the WebApp **Agent** terminal when
