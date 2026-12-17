@@ -2015,23 +2015,29 @@ index a397e00177..da40887036 100644
  
  const KNOWN_IMAGE_EXTENSION_RE = /\.(?:apng|avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i
 diff --git a/apps/desktop/src/lib/gemini-live.ts b/apps/desktop/src/lib/gemini-live.ts
-index dd335622ae..b902bedd6e 100644
+index dd335622ae..58c5f730b4 100644
 --- a/apps/desktop/src/lib/gemini-live.ts
 +++ b/apps/desktop/src/lib/gemini-live.ts
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,5 @@
  import type { OwnerScope } from '@/api/client'
-+import { allowBrowserNativeContent } from '@/components/ui/private-content'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
 
  import { GeminiCaptionFilter } from './gemini-live-captions'
  import { base64FromBytes, bytesFromBase64, float32ToPcm16, resampleLinear } from './live-pcm'
-@@ -287,6 +289,14 @@ export class GeminiLiveSession implements VoiceLiveTransport {
+@@ -13,7 +14,7 @@ import {
+   type VoiceLiveTransport,
+   wrapUpInstruction
+ } from './voice-live'
+-import { mintLiveGrant, takeLiveGrant } from './voice-live-grant'
++import { LiveVoicePolicyError, mintLiveGrant, requireLiveVoicePolicy, takeLiveGrant } from './voice-live-grant'
+ import { openTalkOverTap, TalkOverHold, type TalkOverTap } from './voice-talk-over'
+
+ /**
+@@ -287,6 +288,12 @@ export class GeminiLiveSession implements VoiceLiveTransport {
        throw new DOMException('Microphone capture is unavailable here', 'NotSupportedError')
      }
 
-+    if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
-+      throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
-+    }
++    if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
 +
 +    if (this.abandoned || this.finalized) {
 +      return
@@ -2040,17 +2046,30 @@ index dd335622ae..b902bedd6e 100644
      this.seedHistory = history
      this.startedAt = Date.now()
      this.phase = 'connecting'
-@@ -437,6 +447,10 @@ export class GeminiLiveSession implements VoiceLiveTransport {
+@@ -437,6 +444,8 @@ export class GeminiLiveSession implements VoiceLiveTransport {
    }): Promise<void> {
      const minted = await this.mintSession(options)
 
 +    // Check every dial, including reconnects and quota fallbacks.
-+    if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
-+      throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
-+    }
++    if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
      if (this.abandoned) {
        throw new Error('Gemini Live call closed while connecting.')
      }
+@@ -1264,7 +1273,13 @@ export class GeminiLiveSession implements VoiceLiveTransport {
+           }
+
+           return
+-        } catch {
++        } catch (error) {
++          if (error instanceof LiveVoicePolicyError) {
++            this.finish(error.message)
++
++            return
++          }
++
+           // If a resumption handle failed, fall back to a fresh session with carry-over history.
+           if (handle) {
+             this.resumeHandle = ''
 diff --git a/apps/desktop/src/lib/github-pr-links.ts b/apps/desktop/src/lib/github-pr-links.ts
 index fb12d08ca3..50a861e28d 100644
 --- a/apps/desktop/src/lib/github-pr-links.ts
@@ -2405,10 +2424,10 @@ index 0000000000..efa5492851
 +})
 diff --git a/apps/desktop/src/lib/private-voice.test.ts b/apps/desktop/src/lib/private-voice.test.ts
 new file mode 100644
-index 0000000000..538225d081
+index 0000000000..ae9d5c27e1
 --- /dev/null
 +++ b/apps/desktop/src/lib/private-voice.test.ts
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,194 @@
 +// @vitest-environment jsdom
 +import { afterEach, expect, it, vi } from 'vitest'
 +
@@ -2563,24 +2582,70 @@ index 0000000000..538225d081
 +    }))
 +  }
 +})
++
++it.each(['denied', 'offline'])('ends Gemini capture when a reconnect policy check is %s', async refusal => {
++  const { api, microphone, policy } = await setup('browser_native')
++  const stop = vi.fn()
++  const close = vi.fn()
++  const onClosed = vi.fn()
++  microphone.mockResolvedValue({ getTracks: () => [{ stop }] })
++  api.mockResolvedValue({ ok: true, token: 'tok', ws_url: 'wss://example.invalid/live', model: 'test' })
++  let receive!: (frame: object) => void
++  vi.stubGlobal('WebSocket', class {
++    onmessage?: (event: { data: string }) => void
++    close = close
++    constructor() {
++      receive = frame => this.onmessage?.({ data: JSON.stringify(frame) })
++      queueMicrotask(() => receive({ setupComplete: {} }))
++    }
++  })
++  const { GeminiLiveSession } = await import('./gemini-live')
++  const session = new GeminiLiveSession({ ...handlers, onClosed }, owner)
++  await session.start([])
++
++  // A subsequent successful response must not restart a refused call.
++  if (refusal === 'denied') {
++    policy.mockResolvedValueOnce(Response.json({ mode: 'off', origins: [] }))
++  } else {
++    policy.mockRejectedValueOnce(new Error('offline'))
++  }
++  vi.useFakeTimers()
++  try {
++    receive({ goAway: { timeLeft: '30s' } })
++    await vi.advanceTimersByTimeAsync(1000)
++    expect(stop).toHaveBeenCalled()
++    expect(close).toHaveBeenCalled()
++    expect(onClosed).toHaveBeenCalledTimes(1)
++    expect(api).toHaveBeenCalledTimes(1)
++  } finally {
++    session.close()
++    vi.useRealTimers()
++  }
++})
 diff --git a/apps/desktop/src/lib/realtime-socket-live.ts b/apps/desktop/src/lib/realtime-socket-live.ts
-index b41d8bdb8f..15d2cf1d19 100644
+index b41d8bdb8f..632bc6a9d8 100644
 --- a/apps/desktop/src/lib/realtime-socket-live.ts
 +++ b/apps/desktop/src/lib/realtime-socket-live.ts
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,5 @@
  import type { OwnerScope } from '@/api/client'
-+import { allowBrowserNativeContent } from '@/components/ui/private-content'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
 
  import { base64FromBytes, float32ToPcm16 } from './live-pcm'
  import { openRealtimeMic, type RealtimeMic } from './realtime-socket-mic'
-@@ -187,6 +189,14 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
+@@ -22,7 +23,7 @@ import {
+   type VoiceLiveTransport,
+   wrapUpInstruction
+ } from './voice-live'
+-import { takeLiveGrant } from './voice-live-grant'
++import { requireLiveVoicePolicy, takeLiveGrant } from './voice-live-grant'
+
+ /**
+  * The OpenAI-Realtime-shaped WebSocket engines as the voice of Hermes: Grok
+@@ -187,6 +188,12 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
        throw new DOMException('Microphone capture is unavailable here', 'NotSupportedError')
      }
 
-+    if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
-+      throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
-+    }
++    if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
 +
 +    if (this.finalized) {
 +      return
@@ -2589,14 +2654,12 @@ index b41d8bdb8f..15d2cf1d19 100644
      this.startedAt = Date.now()
      // Mint (or take the prewarmed grant) while the mic opens.
      const grant = takeLiveGrant<RealtimeGrant>(this.engine, this.owner, history)
-@@ -221,6 +231,14 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
+@@ -221,6 +228,12 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
          this.handlers.onAuthFallback?.(fallback)
        }
 
 +      // Microphone permission can outlast the policy that allowed the grant.
-+      if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
-+        throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
-+      }
++      if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
 +      if (this.finalized) {
 +        return
 +      }
@@ -2605,7 +2668,7 @@ index b41d8bdb8f..15d2cf1d19 100644
      } catch (error) {
        this.teardown()
 diff --git a/apps/desktop/src/lib/voice-live-grant.ts b/apps/desktop/src/lib/voice-live-grant.ts
-index b6103aa8f9..bca0dca50b 100644
+index b6103aa8f9..d16a796395 100644
 --- a/apps/desktop/src/lib/voice-live-grant.ts
 +++ b/apps/desktop/src/lib/voice-live-grant.ts
 @@ -1,5 +1,7 @@
@@ -2616,29 +2679,50 @@ index b6103aa8f9..bca0dca50b 100644
 
  import type { LiveEngineMode, LiveHistoryMessage } from './voice-live'
 
-@@ -62,6 +64,10 @@ export async function mintLiveGrant<T extends Record<string, unknown>>(
+@@ -56,12 +58,25 @@ export function noteLiveGrantConfig(revision: string): void {
+   }
+ }
+
++export class LiveVoicePolicyError extends Error {}
++
++export async function requireLiveVoicePolicy(): Promise<void> {
++  try {
++    if (await allowBrowserNativeContent()) return
++  } catch (cause) {
++    throw new LiveVoicePolicyError('Could not verify live voice deployment policy.', { cause })
++  }
++  throw new LiveVoicePolicyError('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
++}
++
+ /** One mint, no cache. Throws with the backend's detail (no key, vendor refusal). */
+ export async function mintLiveGrant<T extends Record<string, unknown>>(
+   engine: LiveEngineMode,
    owner: null | OwnerScope,
    body: Record<string, unknown>
  ): Promise<T> {
-+  if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
-+    throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
-+  }
++  if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
 +
    const response = await hermesApi<{ detail?: string; ok?: boolean } & T>({
      ...ownerScoped(owner ?? undefined),
      body: { ...body, engine },
-@@ -113,6 +119,11 @@ export async function takeLiveGrant<T extends Record<string, unknown>>(
+@@ -113,12 +128,16 @@ export async function takeLiveGrant<T extends Record<string, unknown>>(
    const key = cacheKey(engine, owner)
    const cached = cache.get(key)
    cache.delete(key)
 +
-+  if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
-+    throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
-+  }
++  if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
 +
    const ttl = GRANT_TTL_MS[engine] ?? 0
 
    if (cached && cached.historyKey === historyKey(history) && Date.now() - cached.mintedAt < ttl) {
+     try {
+       return (await cached.promise) as T
+-    } catch {
++    } catch (error) {
++      if (error instanceof LiveVoicePolicyError) throw error
+       // Fall through to a fresh mint.
+     }
+   }
 diff --git a/apps/desktop/src/lib/voice-live.ts b/apps/desktop/src/lib/voice-live.ts
 index 88ea8059c9..88e53ef12c 100644
 --- a/apps/desktop/src/lib/voice-live.ts
