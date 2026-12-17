@@ -2424,10 +2424,10 @@ index 0000000000..efa5492851
 +})
 diff --git a/apps/desktop/src/lib/private-voice.test.ts b/apps/desktop/src/lib/private-voice.test.ts
 new file mode 100644
-index 0000000000..ae9d5c27e1
+index 0000000000..c1793a4a59
 --- /dev/null
 +++ b/apps/desktop/src/lib/private-voice.test.ts
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,215 @@
 +// @vitest-environment jsdom
 +import { afterEach, expect, it, vi } from 'vitest'
 +
@@ -2622,6 +2622,27 @@ index 0000000000..ae9d5c27e1
 +    vi.useRealTimers()
 +  }
 +})
++
++it('keeps chained speech on the saved gateway without requesting its desktop credentials', async () => {
++  const { api } = await setup('off')
++  const { directTtsConfig, fetchVoiceClientConfigFor, transcribeAudioClientDirect } = await import('./voice-client-direct')
++  api.mockResolvedValue({
++    ok: true,
++    stt: { mode: 'direct', wire: 'openai-multipart', api_key: 'fake', base_url: 'https://example.invalid' },
++    tts: { mode: 'direct', api_key: 'fake' }
++  })
++
++  expect(await directTtsConfig()).toBeNull()
++  expect(await transcribeAudioClientDirect(new Blob(), owner)).toBeNull()
++  expect(api).not.toHaveBeenCalled()
++
++  // The serving WebApp already returns relay metadata without provider keys.
++  api.mockResolvedValue({ ok: true, stt: { mode: 'relay', streaming: true }, tts: { mode: 'relay' } })
++  const local = await fetchVoiceClientConfigFor({ connectionId: null, profile: 'research' })
++  expect(local?.stt.streaming).toBe(true)
++  expect(api).toHaveBeenCalledTimes(1)
++  expect(api).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/audio/voice-config' }))
++})
 diff --git a/apps/desktop/src/lib/realtime-socket-live.ts b/apps/desktop/src/lib/realtime-socket-live.ts
 index b41d8bdb8f..632bc6a9d8 100644
 --- a/apps/desktop/src/lib/realtime-socket-live.ts
@@ -2667,6 +2688,50 @@ index b41d8bdb8f..632bc6a9d8 100644
        await this.openSocket(minted.url, minted.token, minted.session_update)
      } catch (error) {
        this.teardown()
+diff --git a/apps/desktop/src/lib/voice-client-direct.ts b/apps/desktop/src/lib/voice-client-direct.ts
+index 1d5626a423..d4b0d2c287 100644
+--- a/apps/desktop/src/lib/voice-client-direct.ts
++++ b/apps/desktop/src/lib/voice-client-direct.ts
+@@ -1,5 +1,8 @@
++import { LOCAL_CONNECTION_ID } from '@hermes/shared'
++
+ import { hermesApiAs, type OwnerScope, ownerScoped, type ResolvedOwner } from '@/api/client'
+ import { getApiRequestConnection, getApiRequestProfile, hermesApi } from '@/hermes'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+
+ /**
+  * Client-direct voice: call the active profile's STT/TTS providers straight
+@@ -82,6 +85,12 @@ const CONFIG_TTL_MS = 60_000
+ let cached: { key: string; at: number; config: VoiceClientConfig } | null = null
+ let inflight: { key: string; promise: Promise<null | VoiceClientConfig> } | null = null
+
++// A saved gateway may expose native Desktop provider keys in its voice config.
++// Only the WebApp serving this page guarantees a relay-only response.
++function skipVoiceConfig(connectionId: null | string): boolean {
++  return isBrowserHostedDesktop() && Boolean(connectionId && connectionId !== LOCAL_CONNECTION_ID)
++}
++
+ // `owner` is the speaking session's (connection, profile) — a Bot chat runs
+ // on its own profile, on its own gateway; missing halves → the active scope.
+ function scopeKey(owner?: OwnerScope): string {
+@@ -95,6 +104,8 @@ export function clearVoiceClientConfigCache(): void {
+ }
+
+ export async function fetchVoiceClientConfig(owner?: OwnerScope): Promise<null | VoiceClientConfig> {
++  if (skipVoiceConfig(owner?.connectionId || getApiRequestConnection())) return null
++
+   // hermesApi carries connectionScoped(); profileScoped() adds the profile —
+   // the same routing every relay audio call uses, so the config comes from
+   // the backend the user is actually talking to.
+@@ -106,6 +117,8 @@ export async function fetchVoiceClientConfig(owner?: OwnerScope): Promise<null |
+ /** The config for an owner resolved once for a whole voice operation: the
+  *  lookup cannot drift to whatever scope is ambient by the time it runs. */
+ export async function fetchVoiceClientConfigFor(owner: ResolvedOwner): Promise<null | VoiceClientConfig> {
++  if (skipVoiceConfig(owner.connectionId)) return null
++
+   return loadVoiceClientConfig(`${owner.connectionId || 'local'}::${owner.profile || 'default'}`, () =>
+     hermesApiAs<VoiceConfigResponse>(owner, { path: '/api/audio/voice-config' })
+   )
 diff --git a/apps/desktop/src/lib/voice-live-grant.ts b/apps/desktop/src/lib/voice-live-grant.ts
 index b6103aa8f9..d16a796395 100644
 --- a/apps/desktop/src/lib/voice-live-grant.ts

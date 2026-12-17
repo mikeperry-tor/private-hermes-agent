@@ -371,6 +371,11 @@ placeholders.
   `browser_cdp`, `browser_dialog`, and `browser_vault` are disabled in every
   mode. Start a new conversation after changing modes to refresh advertised
   tools.
+- **Chained voice.** The WebApp sends dictation and speech requests through
+  the gateway that owns the chat. Saved gateways can return provider keys in
+  their desktop voice configuration, so the WebApp skips that request in all
+  modes. Dictation on saved gateways transcribes completed recordings without
+  live transcription previews. The local WebApp retains its streaming options.
 - **Live voice.** In private modes, the WebApp uses `chained` voice even when
   a saved gateway offers live voice engines (`gpt-live`, `grok-live`,
   `gemini-live`, or `elevenlabs-live`). Settings shows the effective mode as
