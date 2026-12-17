@@ -1,44 +1,75 @@
 diff --git a/hermes_cli/web_routers/audio.py b/hermes_cli/web_routers/audio.py
-index 0a5182c..3437d62 100644
+index c39d68be3e..5ba480ce95 100644
 --- a/hermes_cli/web_routers/audio.py
 +++ b/hermes_cli/web_routers/audio.py
-@@ -184,6 +184,17 @@ async def get_client_voice_config(request: Request, profile: Optional[str] = Non
- async def get_voice_live_status(profile: Optional[str] = None):
-     """Which voice chat mode the profile selected (``chained`` | ``gpt-live``) and whether GPT-Live
-     can start. Non-secret: the desktop decides which conversation engine to mount from this."""
+@@ -186,6 +186,20 @@ async def get_voice_live_status(profile: Optional[str] = None):
+     """The profile's voice chat mode (``selected``; ``auto`` resolved into ``mode``) and every
+     live engine's readiness under that profile's keys. Non-secret: the desktop decides which
+     conversation engine to mount, and which engine rows to enable, from this."""
 +    from hermes_cli.private_external_content import deployment_mode
 +
 +    if deployment_mode() != "browser_native":
 +        return {
 +            "ok": True,
++            "selected": "chained",
 +            "mode": "chained",
 +            "available": False,
-+            "reason": "GPT-Live uses direct browser WebRTC and is unavailable in private content modes.",
-+            "model": "gpt-live-1",
-+            "voice": "marin",
++            "reason": "Live voice engines use direct browser WebRTC or WebSockets and are unavailable in private content modes.",
++            "model": "",
++            "voice": "",
++            "greeting": False,
++            "engines": {},
 +        }
-     from speech.voice.live import resolve_gpt_live_status
-     with http_failure("GPT-Live status resolution failed", 500, "GPT-Live status failed"):
-         result = await _run_config_scoped(profile, resolve_gpt_live_status)
-@@ -198,6 +209,13 @@ async def create_voice_live_session(payload: VoiceLiveSessionRequest, profile: O
-     SDP answer. Client delegation is fixed at creation: every ``session.delegation.created`` the
-     renderer receives becomes a Hermes turn on the session it belongs to.
+     from speech.voice.live_engines import resolve_voice_live_status
+     with http_failure("Voice live status resolution failed", 500, "Voice live status failed"):
+         result = await _run_config_scoped(profile, resolve_voice_live_status)
+@@ -204,6 +218,13 @@ async def create_voice_live_session(payload: VoiceLiveSessionRequest, profile: O
+     secret with the whole session (persona + tools) and returns the same ``session_update``. Every
+     answer carries ``greeting`` (``voice.greeting``).
      """
 +    from hermes_cli.private_external_content import deployment_mode
 +
 +    if deployment_mode() != "browser_native":
 +        raise HTTPException(
 +            status_code=403,
-+            detail="GPT-Live uses direct browser WebRTC and is disabled by deployment policy.",
++            detail="Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.",
 +        )
-     from speech.voice.live import create_webrtc_session
-     # Validate emptiness only: the vendor's SDP parser needs the offer byte-exact, including the
-     # trailing CRLF (a stripped offer answers 400 "failed to unmarshal SDP: EOF").
+     from speech.voice.live_auth import KeyRejected
+     from speech.voice.live_engines import LiveSessionRequest, create_live_session
+     from speech.voice.live_policy import MissingLiveCredential
+@@ -233,6 +254,13 @@ async def release_voice_live_session(payload: VoiceLiveReleaseRequest, profile:
+     """The renderer hung up a call whose session answer carried ``release_id``: end that session
+     server-side with the credential that opened it (GPT-Live on Nous credits: one best-effort close
+     on the Nous tool gateway). The renderer never holds the Nous token."""
++    from hermes_cli.private_external_content import deployment_mode
++
++    if deployment_mode() != "browser_native":
++        raise HTTPException(
++            status_code=403,
++            detail="Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.",
++        )
+     from speech.voice.live_engines import release_live_session
+     try:
+         result = await _run_config_scoped(profile, lambda: release_live_session(payload.engine, payload.release_id))
+@@ -247,6 +275,13 @@ async def get_gemini_live_models(include_all: bool = False, profile: Optional[st
+ 
+     Only non-secret model metadata is returned; the Gemini API key stays server-side.
+     """
++    from hermes_cli.private_external_content import deployment_mode
++
++    if deployment_mode() != "browser_native":
++        raise HTTPException(
++            status_code=403,
++            detail="Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.",
++        )
+     from speech.voice.gemini_live import (
+         DEFAULT_GEMINI_LIVE_MODEL,
+         list_gemini_live_models,
 diff --git a/hermes_cli/web_routers/files.py b/hermes_cli/web_routers/files.py
-index b5ba12c18d..05e029e8ca 100644
+index af0ee22b69..15f4f15462 100644
 --- a/hermes_cli/web_routers/files.py
 +++ b/hermes_cli/web_routers/files.py
-@@ -644,90 +644,6 @@ async def get_media(path: str):
+@@ -590,90 +590,6 @@ async def get_media(path: str):
      return {"data_url": f"data:{_MEDIA_CONTENT_TYPES[target.suffix.lower()]};base64,{encoded}"}
  
  
@@ -130,10 +161,10 @@ index b5ba12c18d..05e029e8ca 100644
      from hermes_cli.web_server import _MANAGED_FILE_MAX_BYTES
      text = (data_url or "").strip()
 diff --git a/hermes_cli/web_routers/git.py b/hermes_cli/web_routers/git.py
-index 6cf0fe3a35..6aeb84228f 100644
+index 155733b7c5..f32ce32452 100644
 --- a/hermes_cli/web_routers/git.py
 +++ b/hermes_cli/web_routers/git.py
-@@ -185,6 +185,13 @@ async def github_pr_preview_route(
+@@ -194,6 +194,13 @@ async def github_pr_preview_route(
      the PR does not exist or the credentials cannot see it, 429 when GitHub rate-limits or the
      preview budget is spent (with no earlier preview to answer from), 502 when GitHub cannot answer.
      """
@@ -166,11 +197,10 @@ index ad2a583651..1309d592e4 100644
          _linear_issue_preview.validate_issue_ref(workspace, identifier)
          async with _linear_issue_semaphore():
 diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
-index d3dee137a6..79c6f6b5b3 100644
+index 9b16463545..7c68afc306 100644
 --- a/hermes_cli/web_server.py
 +++ b/hermes_cli/web_server.py
-@@ -841,6 +841,9 @@ import hermes_cli.web_routers.desktop_plugins as _desktop_plugin_routes
- import hermes_cli.web_routers.uploads as _upload_routes
+@@ -843,6 +843,9 @@ import hermes_cli.web_routers.uploads as _upload_routes
  from fastapi import Depends as _Depends
  from hermes_cli.web_server_surface import private_launch, route_on as _route_on
  
@@ -178,5 +208,5 @@ index d3dee137a6..79c6f6b5b3 100644
 +mount_content_routes(app)
 +
  app.include_router(_files_routes.router)
+ app.include_router(_report_export_routes.router)
  # The Webapp's routes exist only on the surfaces whose policy names them (404 elsewhere).
- app.include_router(_upload_routes.router, dependencies=[_Depends(_route_on("browser_files"))])

@@ -1,8 +1,8 @@
 diff --git a/agent/system_prompt.py b/agent/system_prompt.py
-index 1b9113056b..0b5f24b6df 100644
+index 4fdf019627..f2808bdca9 100644
 --- a/agent/system_prompt.py
 +++ b/agent/system_prompt.py
-@@ -458,6 +458,9 @@ def _default_platform_hint(platform_key: str, tool_names: Any = ()) -> str:
+@@ -478,6 +478,9 @@ def _default_platform_hint(platform_key: str, tool_names: Any = ()) -> str:
                  hint = " ".join([hint.rstrip(), *_notes])
          except Exception:
              pass
@@ -13,10 +13,10 @@ index 1b9113056b..0b5f24b6df 100644
          hint = hint.rstrip() + " " + TELEGRAM_RICH_MESSAGES_HINT
      return hint
 diff --git a/hermes_bootstrap.py b/hermes_bootstrap.py
-index da62ac6ef2..659871b806 100644
+index bbe2bd619f..6ddefbbea8 100644
 --- a/hermes_bootstrap.py
 +++ b/hermes_bootstrap.py
-@@ -25,6 +25,13 @@ import socket
+@@ -26,6 +26,13 @@ import socket
  import sys
  import time
  
@@ -30,11 +30,50 @@ index da62ac6ef2..659871b806 100644
  _IS_WINDOWS = sys.platform == "win32"
  _bootstrap_applied = False
  _HAPPY_EYEBALLS_DELAY_SECONDS = 0.25
+diff --git a/hermes_cli/config_defaults.py b/hermes_cli/config_defaults.py
+index dbaf7ba2e2..f51f84b963 100644
+--- a/hermes_cli/config_defaults.py
++++ b/hermes_cli/config_defaults.py
+@@ -1660,9 +1660,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
+         # Updates found are applied by auto_apply; `hermes plugins update <name>` applies one now
+         # (catalog and tracked git plugins, scan-gated by that same pipeline).
+         "auto_update_check_hours": 24,
+-        # Unattended apply, on by default (off: `hermes plugins auto-update off` / Desktop's Plugins
+-        # tab). Same scan/consent pipeline as the manual update; anything needing consent is skipped.
+-        "auto_apply": True,
++        # Private Hermes keeps unattended plugin auto-apply disabled by default;
++        # operators can still opt in explicitly in config.yaml.
++        "auto_apply": False,
+         # Where third-party Python plugins run. in_process: imported into Hermes (default).
+         # host: one plugin-host process per profile runs them and they reach Hermes only through
+         # ctx (a crashing or hanging plugin takes down its host, which restarts; Hermes keeps
+diff --git a/hermes_cli/plugins_cadence.py b/hermes_cli/plugins_cadence.py
+index 41dbc28683..671f9230ca 100644
+--- a/hermes_cli/plugins_cadence.py
++++ b/hermes_cli/plugins_cadence.py
+@@ -120,14 +120,14 @@ def check_interval_hours(config_get: Callable | None = None) -> float:
+ 
+ 
+ def auto_apply_enabled(config_get: Callable | None = None) -> bool:
+-    """``plugins.auto_apply``; unset means on. A config that cannot be read applies nothing: the
+-    user's opt-out may be in it."""
++    """``plugins.auto_apply``; unset stays off by default in Private Hermes. A config that cannot
++    be read applies nothing: the user's opt-out may be in it."""
+     try:
+         value = (config_get or _read_config_value)("plugins", "auto_apply")
+     except (Exception, SystemExit):  # SystemExit: ConfigBackendUnavailable
+         logging.getLogger(__name__).debug("plugins.auto_apply unreadable; not applying", exc_info=True)
+         return False
+-    return is_truthy_value(value, default=True)
++    return is_truthy_value(value, default=False)
+ 
+ 
+ def _read_config_value(section: str, key: str):
 diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
-index 4e9c2fdd70..d3dee137a6 100644
+index d727edce23..9b16463545 100644
 --- a/hermes_cli/web_server.py
 +++ b/hermes_cli/web_server.py
-@@ -214,6 +214,9 @@ def _get_pty_active_session_files(app: FastAPI) -> dict[str, Path]:
+@@ -215,6 +215,9 @@ def _get_pty_active_session_files(app: FastAPI) -> dict[str, Path]:
      return _app_state_default(app, "pty_active_session_files", dict)
  
  

@@ -368,14 +368,18 @@ placeholders.
   mode. Start a new conversation after changing modes to refresh advertised
   tools.
 - **Live voice.** In private modes, the WebApp uses `chained` voice even when
-  a saved gateway offers `gpt-live`. Settings shows the effective mode as
-  read-only and hides `voice.gpt_live.*`. Editing other settings preserves the
-  profile's voice preference for `browser_native`.
+  a saved gateway offers live voice engines (`gpt-live`, `grok-live`,
+  `gemini-live`, or `elevenlabs-live`). Settings shows the effective mode as
+  read-only and hides `voice.gpt_live.*`, `voice.grok_live.*`,
+  `voice.gemini_live.*`, and `voice.elevenlabs_live.*`. Editing other settings
+  preserves the profile's voice preference for `browser_native`.
   The WebApp requires both the page policy and a fresh response from the local
-  deployment to allow `browser_native` before it opens a WebRTC connection.
+  deployment to allow `browser_native` before it opens a direct WebRTC or
+  WebSocket live-voice connection (including before using any prewarmed grant).
   The local gateway also reports live voice unavailable at
   `GET /api/audio/voice-live/status` and rejects
-  `POST /api/audio/voice-live/session` with HTTP 403 in private modes.
+  `POST /api/audio/voice-live/session`, `POST /api/audio/voice-live/release`,
+  and `GET /api/audio/voice-live/gemini/models` with HTTP 403 in private modes.
 - **Executor desktop and Bot Screen:** `computer_use` and `browser_exec` follow
   `COMPUTER_USE_ENABLED` (see
   [optional executor desktop](configuration.md#optional-executor-desktop)).

@@ -60,7 +60,7 @@ else:
                  '--version', check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
-    assert '1.0.2' in result.stdout, result.stdout
+    assert '1.0.6' in result.stdout, result.stdout
     result = run('run', '--rm', '--network', 'none', '-e', 'HERMES_UID=10000',
                  '-e', 'HERMES_GID=10000', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied', IMAGE,
                  PYTHON, '-c', 'import os; assert os.getuid()==10000 and os.getgid()==10000')
@@ -221,12 +221,16 @@ native_choice_html = login_page.render_native_provider_choice_html(
     code_challenge='challenge', code_challenge_method='S256',
     redirect_uri='http://127.0.0.1/cb', state='state',
 )
+from hermes_cli import oauth_callback_page
+assert 'fonts.googleapis.com' not in oauth_callback_page.CALLBACK_SECURITY_HEADERS['Content-Security-Policy']
+assert 'fonts.gstatic.com' not in oauth_callback_page.CALLBACK_SECURITY_HEADERS['Content-Security-Policy']
 docs = {
     'dist-webapp/index.html': Path('/opt/hermes/apps/desktop/dist-webapp/index.html').read_text(encoding='utf-8'),
     'render_login_html(active)': active_login_html,
     'render_native_provider_choice_html': native_choice_html,
     'render_native_sign_in_done_html': login_page.render_native_sign_in_done_html(),
     'render_private_launch_html': login_page.render_private_launch_html(),
+    'render_oauth_callback_page': oauth_callback_page.render_oauth_callback_page(heading='Signed in', status='success'),
     '_EMPTY_HTML': login_page._EMPTY_HTML,
     '_TOKEN_MODE_HTML': login_page._TOKEN_MODE_HTML,
     'session_export_html.HTML_TEMPLATE': session_export_html.HTML_TEMPLATE,
@@ -320,8 +324,13 @@ with patch.object(approval, '_yolo_active', return_value=True), \\
                      '-e', f'WEBAPP_EXTERNAL_CONTENT={mode}', '--entrypoint', PYTHON, IMAGE, '-c', r"""
 import asyncio
 from fastapi import HTTPException
-from hermes_cli.web_models import VoiceLiveSessionRequest
-from hermes_cli.web_routers.audio import create_voice_live_session, get_voice_live_status
+from hermes_cli.web_models import VoiceLiveReleaseRequest, VoiceLiveSessionRequest
+from hermes_cli.web_routers.audio import (
+    create_voice_live_session,
+    get_gemini_live_models,
+    get_voice_live_status,
+    release_voice_live_session,
+)
 from hermes_cli.web_routers.git import github_pr_preview_route
 from hermes_cli.web_routers.linear import linear_issue_preview_route
 
@@ -330,6 +339,8 @@ async def check():
         (github_pr_preview_route, {'owner': 'NousResearch', 'repo': 'hermes-agent', 'number': 1}),
         (linear_issue_preview_route, {'workspace': 'ws', 'identifier': 'ENG-1'}),
         (create_voice_live_session, {'payload': VoiceLiveSessionRequest(sdp='v=0\r\n')}),
+        (release_voice_live_session, {'payload': VoiceLiveReleaseRequest(engine='gpt-live', release_id='r1')}),
+        (get_gemini_live_models, {}),
     ):
         try:
             await fn(**kwargs)
@@ -339,6 +350,7 @@ async def check():
             raise AssertionError(f'{fn.__name__} allowed external preview or WebRTC in private mode')
     status = await get_voice_live_status()
     assert status['ok'] is True and status['mode'] == 'chained' and status['available'] is False, status
+    assert status['engines'] == {}, status
     assert 'WebRTC' in (status.get('reason') or ''), status
 
 asyncio.run(check())
@@ -458,236 +470,59 @@ asyncio.run(check())
         raise RuntimeError(result.stderr)
     result = run('run', '--rm', '--network', 'none', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',
                  '--entrypoint', PYTHON, IMAGE, '-c', r"""
-import asyncio, os, tempfile
-from pathlib import Path
+import asyncio, inspect, shutil
+from fastapi import HTTPException
+from approval.context import get_cron_job_context
+from gateway.config import GatewayConfig
+from hermes_cli.config_defaults import DEFAULT_CONFIG
+from hermes_cli.plugins_cadence import auto_apply_enabled
+from hermes_cli.web_routers import audio as audio_routes
+from plugins.platforms.google_chat.adapter import GoogleChatAdapter
+from plugins.platforms.signal.adapter import _encode_attachment_data_uri
+from plugins.platforms.simplex.adapter import _SHARED_FILES
+from speech.synthesis.openai_compatible import _is_response_format_rejection
+from tools.calls import CallIds, _pre_dispatch_guards
 from unittest.mock import patch
-from gateway.config import GatewayConfig, load_gateway_config
-from gateway.run import GatewayRunner
-from gateway.session_identity import RoutingIdentity
-from hermes_cli.config import _validate_config_key
-from types import SimpleNamespace
 
-# 1. Upstream default is True; env fallback overrides unset config; explicit YAML overrides env.
-os.environ.pop('HERMES_STT_INCLUDE_AUDIO_PATH', None)
+# Downstream 0004: unattended plugin auto-apply stays disabled by default, with explicit opt-in preserved.
+assert DEFAULT_CONFIG['plugins']['auto_apply'] is False
+assert auto_apply_enabled(lambda _s, _k: None) is False
+assert auto_apply_enabled(lambda _s, _k: True) is True
+
+# Downstream 0008: all live-voice routes fail closed in private content modes.
+async def check_voice_live_routes():
+    status = await audio_routes.get_voice_live_status()
+    assert status['ok'] is True and status['mode'] == 'chained' and status['available'] is False
+    assert status['engines'] == {}, status
+    for call in (
+        audio_routes.create_voice_live_session(audio_routes.VoiceLiveSessionRequest(engine='gpt-live', sdp='v=0\r\n')),
+        audio_routes.release_voice_live_session(audio_routes.VoiceLiveReleaseRequest(engine='gpt-live', release_id='r1')),
+        audio_routes.get_gemini_live_models(),
+    ):
+        try:
+            await call
+        except HTTPException as exc:
+            assert exc.status_code == 403, exc
+        else:
+            raise AssertionError('Expected 403 for live-voice route in tor_proxied mode')
+
+asyncio.run(check_voice_live_routes())
+
+# Built-image smoke checks for promoted Wave 4 upstream candidates (full behavioral
+# coverage runs in upstream pytest on W4-3, W4-4, and W4-5).
+assert shutil.which('ffmpeg') and shutil.which('ffprobe')
 assert GatewayConfig().stt_include_audio_path is True
-assert GatewayConfig.from_dict({}).stt_include_audio_path is True
-os.environ['HERMES_STT_INCLUDE_AUDIO_PATH'] = 'false'
-assert GatewayConfig.from_dict({}).stt_include_audio_path is False
-assert GatewayConfig.from_dict({'stt': {'include_audio_path': True}}).stt_include_audio_path is True
-assert GatewayConfig.from_dict({'stt_include_audio_path': True}).stt_include_audio_path is True
-os.environ['HERMES_STT_INCLUDE_AUDIO_PATH'] = ''
-assert GatewayConfig.from_dict({}).stt_include_audio_path is True
-
-# 2. load_gateway_config bridges nested and top-level forms from config.yaml over env fallback.
-with tempfile.TemporaryDirectory() as tmp:
-    home = Path(tmp)
-    os.environ['HERMES_HOME'] = str(home)
-    os.environ['HERMES_STT_INCLUDE_AUDIO_PATH'] = 'false'
-    (home / 'config.yaml').write_text('stt:\n  enabled: true\n')
-    assert load_gateway_config().stt_include_audio_path is False
-    (home / 'config.yaml').write_text('stt:\n  enabled: true\n  include_audio_path: true\n')
-    assert load_gateway_config().stt_include_audio_path is True
-    (home / 'config.yaml').write_text('stt_include_audio_path: true\n')
-    assert load_gateway_config().stt_include_audio_path is True
-
-for key in ('stt.include_audio_path', 'stt_include_audio_path'):
-    assert _validate_config_key(key) == (True, None), key
-
-async def check_stt():
-    runner = GatewayRunner.__new__(GatewayRunner)
-    runner.config = GatewayConfig(stt_enabled=True, stt_include_audio_path=False)
-    runner._has_setup_skill = lambda: False
-    with patch('speech.transcription.transcriber.transcribe_audio',
-               return_value={'success': True, 'transcript': 'voice test', 'provider': 'local'}):
-        enriched, transcripts = await runner._enrich_message_with_transcription('', ['/tmp/a.m4a'])
-    assert enriched == '"voice test"', enriched
-    assert transcripts == ['voice test'], transcripts
-
-    with patch('speech.transcription.transcriber.transcribe_audio',
-               return_value={'success': False, 'error': 'boom'}), \
-         patch('speech.transcription.transcriber.transcribe_audio_local_fallback',
-               return_value={'success': False, 'error': 'boom'}):
-        failed, transcripts = await runner._enrich_message_with_transcription('', ['/tmp/a.m4a'])
-    assert '/tmp/a.m4a' in failed and transcripts == [], (failed, transcripts)
-
-    runner.config = GatewayConfig(stt_enabled=False, stt_include_audio_path=False)
-    disabled, transcripts = await runner._enrich_message_with_transcription('', ['/tmp/a.m4a'])
-    assert '/tmp/a.m4a' in disabled and transcripts == [], (disabled, transcripts)
-
-    # A message received by the default bot can run under a different profile.
-    for include in (True, False):
-        runner.config = GatewayConfig(multiplex_profiles=True, stt_echo_transcripts=False,
-                                      stt_include_audio_path=not include)
-        runner._profile_configs = {'work': GatewayConfig(stt_include_audio_path=include)}
-        source = SimpleNamespace(profile='default', _identity=RoutingIdentity(
-            'default', 'work', home, home / 'profiles/work'))
-        event = SimpleNamespace(source=source, text='caption', media_urls=['/tmp/a.m4a'],
-                                media_types=['audio/mp4'])
-        def note(path):
-            marker = f'\n[User sent audio: {path}]' if include else ''
-            return '"voice test"' + marker
-
-        def transcribe(path, *_):
-            if path == '/tmp/a.m4a' and len(event.media_urls) == 1:
-                event.media_urls.append('/tmp/b.m4a')
-                event.media_types.append('audio/mp4')
-            return {'success': True, 'transcript': 'voice test'}
-
-        with patch('speech.transcription.transcriber.transcribe_audio',
-                   return_value={'success': True, 'transcript': 'voice test'}):
-            direct = await runner._enrich_inbound_voice(event, source, event.text, event.media_urls)
-            single, _ = await runner._transcribe_pending_audio_event_once(SimpleNamespace(**vars(event)))
-        assert direct == single == note('/tmp/a.m4a') + '\n\ncaption', (direct, single)
-        # A second clip arrives during STT. The retry reuses the first clip.
-        with patch('speech.transcription.transcriber.transcribe_audio', side_effect=transcribe) as stt:
-            pending, transcripts = await runner._transcribe_pending_audio_event_once(event)
-        assert pending == '\n\n'.join([note('/tmp/a.m4a'), note('/tmp/b.m4a'), 'caption']), pending
-        assert transcripts == ['voice test', 'voice test'] and stt.call_count == 2
-
-asyncio.run(check_stt())
-
-# 4. Signal outbound attachments encode as RFC 2397 data: URIs for host or remote signal-cli daemons.
-import base64
-from gateway.config import PlatformConfig
-from plugins.platforms.signal.adapter import SignalAdapter, _encode_attachment_data_uri
-from plugins.platforms.signal.standalone import _send_signal, standalone_send
-
-async def check_signal_data_uri():
-    with tempfile.TemporaryDirectory() as tmp:
-        audio = Path(tmp) / 'reply.ogg'
-        audio.write_bytes(b'OggS-test-voice-payload')
-        empty = Path(tmp) / 'empty.ogg'
-        empty.write_bytes(b'')
-        doc = Path(tmp) / 'report.txt'
-        doc.write_bytes(b'hello signal')
-        img = Path(tmp) / 'pic.png'
-        img.write_bytes(b'\x89PNG\r\n\x1a\npayload')
-
-        uri = _encode_attachment_data_uri(str(audio))
-        assert uri == 'data:audio/ogg;filename=reply.ogg;base64,' + base64.b64encode(b'OggS-test-voice-payload').decode('ascii'), uri
-        voice_uri = _encode_attachment_data_uri(str(audio), voice_note=True)
-        assert voice_uri == 'data:audio/ogg;base64,' + base64.b64encode(b'OggS-test-voice-payload').decode('ascii'), voice_uri
-
-        adapter = SignalAdapter(PlatformConfig(enabled=True,
-                                               extra={'http_url': 'http://host.docker.internal:8080',
-                                                      'account': '+15550001111'}))
-        events = []
-        def encode(path, filename=None, *, voice_note=False):
-            events.append('encode')
-            return _encode_attachment_data_uri(path, filename, voice_note=voice_note)
-
-        sent = []
-        async def fake_stop(_chat_id): pass
-        async def fake_rpc(method, params, **_kw):
-            if method == 'listContacts':
-                return []
-            assert method == 'send', method
-            events.append('send')
-            sent.append((method, params))
-            return {'timestamp': 123456}
-        adapter._stop_typing_indicator = fake_stop
-        adapter._rpc = fake_rpc
-
-        res = await adapter.play_tts('+15550002222', str(audio))
-        assert res.success, res
-        assert sent[-1][1]['attachments'] == [voice_uri], sent[-1]
-
-        assert sent[-1][1]['voiceNote'] is True
-        for voice in (False, True):
-            res = await adapter.send_voice('+15550002222', str(audio), is_voice=voice)
-            assert res.success and sent[-1][1].get('voiceNote', False) is voice
-
-        res_doc = await adapter.send_document('+15550002222', str(doc), filename='a+b;c.txt')
-        assert res_doc.success and 'voiceNote' not in sent[-1][1], res_doc
-        assert sent[-1][1]['attachments'][0].startswith('data:text/plain;filename=a%2Bb%3Bc.txt;base64,'), sent[-1]
-
-        res_empty = await adapter.send_voice('+15550002222', str(empty))
-        assert not res_empty.success and 'empty' in (res_empty.error or '').lower(), res_empty
-
-        events.clear()
-        with patch('plugins.platforms.signal.adapter._encode_attachment_data_uri', encode), \
-             patch('plugins.platforms.signal.adapter.SIGNAL_MAX_ATTACHMENT_SIZE', img.stat().st_size):
-            res_batch = await adapter.send_multiple_images('+15550002222', [(img.as_uri(), '')] * 2)
-        assert events == ['encode', 'send', 'encode', 'send'], events
-        assert res_batch.success, res_batch
-        assert sent[-1][1]['attachments'][0].startswith('data:image/png;filename=pic.png;base64,'), sent[-1]
-
-        posted = []
-        class FakeResp:
-            def raise_for_status(self): pass
-            def json(self): return {'result': {'timestamp': 789}}
-        class FakeClient:
-            def __init__(self, **_kw): pass
-            async def __aenter__(self): return self
-            async def __aexit__(self, *_a): pass
-            async def post(self, url, json=None):
-                events.append('send')
-                posted.append(json['params'])
-                return FakeResp()
-
-        target = '+15550002222'
-        extra = {'http_url': 'http://host.docker.internal:8080', 'account': '+15550001111'}
-        voice, regular = (str(audio), True), (str(audio), False)
-        events.clear()
-        with patch('httpx.AsyncClient', FakeClient), \
-             patch('plugins.platforms.signal.adapter._encode_attachment_data_uri', encode):
-            out = await _send_signal(extra, target, 'cron voice', [voice, regular, (str(doc), False), voice])
-            assert out.get('success'), out
-            assert events == ['encode', 'send', 'encode', 'encode', 'send', 'encode', 'send'], events
-            assert [p.get('voiceNote', False) for p in posted] == [True, False, True]
-            assert [p['message'] for p in posted] == ['cron voice', '', '']
-            assert posted[0]['attachments'] == posted[2]['attachments'] == [voice_uri]
-            assert posted[1]['attachments'] == [uri, _encode_attachment_data_uri(str(doc))]
-
-            out = await standalone_send(SimpleNamespace(extra=extra), target, '', media_files=[voice],
-                                        force_document=True)
-            assert out.get('success') and 'voiceNote' not in posted[-1], out
-
-            posted.clear()
-            bad = [(str(empty), True), (str(Path(tmp) / 'missing'), False), (tmp, False)]
-            out = await _send_signal(extra, target, '', bad)
-            assert not posted and 'empty' in out['error'].lower(), out
-            assert 'No such file' in out['error'] and 'directory' in out['error'].lower(), out
-            with patch('plugins.platforms.signal.adapter.SIGNAL_MAX_ATTACHMENT_SIZE', 1):
-                out = await _send_signal(extra, target, 'caption', [voice])
-            assert out.get('success') and 'too large' in out['warnings'][0].lower(), out
-            assert len(posted) == 1 and posted[0]['message'] == 'caption'
-            assert 'attachments' not in posted[0] and 'voiceNote' not in posted[0]
-
-            posted.clear()
-            out = await _send_signal(extra, target, 'keep me', [bad[0], regular])
-            assert out.get('success') and 'empty' in out['warnings'][0].lower(), out
-            assert len(posted) == 1 and posted[0]['message'] == 'keep me'
-            assert posted[0]['attachments'] == [uri] and 'voiceNote' not in posted[0]
-
-            events.clear()
-            with patch.object(FakeClient, 'post', side_effect=[TimeoutError(), FakeResp()]) as post:
-                out = await _send_signal(extra, target, '', [voice])
-            assert out.get('success') and events == ['encode'], (out, events)
-            first, retry = [call.kwargs['json']['params'] for call in post.await_args_list]
-            assert first == retry and retry['voiceNote'] is True
-
-asyncio.run(check_signal_data_uri())
+assert callable(get_cron_job_context) and 'cron_smart_policy' in DEFAULT_CONFIG['approvals']
+assert 'mimetypes.guess_type' in inspect.getsource(GoogleChatAdapter.send_voice)
+assert _SHARED_FILES == '/mnt/simplex-files'
+assert callable(_encode_attachment_data_uri) and callable(_is_response_format_rejection)
+with patch('hermes_cli.plugins._dispatch_pre_tool_call_hooks', side_effect=RuntimeError('sentinel')):
+    _, blocked = _pre_dispatch_guards('terminal', {'command': 'ls'}, False, CallIds(), [])
+assert blocked is not None and blocked[1] == 'plugin_block' and 'sentinel' not in blocked[2], blocked
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
-    result = run('run', '--rm', '--network', 'none', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',
-                 '--entrypoint', PYTHON, IMAGE, '-c', (ROOT / 'tests/hermes_tts.py').read_text(), check=False)
-    if result.returncode:
-        raise RuntimeError(result.stderr)
-    print('PASS: TTS format fallback, connector audio, and Google Chat upload types')
-    result = run('run', '--rm', '--network', 'none', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',
-                 '--tmpfs', '/mnt/simplex-files', '--entrypoint', PYTHON, IMAGE,
-                 '-c', (ROOT / 'tests/hermes_attachments.py').read_text(), check=False)
-    if result.returncode:
-        raise RuntimeError(result.stderr)
-    print('PASS: Slack and Mattermost audio uploads and SimpleX file transfers')
-    result = run('run', '--rm', '--network', 'none', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',
-                 '--entrypoint', PYTHON, IMAGE,
-                 '-c', (ROOT / 'tests/hermes_cron_approvals.py').read_text(), check=False)
-    if result.returncode:
-        raise RuntimeError(result.stderr)
-    print('PASS: pre_tool_call fail-closed and cron smart/always_llm approvals')
+    print('PASS: downstream plugin auto-apply default, live-voice route guards, and Wave 4 built-image smoke checks')
     print('PASS: native dispatch/version, selected rebuilt renderer, strict modes and profile-override resistance')
 
 

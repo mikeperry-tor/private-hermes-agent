@@ -1,8 +1,8 @@
 diff --git a/apps/desktop/src/lib/browser-terminal.ts b/apps/desktop/src/lib/browser-terminal.ts
-index 16997da9ba..ba6cfdab0b 100644
+index 8cf049e3b1..06c168fe90 100644
 --- a/apps/desktop/src/lib/browser-terminal.ts
 +++ b/apps/desktop/src/lib/browser-terminal.ts
-@@ -239,7 +239,7 @@ async function dialTerminal(state: TerminalState, context: DialContext): Promise
+@@ -253,7 +253,7 @@ async function dialTerminal(state: TerminalState, context: DialContext): Promise
    if (!resuming && url.searchParams.has('environment')) {
      url.searchParams.set('action', 'start')
    }
@@ -10,9 +10,9 @@ index 16997da9ba..ba6cfdab0b 100644
 +  if (!resuming && (relayed || window.__HERMES_TERMINAL_ENVIRONMENT__)) {
      url.searchParams.set('startup', '1')
    }
-   const socket = state.socket = new WebSocket(url)
+   const socket = state.socket = new WebSocket(url, protocols)
 diff --git a/bots/desktop/placement.py b/bots/desktop/placement.py
-index b048a18c50..35d8b7a6f4 100644
+index 2b245defcb..0c68b409b6 100644
 --- a/bots/desktop/placement.py
 +++ b/bots/desktop/placement.py
 @@ -88,6 +88,10 @@ def _plugin_host_isolated() -> bool:
@@ -143,10 +143,10 @@ index 744cefbccd..ff23c0a62a 100644
                  await ws.send_text(META_PREFIX + '{"preparing":true,"ackStartup":true}')
              inbox = _InputQueue()
 diff --git a/tools/browser_use_cli.py b/tools/browser_use_cli.py
-index 21b2068d0a..dad349adce 100644
+index 43a55cf617..597fb64ced 100644
 --- a/tools/browser_use_cli.py
 +++ b/tools/browser_use_cli.py
-@@ -256,6 +256,21 @@ def _find_cli() -> Optional[list[str]]:
+@@ -278,6 +278,21 @@ def _find_cli() -> Optional[list[str]]:
      return [sys.executable, "-m", "browser_harness.run"]
  
  
@@ -168,7 +168,7 @@ index 21b2068d0a..dad349adce 100644
  def browser_exec_available() -> bool:
      """Check the harness on an active desktop executor or in Hermes's local venv."""
      from bots.desktop import placement  # health: allow PLC0415 -- keep browser_use_cli import lean and avoid cycles
-@@ -266,7 +281,7 @@ def browser_exec_available() -> bool:
+@@ -288,7 +303,7 @@ def browser_exec_available() -> bool:
      try:
          if placement.executor_only():
              from tools.browser_use_executor import available  # health: allow PLC0415 -- keep browser_use_cli import lean and avoid cycles
@@ -177,7 +177,7 @@ index 21b2068d0a..dad349adce 100644
      except RuntimeError:
          return False
  
-@@ -855,6 +870,8 @@ def _needs_gateway_harness(env: dict, local: bool, local_sidecar: bool) -> bool:
+@@ -928,6 +943,8 @@ def _needs_gateway_harness(env: dict, local: bool, local_sidecar: bool) -> bool:
  def _execute_required_browser(code: str, session: str, timeout_s: int, task_id: Optional[str], local: bool):
      from tools.registry import tool_error  # health: allow PLC0415 -- keep browser_use_cli import lean and avoid cycles
  

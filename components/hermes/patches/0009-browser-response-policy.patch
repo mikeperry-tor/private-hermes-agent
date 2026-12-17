@@ -1,5 +1,5 @@
 diff --git a/hermes_cli/dashboard_auth/login_page.py b/hermes_cli/dashboard_auth/login_page.py
-index 980fff661f..625bc4ee57 100644
+index 147925e61d..5bd3e419df 100644
 --- a/hermes_cli/dashboard_auth/login_page.py
 +++ b/hermes_cli/dashboard_auth/login_page.py
 @@ -24,9 +24,6 @@ _LOGIN_HTML_TEMPLATE = """\
@@ -23,7 +23,7 @@ index 980fff661f..625bc4ee57 100644
    :root {
      --background-base: #170d02;
 diff --git a/hermes_cli/dashboard_auth/middleware.py b/hermes_cli/dashboard_auth/middleware.py
-index b4e751cc92..c4da5baca0 100644
+index d3178caf4a..81da32d373 100644
 --- a/hermes_cli/dashboard_auth/middleware.py
 +++ b/hermes_cli/dashboard_auth/middleware.py
 @@ -62,7 +62,8 @@ def _path_is_public(path: str) -> bool:
@@ -55,11 +55,40 @@ index a4793ab7e8..233fc94714 100644
      # Chronos managed-cron fire webhook (NAS -> agent). NOT cookie-gated: it
      # carries its own short-lived NAS-minted JWT (purpose=cron_fire), which the
      # handler verifies — the JWT, not this allowlist, is the security boundary.
+diff --git a/hermes_cli/oauth_callback_page.py b/hermes_cli/oauth_callback_page.py
+index 23506e3de1..d59768c212 100644
+--- a/hermes_cli/oauth_callback_page.py
++++ b/hermes_cli/oauth_callback_page.py
+@@ -26,8 +26,8 @@ CALLBACK_SECURITY_HEADERS: dict[str, str] = {
+     "X-Content-Type-Options": "nosniff",
+     "Content-Security-Policy": (
+         "default-src 'none'; "
+-        "style-src 'unsafe-inline' https://fonts.googleapis.com; "
+-        "font-src https://fonts.gstatic.com; "
++        "style-src 'unsafe-inline'; "
++        "font-src 'none'; "
+         "img-src data:; "
+         "base-uri 'none'; "
+         "form-action 'none'; "
+@@ -35,11 +35,7 @@ CALLBACK_SECURITY_HEADERS: dict[str, str] = {
+     ),
+ }
+ 
+-_FONTS_LINK = (
+-    '<link rel="stylesheet" referrerpolicy="no-referrer" '
+-    'href="https://fonts.googleapis.com/css2?'
+-    'family=Mona+Sans:wght@400;500&amp;family=Oswald:wght@400&amp;display=swap">'
+-)
++_FONTS_LINK = ""
+ 
+ _STYLESHEET = """\
+ :root {
 diff --git a/hermes_cli/session_export_html.py b/hermes_cli/session_export_html.py
-index df5af43039..ec9b7e5b15 100644
+index df5af43039..b1f3f3dda2 100644
 --- a/hermes_cli/session_export_html.py
 +++ b/hermes_cli/session_export_html.py
-@@ -24,10 +24,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
+@@ -23,11 +23,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
+ <head>
      <meta charset="UTF-8">
      <meta name="viewport" content="width=device-width, initial-scale=1.0">
 -    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{script_nonce}'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'">
@@ -72,10 +101,10 @@ index df5af43039..ec9b7e5b15 100644
          :root {{
              --bg-color: #F8FAFC;
 diff --git a/hermes_cli/web_routers/webapp.py b/hermes_cli/web_routers/webapp.py
-index 888d082ba1..3e3553c6cf 100644
+index 15177c1836..d68cff350d 100644
 --- a/hermes_cli/web_routers/webapp.py
 +++ b/hermes_cli/web_routers/webapp.py
-@@ -465,6 +465,7 @@ def _handoff_page(request: Request, title: str, status: str, script: str) -> HTM
+@@ -457,6 +457,7 @@ def _handoff_page(request: Request, title: str, status: str, script: str) -> HTM
          f'<title>{title}</title><p id="status">{status}</p>'
          f'<script nonce="{nonce}">{script}</script>',
          headers={
@@ -84,10 +113,10 @@ index 888d082ba1..3e3553c6cf 100644
              "Referrer-Policy": "no-referrer",
              "Content-Security-Policy": f"default-src 'none'; script-src 'nonce-{nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
-index 79c6f6b5b3..5e2259c283 100644
+index 7c68afc306..c9e33c2fdf 100644
 --- a/hermes_cli/web_server.py
 +++ b/hermes_cli/web_server.py
-@@ -604,6 +604,8 @@ class _LocalOriginCORSMiddleware(CORSMiddleware):
+@@ -607,6 +607,8 @@ class _LocalOriginCORSMiddleware(CORSMiddleware):
  # Without this, an OPTIONS preflight from a cross-origin SPA hits the auth
  # middlewares before CORS can answer, producing 401 instead of 204 + headers.
  app.add_middleware(_LocalOriginCORSMiddleware, allow_methods=["*"], allow_headers=["*"])

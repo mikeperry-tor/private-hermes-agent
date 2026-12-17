@@ -27,7 +27,7 @@ browser's connection.
 
 ## Components and the problems they solve
 
-- **[Hermes Agent v1.0.2](https://github.com/NousResearch/hermes-agent)**
+- **[Hermes Agent v1.0.6](https://github.com/NousResearch/hermes-agent)**
   provides chat, tool use, skills, and subagent orchestration. Its webapp and
   terminal client let you work with the same persistent agent. This stack
   supports both Docker and rootless Podman with
@@ -428,7 +428,7 @@ recovery. See
 ## Service hardening
 
 Private Hermes adds substantially stronger containment than the
-[stock Hermes v1.0.2 Compose setup](https://github.com/NousResearch/hermes-agent/blob/v1.0.2/docker-compose.yml),
+[stock Hermes v1.0.6 Compose setup](https://github.com/NousResearch/hermes-agent/blob/v1.0.6/docker-compose.yml),
 which uses host networking.
 
 The additional controls limit what malicious tool output, prompt-injected
@@ -440,11 +440,20 @@ commands, or a compromised service can reach:
   TCP sockets. The firewalls prevent direct Internet fallback if Tor fails. Tor
   egress does not cover Teep's direct provider connection or your browser's
   connection to the webapp.
-- **Code and secret separation:** Agent code and desktop usage run as an
-  unprivileged user in the SSH executor, without mounts for agent config,
+- **Code and secret separation:** Agent code, managed workspaces, skill shell
+  commands, scheduled scripts, and optional desktop or browser sessions run as
+  an unprivileged user in the SSH executor, without mounts for agent config,
   provider keys, or wallets. This limits theft or modification of those files by
   generated code. Different agent profiles share the same code and desktop
   environment.
+- **Tool and approval guardrails:** Managed configuration disables host-local
+  tools that would bypass executor boundaries and refuses automatic URL fetching
+  on `@` context references. Private Hermes also changes the default for
+  unattended plugin auto-apply (`plugins.auto_apply`) to disabled (opt-in via
+  `config.yaml`). Tool execution fails closed if a `pre_tool_call` hook raises
+  an error, and unattended cron jobs support `smart` and `always_llm` guardian
+  review with separate `cron_smart_policy` rules, `<cron_job_task>` scope
+  context, and per-run denial counters.
 - **Reduced service privileges:** Services drop default container capabilities
   and receive only those needed for their work, with privilege escalation
   through setuid executables and file capabilities blocked. The executor and
@@ -452,7 +461,9 @@ commands, or a compromised service can reach:
   modification while keeping designated state and work directories writable.
 - **Protected browser rendering:** The default webapp content policy prevents
   automatic external content from exposing the viewing browser's network
-  address, including when you use a normal browser.
+  address, including when you use a normal browser, and disables automatic
+  external link previews and direct-browser live voice transports in private
+  modes.
 
 These controls reduce exposure and the damage a compromise can cause; they do
 not protect against kernel or container-engine exploits or a compromised host.

@@ -16,7 +16,7 @@ index 0ac0913194..9ffdd61701 100644
      # The interactive CMD owns the terminal. Supervised gateways and dashboard
      # output must go to s6's logger instead of overwriting the TUI or shell.
 diff --git a/terminal_backends/workspace_paths.py b/terminal_backends/workspace_paths.py
-index 973643a53c..cb04f7b7bf 100644
+index ab55e3bd49..b49f9aaeb2 100644
 --- a/terminal_backends/workspace_paths.py
 +++ b/terminal_backends/workspace_paths.py
 @@ -34,6 +34,8 @@ def managed_ssh_workspace_roots(managed: dict | None = None) -> tuple[str, ...]
