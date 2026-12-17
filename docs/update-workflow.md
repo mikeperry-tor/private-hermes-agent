@@ -147,10 +147,11 @@ Run Stage 2 after the release stack passes cross-engine qualification. If
 upstream PR submission is not immediate, Stage 2 can wait until right before
 opening PRs so rapid `origin/main` refactors are absorbed once.
 
-1. **Verify wave sync, snapshot, and fetch `origin/main`:** Confirm
-   `stack-patches/<release>/combined` has no commits outside the active wave
-   branches and that any `00NN-*.patch` hotfixes targeting active wave topics
-   are already present on their owning wave branches. Save `backup/<release>/*`
+1. **Verify wave sync, snapshot, and fetch `origin/main`.** Confirm every
+   wave head is an ancestor of `stack-patches/<release>/combined`. Account for
+   merge resolutions and verify tree parity for any earlier commits retained
+   after a wave squash. Keep all candidate fixes on their owning branches,
+   including any shipped in separate `00NN-*.patch` files. Save `backup/<release>/*`
    refs for all active submission branches, fetch latest `origin/main`, and
    scan `<release-commit>..origin/main` for package moves, file renames, or
    newly adopted topics.
@@ -341,7 +342,13 @@ docker run --rm --init --entrypoint "" --network none \
     cp -a /src/apps/shared/src /opt/hermes/.build/webapp-workspace/apps/shared/src &&
     cp /src/apps/shared/package.json /opt/hermes/.build/webapp-workspace/apps/shared/package.json &&
     cp -a /src/apps/desktop/src /opt/hermes/.build/webapp-workspace/apps/desktop/src &&
-    mkdir -p /opt/hermes/.build/webapp-workspace/tests/fixtures &&
+    cd /opt/hermes/.build/webapp-workspace &&
+    mkdir -p scripts tests/fixtures hermes_cli/observability apps/bootstrap-installer &&
+    cp /src/scripts/vitest-worker-slots.* /src/scripts/worker_slots.py scripts/ &&
+    cp -a /src/hermes_cli/observability/schemas hermes_cli/observability/ &&
+    cp -a /src/apps/bootstrap-installer/src apps/bootstrap-installer/ &&
+    ln -s ../desktop/node_modules apps/bootstrap-installer/node_modules &&
+    export HERMES_PYTHON=/opt/hermes/.venv/bin/python &&
     cp /src/tests/fixtures/session-resume-active-turn.json /opt/hermes/.build/webapp-workspace/tests/fixtures/ &&
     cd /opt/hermes/.build/webapp-workspace/apps/desktop &&
     node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p tsconfig.json --noEmit &&
@@ -366,6 +373,9 @@ docker run --rm --init --entrypoint "" --network none \
     cp -a /src/apps/shared/src /opt/hermes/apps/shared/src &&
     cp /src/apps/shared/package.json /opt/hermes/apps/shared/package.json &&
     cp -a /src/ui-tui/src /opt/hermes/ui-tui/src &&
+    mkdir -p /opt/hermes/scripts &&
+    cp /src/scripts/vitest-worker-slots.* /src/scripts/worker_slots.py /opt/hermes/scripts/ &&
+    export HERMES_PYTHON=/opt/hermes/.venv/bin/python &&
     pnpm --dir /opt/hermes/ui-tui/packages/hermes-ink run build &&
     cd /opt/hermes/ui-tui &&
     /opt/hermes/node_modules/.bin/tsc -p tsconfig.json --noEmit &&
