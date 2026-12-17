@@ -92,24 +92,24 @@ Update this table in place as each phase and branch completes.
 | Phase or item | Target branch | Target base | Commit or ref | Validation (`scripts/check` and Docker tests) | Planned draft | Review | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Phase 0: Pre-flight, `backup/59e88db4b9/*`, image verification, overlap scan, and 4-wave rollup triage | `v1.0.6` (`bfc3c81caa`) | `v1.0.6` (`bfc3c81caa`) | `bfc3c81caa` (`750c82d8c6 -> 59e88db4b9 -> bfc3c81caa -> f19ebcf413`) | 17 `backup/59e88db4b9/*` refs saved; official `v1.0.6` digest (`sha256:31757ca295c4`), source commit (`bfc3c81caa`, `dirty: false`), and renderer `sourceHash` (`596c6c3b3954`) verified; `uv.lock` and `pnpm-lock.yaml` updated; `typescript` 6.0.3 unchanged | n/a | n/a | Done |
-| `W1-1` Managed config | `fix/managed-config` | `bfc3c81caa` | `dedeeafff0` | 25 checks and combined suites | `W1-1-managed-config.md` | Reviewed | Merged locally |
+| `W1-1` Managed config | `fix/managed-config` | `bfc3c81caa` | `54b627b087` | 25 checks and combined suites | `W1-1-managed-config.md` | Reviewed | Merged locally |
 | `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `bfc3c81caa` | `db60a6cefa` | 25 checks and combined suites | `W1-2-ssh-workspace-fixes.md` | Reviewed | Merged locally |
 | `W1-3` Desktop and browser fixes | `fix/executor-desktop-browser` | `bfc3c81caa` | `f04f408281` | 25 checks and combined suites | `W1-3-executor-desktop-browser-fixes.md` | Reviewed | Merged locally |
 | `W1-4` Literal SSH and OSC 7 `cwd` | `fix/terminal-ssh-cwd` | `bfc3c81caa` | `eb9c00f5b0` | 25 checks and combined suites | `W1-4-terminal-ssh-cwd.md` | Reviewed | Merged locally |
 | `W1-5` Speech output placement | `fix/tts-output-placement` | `bfc3c81caa` | `944edb7b7b` | 25 checks and combined suites | `W1-5-tts-output-placement.md` | Reviewed | Merged locally |
-| `W2-1` Explicit SSH client config | `feat/ssh-client-config` | `5a5fe2f9fb` | `d2961b614a` | 25 checks and combined suites | `W2-1-ssh-client-config.md` | Reviewed | Merged locally |
-| `W2-2` URL reference opt-out | `feat/url-reference-fetching` | `5a5fe2f9fb` | `5822e2fc71` | 25 checks and combined suites | `W2-2-url-reference-fetching.md` | Reviewed | Merged locally |
-| `W2-3` Managed tool denials | `feat/managed-tool-denials` | `5a5fe2f9fb` | `6626649619` | 25 checks and combined suites | `W2-3-managed-tool-denials.md` | Reviewed | Merged locally |
-| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `19636e0097` | `90bfdd852d` | 25 checks and combined suites | `W3-1-executor-desktop-placement.md` | Reviewed | Merged locally |
-| `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `13973ca5e9` | `7b4aa58364` | 25 checks and combined suites | `W3-2-webapp-executor-terminals.md` | Reviewed | Merged locally |
-| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `c41e53c4b9` | `81720d39b1` | 25 checks and combined suites | `W3-3-ssh-executor-isolation.md` | Reviewed | Merged locally |
-| `W4-1` MCP improvements | `feat/mcp-improvements` | `bfc3c81caa` | `27ada3353d` | 25 checks and combined suites | `W4-1-mcp-improvements.md` | Reviewed | Merged locally |
-| `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `bfc3c81caa` | `4247ac7de6` | 25 checks and combined suites | `W4-2-webapp-technical-json-highlighting.md` | Reviewed | Merged locally |
+| `W2-1` Explicit SSH client config | `feat/ssh-client-config` | `54b627b087` | `8ac29eee77` | 25 checks and combined suites | `W2-1-ssh-client-config.md` | Reviewed | Merged locally |
+| `W2-2` URL reference opt-out | `feat/url-reference-fetching` | `54b627b087` | `d4b978b5ff` | 25 checks and combined suites | `W2-2-url-reference-fetching.md` | Reviewed | Merged locally |
+| `W2-3` Managed tool denials | `feat/managed-tool-denials` | `54b627b087` | `9cdaec1acf` | 25 checks and combined suites | `W2-3-managed-tool-denials.md` | Reviewed | Merged locally |
+| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `4c732ef9b7` | `a5c22e395a` | 25 checks and combined suites | `W3-1-executor-desktop-placement.md` | Reviewed | Merged locally |
+| `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `75cb60b2cb` | `b3b185e79a` | 25 checks and combined suites | `W3-2-webapp-executor-terminals.md` | Reviewed | Merged locally |
+| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `25fa84b279` | `29440e9aaa` | 25 checks and combined suites | `W3-3-ssh-executor-isolation.md` | Reviewed | Merged locally |
+| `W4-1` MCP improvements | `feat/mcp-improvements` | `bfc3c81caa` | `79f5274844` | 25 checks and combined suites | `W4-1-mcp-improvements.md` | Reviewed | Merged locally |
+| `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `bfc3c81caa` | `5507c0d77f` | 25 checks and combined suites | `W4-2-webapp-technical-json-highlighting.md` | Reviewed | Merged locally |
 | `W4-3` Messaging connectors | `feat/messaging-connectors` | `bfc3c81caa` | `69fbd0e4c5` | 25 checks and combined suites | `W4-3-messaging-connectors.md` | Reviewed | Merged locally |
 | `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `bfc3c81caa` | `eda0341607` | 25 checks and combined suites | `W4-4-voice-stt-tts.md` | Reviewed | Merged locally |
-| `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `bfc3c81caa` | `ec5198adfd` | 25 checks and combined suites | `W4-5-tool-call-approval-hardening.md` | Reviewed | Merged locally |
+| `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `bfc3c81caa` | `f59da8bc22` | 25 checks and combined suites | `W4-5-tool-call-approval-hardening.md` | Reviewed | Merged locally |
 | `W4-6` General bug fixes | `fix/general-bugfixes` | `bfc3c81caa` | `612c6c3388` | 25 checks and combined suites | `W4-6-general-bugfixes.md` | Reviewed | Merged locally |
-| Phase 2: Combined replay | `stack-patches/v1.0.6/combined` | `bfc3c81caa` | `9c4e9155af` | 25 checks pass, see [native results](../development.md#local-upstream-candidate-qualification) | n/a | Reviewed | Merged locally |
+| Phase 2: Combined replay | `stack-patches/v1.0.6/combined` | `bfc3c81caa` | `6fd599133e` | 25 checks pass, see [native results](../development.md#local-upstream-candidate-qualification) | n/a | Reviewed | Merged locally |
 | Pause: Private Hermes v1.0.6 | Candidate export and downstream patches | `bfc3c81caa` | `0001`-`0004` and `0008`-`0010` | All seven patches apply | n/a | Reviewed | Awaiting engine qualification |
 | Phase 3: Rebase for submission | `W1-1` through `W4-6` | `origin/main` | Pending | Pending | Refresh 17 drafts | Pending | On hold |
 
@@ -258,21 +258,19 @@ cross-engine qualification and the operator confirms Stage 2 timing:
 
 ### v1.0.6 candidate provenance
 
-`stack-patches/v1.0.6/combined` (`9c4e9155af97faf6516311a325ff8882f3a9bbb3`)
+`stack-patches/v1.0.6/combined` (`6fd599133e16211a59bb709d4075ed6bb0cf0fea`)
 includes all 17 local wave branches on Hermes v1.0.6
 (`bfc3c81caa2837c53baa6930c3c9a458b1c0acc0`, image index
-`sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b`).
+`sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b`),
+rebuilt as a clean one-merge-per-branch replay after folding trailing fixups
+into their owning logical commits with exact tree parity against the verified
+pre-tidy combined tree (`9c4e9155af97faf6516311a325ff8882f3a9bbb3`).
 The [export rules](../update-workflow.md#rebuild-the-candidate-patch-for-a-new-release)
 produce `components/hermes/patches/0001-upstream-candidates.patch`
 (370 paths, SHA-256
 `5eb53dcd789938813359dd01f86edc2ba99f092b0f79c7b3daf9fd0e007a8b2a`).
-All seven patches apply in order to the pinned source. Image qualification
-remains pending.
-
-The combined branch keeps the original `W3-3` commits. Folding the cron
-test fix into its owning commit leaves identical trees at `3ec6dc9a6d` and
-`23cda6d583` on `W3-3`, and at `ea1788fc9f` and `6475260f73` on the combined
-branch. The upstream check results apply to both pairs.
+All seven patches apply in order to the pinned source. Cross-engine live
+qualification remains pending.
 
 ### v1.0.2 build provenance
 

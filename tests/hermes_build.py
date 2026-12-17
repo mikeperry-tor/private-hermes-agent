@@ -311,12 +311,6 @@ with patch.object(approval, '_yolo_active', return_value=True), \\
         (ROOT / 'tests/fixtures/ssh-workspace-files.py').read_text())
     run('run', '--rm', '-i', '--network', 'none', '--cap-drop', 'ALL',
         '--entrypoint', PYTHON, IMAGE, '-c',
-        (ROOT / 'tests/fixtures/mcp-server-instructions.py').read_text())
-    run('run', '--rm', '-i', '--network', 'none', '--cap-drop', 'ALL',
-        '--entrypoint', PYTHON, IMAGE, '-c',
-        (ROOT / 'tests/fixtures/mcp-unwrap-result.py').read_text())
-    run('run', '--rm', '-i', '--network', 'none', '--cap-drop', 'ALL',
-        '--entrypoint', PYTHON, IMAGE, '-c',
         (ROOT / 'tests/fixtures/managed-media-cache.py').read_text())
     # External link-preview and direct-WebRTC GPT-Live routes must refuse requests in private content modes.
     for mode in ('tor_proxied', 'ask', 'off'):
@@ -482,6 +476,8 @@ from plugins.platforms.signal.adapter import _encode_attachment_data_uri
 from plugins.platforms.simplex.adapter import _SHARED_FILES
 from speech.synthesis.openai_compatible import _is_response_format_rejection
 from tools.calls import CallIds, _pre_dispatch_guards
+from tools.mcp.manager import get_mcp_server_instructions
+from tools.mcp.policy import _McpUnwrappedResult
 from unittest.mock import patch
 
 # Downstream 0004: unattended plugin auto-apply stays disabled by default, with explicit opt-in preserved.
@@ -516,6 +512,7 @@ assert callable(get_cron_job_context) and 'cron_smart_policy' in DEFAULT_CONFIG[
 assert 'mimetypes.guess_type' in inspect.getsource(GoogleChatAdapter.send_voice)
 assert _SHARED_FILES == '/mnt/simplex-files'
 assert callable(_encode_attachment_data_uri) and callable(_is_response_format_rejection)
+assert callable(get_mcp_server_instructions) and getattr(_McpUnwrappedResult('ok'), '_mcp_is_ok', False) is True
 with patch('hermes_cli.plugins._dispatch_pre_tool_call_hooks', side_effect=RuntimeError('sentinel')):
     _, blocked = _pre_dispatch_guards('terminal', {'command': 'ls'}, False, CallIds(), [])
 assert blocked is not None and blocked[1] == 'plugin_block' and 'sentinel' not in blocked[2], blocked
