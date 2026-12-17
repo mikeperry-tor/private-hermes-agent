@@ -41,9 +41,9 @@ export async function browserContentMode() {
   return policy?.mode || 'off'
 }
 
-// A saved gateway can still offer live voice after the local deployment changes.
-// Require both the page policy and a fresh local decision before opening a peer.
-export async function allowBrowserVoiceLive() {
+// A saved gateway can offer live voice and link previews even when the local
+// deployment forbids them. Require both the page policy and a fresh local decision.
+export async function allowBrowserNativeContent() {
   return (await browserContentMode()) === 'browser_native' && (await readPolicy()).mode === 'browser_native'
 }
 

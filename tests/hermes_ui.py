@@ -43,6 +43,7 @@ def main():
         'cp /run/public-fixture.json ../../tests/fixtures/session-resume-active-turn.json && '
         'ln -sfn /opt/hermes/scripts/vitest-worker-slots.mjs ../../scripts/vitest-worker-slots.mjs && '
         'exec node node_modules/vitest/vitest.mjs run --project ui --project ui-node "$@"', 'vitest',
+        'src/lib/private-link-previews.test.ts',
         'src/lib/private-image-download.test.ts', 'src/lib/browser-image-copy.test.ts',
         'src/lib/browser-desktop-bridge-ownership-download.test.ts',
         'src/lib/browser-session-workspace-files.test.tsx',

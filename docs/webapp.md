@@ -347,6 +347,10 @@ placeholders.
   thumbnail, connector, and pet image renderers all pass through the private
   image gate. Browser-hosted link-title fetching is disabled, and favicon
   discovery stays desktop-only.
+- **Link previews.** In private modes, GitHub pull requests and Linear issues
+  remain clickable without automatic lookups, including through saved gateways.
+  The WebApp requires both the page and the local deployment to allow
+  `browser_native` before requesting a preview.
 - **Audio, video, and social players:** In private modes, external audio, video,
   posters, subtitles, manifests, and social embeds stay as placeholders with
   external links, overriding saved social preferences. Browser-native

@@ -1915,21 +1915,21 @@ index a397e00177..da40887036 100644
  
  const KNOWN_IMAGE_EXTENSION_RE = /\.(?:apng|avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i
 diff --git a/apps/desktop/src/lib/gemini-live.ts b/apps/desktop/src/lib/gemini-live.ts
-index dd335622ae..bb76aff1cf 100644
+index dd335622ae..3892a66c1e 100644
 --- a/apps/desktop/src/lib/gemini-live.ts
 +++ b/apps/desktop/src/lib/gemini-live.ts
 @@ -1,4 +1,6 @@
  import type { OwnerScope } from '@/api/client'
-+import { allowBrowserVoiceLive } from '@/components/ui/private-content'
++import { allowBrowserNativeContent } from '@/components/ui/private-content'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
- 
+
  import { GeminiCaptionFilter } from './gemini-live-captions'
  import { base64FromBytes, bytesFromBase64, float32ToPcm16, resampleLinear } from './live-pcm'
 @@ -287,6 +289,14 @@ export class GeminiLiveSession implements VoiceLiveTransport {
        throw new DOMException('Microphone capture is unavailable here', 'NotSupportedError')
      }
- 
-+    if (isBrowserHostedDesktop() && !(await allowBrowserVoiceLive())) {
+
++    if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
 +      throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
 +    }
 +
@@ -1940,6 +1940,63 @@ index dd335622ae..bb76aff1cf 100644
      this.seedHistory = history
      this.startedAt = Date.now()
      this.phase = 'connecting'
+diff --git a/apps/desktop/src/lib/github-pr-links.ts b/apps/desktop/src/lib/github-pr-links.ts
+index fb12d08ca3..50a861e28d 100644
+--- a/apps/desktop/src/lib/github-pr-links.ts
++++ b/apps/desktop/src/lib/github-pr-links.ts
+@@ -15,7 +15,9 @@ import {
+   getApiRequestConnection,
+   getApiRequestProfile
+ } from '@/api/client'
++import { allowBrowserNativeContent } from '@/components/ui/private-content'
+ import { hermesApi } from '@/hermes'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+ import { queryClient } from '@/lib/query-client'
+ import { useStoresSelector } from '@/lib/use-session-slice'
+
+@@ -327,8 +329,11 @@ async function fetchPreview(
+
+   try {
+     // Passive read: the owner's profile routes it, without the foreground slot an explicit scope takes.
+-    const value = await withLookupSlot(() => {
+-      if (ambientOwnerChanged(owner, startEpoch, startLocalMode)) {
++    const value = await withLookupSlot(async () => {
++      if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
++        return null
++      }
++      if (signal?.aborted || ambientOwnerChanged(owner, startEpoch, startLocalMode)) {
+         throw abortError(signal)
+       }
+
+diff --git a/apps/desktop/src/lib/linear-issue-links.ts b/apps/desktop/src/lib/linear-issue-links.ts
+index e8438e0a2e..90ce32a162 100644
+--- a/apps/desktop/src/lib/linear-issue-links.ts
++++ b/apps/desktop/src/lib/linear-issue-links.ts
+@@ -9,8 +9,10 @@ import { type QueryKey, queryOptions, useQuery } from '@tanstack/react-query'
+ import { useCallback, useMemo } from 'react'
+
+ import { $apiRequestLocalMode, $apiRequestScope } from '@/api/client'
++import { allowBrowserNativeContent } from '@/components/ui/private-content'
+ import { hermesApi } from '@/hermes'
+ import { type GithubPrOwner, githubPrOwnerFor, type GithubPrScopeOwner } from '@/lib/github-pr-links'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+ import { queryClient } from '@/lib/query-client'
+ import { useStoresSelector } from '@/lib/use-session-slice'
+
+@@ -321,8 +323,11 @@ async function fetchPreview(owner: LinearIssueOwner, ref: IssueKeyRef, signal?:
+   const startLocalMode = $apiRequestLocalMode.get()
+
+   try {
+-    const value = await withLookupSlot(() => {
+-      if (ambientOwnerChanged(owner, startEpoch, startLocalMode)) {
++    const value = await withLookupSlot(async () => {
++      if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
++        return null
++      }
++      if (signal?.aborted || ambientOwnerChanged(owner, startEpoch, startLocalMode)) {
+         throw abortError(signal)
+       }
+
 diff --git a/apps/desktop/src/lib/media.remote.test.ts b/apps/desktop/src/lib/media.remote.test.ts
 index 3a79d04c98..52825d1d60 100644
 --- a/apps/desktop/src/lib/media.remote.test.ts
@@ -2177,6 +2234,64 @@ index 0000000000..e9f36e4b1c
 +  expect(fetchMock.mock.calls.map(call => String(call[0]))).toEqual(['/api/private-content/policy', SRC])
 +  expect(confirm).not.toHaveBeenCalled()
 +})
+diff --git a/apps/desktop/src/lib/private-link-previews.test.ts b/apps/desktop/src/lib/private-link-previews.test.ts
+new file mode 100644
+index 0000000000..efa5492851
+--- /dev/null
++++ b/apps/desktop/src/lib/private-link-previews.test.ts
+@@ -0,0 +1,52 @@
++// @vitest-environment jsdom
++import { afterEach, expect, it, vi } from 'vitest'
++
++const owner = { connectionId: 'saved-gateway', identity: 'saved-gateway', profile: 'research' }
++
++async function setup(mode: string) {
++  document.documentElement.dataset.hermesDesktopHost = 'browser'
++  const policy = vi.fn(async () => Response.json({ mode, origins: [] }))
++  vi.stubGlobal('fetch', policy)
++  const api = vi.fn(async () => null)
++  Object.defineProperty(window, 'hermesDesktop', { configurable: true, value: { api } })
++
++  const { loadGithubPrPreview } = await import('./github-pr-links')
++  const { loadLinearIssuePreview } = await import('./linear-issue-links')
++  const preview = (number: number) => Promise.all([
++    loadGithubPrPreview({ number, owner: 'test', repo: 'project' }, owner),
++    loadLinearIssuePreview({ identifier: `TEST-${number}`, workspace: 'test' }, owner)
++  ])
++
++  return { api, policy, preview }
++}
++
++afterEach(() => {
++  delete document.documentElement.dataset.hermesDesktopHost
++  Reflect.deleteProperty(window, 'hermesDesktop')
++  vi.unstubAllGlobals()
++  vi.resetModules()
++})
++
++it.each(['tor_proxied', 'ask', 'off', 'invalid'])('keeps saved gateway links passive in %s', async mode => {
++  const { api, preview } = await setup(mode)
++  const entries = await preview(1)
++  expect(entries.map(entry => entry.status)).toEqual(['error', 'error'])
++  expect(api).not.toHaveBeenCalled()
++})
++
++it('requires fresh local permission for each saved gateway preview', async () => {
++  const { api, policy, preview } = await setup('browser_native')
++  await preview(1)
++  for (const prefix of ['/api/git/github-pr?', '/api/linear/issue?']) {
++    expect(api).toHaveBeenCalledWith(expect.objectContaining({
++      connectionId: owner.connectionId,
++      path: expect.stringContaining(prefix)
++    }))
++  }
++  api.mockClear()
++  policy.mockImplementation(async () => Response.json({ mode: 'off', origins: [] }))
++  await preview(2)
++  policy.mockRejectedValue(new Error('offline'))
++  await preview(3)
++  expect(api).not.toHaveBeenCalled()
++})
 diff --git a/apps/desktop/src/lib/private-voice.test.ts b/apps/desktop/src/lib/private-voice.test.ts
 new file mode 100644
 index 0000000000..649ebaebe6
@@ -2268,21 +2383,21 @@ index 0000000000..649ebaebe6
 +  expect(socketCtor).not.toHaveBeenCalled()
 +})
 diff --git a/apps/desktop/src/lib/realtime-socket-live.ts b/apps/desktop/src/lib/realtime-socket-live.ts
-index b41d8bdb8f..ddb2fe7b43 100644
+index b41d8bdb8f..e97ead944b 100644
 --- a/apps/desktop/src/lib/realtime-socket-live.ts
 +++ b/apps/desktop/src/lib/realtime-socket-live.ts
 @@ -1,4 +1,6 @@
  import type { OwnerScope } from '@/api/client'
-+import { allowBrowserVoiceLive } from '@/components/ui/private-content'
++import { allowBrowserNativeContent } from '@/components/ui/private-content'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
- 
+
  import { base64FromBytes, float32ToPcm16 } from './live-pcm'
  import { openRealtimeMic, type RealtimeMic } from './realtime-socket-mic'
 @@ -187,6 +189,14 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
        throw new DOMException('Microphone capture is unavailable here', 'NotSupportedError')
      }
- 
-+    if (isBrowserHostedDesktop() && !(await allowBrowserVoiceLive())) {
+
++    if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
 +      throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
 +    }
 +
@@ -2294,22 +2409,22 @@ index b41d8bdb8f..ddb2fe7b43 100644
      // Mint (or take the prewarmed grant) while the mic opens.
      const grant = takeLiveGrant<RealtimeGrant>(this.engine, this.owner, history)
 diff --git a/apps/desktop/src/lib/voice-live-grant.ts b/apps/desktop/src/lib/voice-live-grant.ts
-index b6103aa8f9..cadd80626f 100644
+index b6103aa8f9..bca0dca50b 100644
 --- a/apps/desktop/src/lib/voice-live-grant.ts
 +++ b/apps/desktop/src/lib/voice-live-grant.ts
 @@ -1,5 +1,7 @@
  import { type OwnerScope, ownerScoped } from '@/api/client'
-+import { allowBrowserVoiceLive } from '@/components/ui/private-content'
++import { allowBrowserNativeContent } from '@/components/ui/private-content'
  import { hermesApi } from '@/hermes'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
- 
+
  import type { LiveEngineMode, LiveHistoryMessage } from './voice-live'
- 
+
 @@ -62,6 +64,10 @@ export async function mintLiveGrant<T extends Record<string, unknown>>(
    owner: null | OwnerScope,
    body: Record<string, unknown>
  ): Promise<T> {
-+  if (isBrowserHostedDesktop() && !(await allowBrowserVoiceLive())) {
++  if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
 +    throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
 +  }
 +
@@ -2321,22 +2436,22 @@ index b6103aa8f9..cadd80626f 100644
    const cached = cache.get(key)
    cache.delete(key)
 +
-+  if (isBrowserHostedDesktop() && !(await allowBrowserVoiceLive())) {
++  if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
 +    throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
 +  }
 +
    const ttl = GRANT_TTL_MS[engine] ?? 0
- 
+
    if (cached && cached.historyKey === historyKey(history) && Date.now() - cached.mintedAt < ttl) {
 diff --git a/apps/desktop/src/lib/voice-live.ts b/apps/desktop/src/lib/voice-live.ts
-index 88ea8059c9..1d398c65ee 100644
+index 88ea8059c9..a06d36cf58 100644
 --- a/apps/desktop/src/lib/voice-live.ts
 +++ b/apps/desktop/src/lib/voice-live.ts
 @@ -7,7 +7,9 @@ import {
    type ResolvedOwner,
    resolveOwnerNow
  } from '@/api/client'
-+import { allowBrowserVoiceLive, browserContentMode } from '@/components/ui/private-content'
++import { allowBrowserNativeContent, browserContentMode } from '@/components/ui/private-content'
  import { hermesApi } from '@/hermes'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
  import { LiveCommentaryQueue } from '@/lib/voice-live-commentary'
@@ -2356,9 +2471,9 @@ index 88ea8059c9..1d398c65ee 100644
        path: '/api/audio/voice-live/status'
 @@ -629,6 +636,12 @@ export class VoiceLiveSession implements VoiceLiveTransport {
    }
- 
+
    async start(history: LiveHistoryMessage[]): Promise<void> {
-+    if (isBrowserHostedDesktop() && !(await allowBrowserVoiceLive())) {
++    if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
 +      throw new Error('Deployment policy disables GPT-Live WebRTC.')
 +    }
 +    if (this.finalized) {
