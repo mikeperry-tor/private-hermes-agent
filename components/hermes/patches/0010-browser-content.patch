@@ -1915,7 +1915,7 @@ index a397e00177..da40887036 100644
  
  const KNOWN_IMAGE_EXTENSION_RE = /\.(?:apng|avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i
 diff --git a/apps/desktop/src/lib/gemini-live.ts b/apps/desktop/src/lib/gemini-live.ts
-index dd335622ae..3892a66c1e 100644
+index dd335622ae..b902bedd6e 100644
 --- a/apps/desktop/src/lib/gemini-live.ts
 +++ b/apps/desktop/src/lib/gemini-live.ts
 @@ -1,4 +1,6 @@
@@ -1940,6 +1940,17 @@ index dd335622ae..3892a66c1e 100644
      this.seedHistory = history
      this.startedAt = Date.now()
      this.phase = 'connecting'
+@@ -437,6 +447,10 @@ export class GeminiLiveSession implements VoiceLiveTransport {
+   }): Promise<void> {
+     const minted = await this.mintSession(options)
+
++    // Check every dial, including reconnects and quota fallbacks.
++    if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
++      throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
++    }
+     if (this.abandoned) {
+       throw new Error('Gemini Live call closed while connecting.')
+     }
 diff --git a/apps/desktop/src/lib/github-pr-links.ts b/apps/desktop/src/lib/github-pr-links.ts
 index fb12d08ca3..50a861e28d 100644
 --- a/apps/desktop/src/lib/github-pr-links.ts
@@ -2294,10 +2305,10 @@ index 0000000000..efa5492851
 +})
 diff --git a/apps/desktop/src/lib/private-voice.test.ts b/apps/desktop/src/lib/private-voice.test.ts
 new file mode 100644
-index 0000000000..649ebaebe6
+index 0000000000..538225d081
 --- /dev/null
 +++ b/apps/desktop/src/lib/private-voice.test.ts
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,154 @@
 +// @vitest-environment jsdom
 +import { afterEach, expect, it, vi } from 'vitest'
 +
@@ -2382,8 +2393,78 @@ index 0000000000..649ebaebe6
 +  expect(microphone).not.toHaveBeenCalled()
 +  expect(socketCtor).not.toHaveBeenCalled()
 +})
++
++it.each(['grok-live', 'elevenlabs-live', 'gemini-live'] as const)(
++  'rechecks local policy after %s has its grant and the microphone opens',
++  async engine => {
++    const { api, microphone, policy } = await setup('browser_native')
++    const socket = vi.fn(function () { throw new Error('socket constructed') })
++    vi.stubGlobal('WebSocket', socket)
++    const permission = Promise.withResolvers<MediaStream>()
++    const stop = vi.fn()
++    microphone.mockReturnValue(permission.promise)
++    api.mockResolvedValue({
++      ok: true, token: 'tok', url: 'wss://example.invalid/live', session_update: {},
++      ws_url: 'wss://example.invalid/live', model: 'test'
++    })
++    const { GeminiLiveSession } = await import('./gemini-live')
++    const { RealtimeSocketLiveSession } = await import('./realtime-socket-live')
++    const session = engine === 'gemini-live'
++      ? new GeminiLiveSession(handlers, owner)
++      : new RealtimeSocketLiveSession(engine, handlers, owner)
++
++    const started = session.start([])
++    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(1))
++    expect(microphone).toHaveBeenCalled()
++    policy.mockImplementation(async () => Response.json({ mode: 'off', origins: [] }))
++    permission.resolve({ getTracks: () => [{ stop }] } as unknown as MediaStream)
++    await expect(started).rejects.toThrow(/deployment policy/)
++    expect(socket).not.toHaveBeenCalled()
++    expect(stop).toHaveBeenCalled()
++  }
++)
++
++it.each(['microphone', 'session'])('stops GPT-Live if policy changes during %s setup', async step => {
++  const { api, microphone, policy, session } = await setup('browser_native')
++  const stop = vi.fn()
++  const close = vi.fn()
++  const connect = vi.fn()
++  const restrict = () => policy.mockImplementation(async () => Response.json({ mode: 'off', origins: [] }))
++  vi.stubGlobal('RTCPeerConnection', class {
++    addEventListener = vi.fn()
++    close = close
++    createDataChannel = () => ({ addEventListener: vi.fn(), close: vi.fn() })
++    createOffer = async () => ({})
++    iceGatheringState = 'complete'
++    localDescription = { sdp: 'offer' }
++    setLocalDescription = vi.fn()
++    setRemoteDescription = connect
++  })
++  microphone.mockImplementation(async () => {
++    if (step === 'microphone') restrict()
++    return { getAudioTracks: () => [], getTracks: () => [{ stop }] }
++  })
++  api.mockImplementationOnce(async () => {
++    restrict()
++    return { ok: true, transport: { sdp: 'answer' }, release_id: 'test' }
++  })
++
++  await expect(session.start([])).rejects.toThrow(/WebRTC/)
++  expect(connect).not.toHaveBeenCalled()
++  expect(stop).toHaveBeenCalled()
++  expect(close).toHaveBeenCalled()
++  if (step === 'microphone') {
++    expect(api).not.toHaveBeenCalled()
++  } else {
++    expect(api).toHaveBeenCalledTimes(2)
++    expect(api).toHaveBeenLastCalledWith(expect.objectContaining({
++      connectionId: owner.connectionId,
++      path: '/api/audio/voice-live/release'
++    }))
++  }
++})
 diff --git a/apps/desktop/src/lib/realtime-socket-live.ts b/apps/desktop/src/lib/realtime-socket-live.ts
-index b41d8bdb8f..e97ead944b 100644
+index b41d8bdb8f..15d2cf1d19 100644
 --- a/apps/desktop/src/lib/realtime-socket-live.ts
 +++ b/apps/desktop/src/lib/realtime-socket-live.ts
 @@ -1,4 +1,6 @@
@@ -2408,6 +2489,21 @@ index b41d8bdb8f..e97ead944b 100644
      this.startedAt = Date.now()
      // Mint (or take the prewarmed grant) while the mic opens.
      const grant = takeLiveGrant<RealtimeGrant>(this.engine, this.owner, history)
+@@ -221,6 +231,14 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
+         this.handlers.onAuthFallback?.(fallback)
+       }
+
++      // Microphone permission can outlast the policy that allowed the grant.
++      if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
++        throw new Error('Live voice engines use direct browser WebRTC or WebSockets and are disabled by deployment policy.')
++      }
++      if (this.finalized) {
++        return
++      }
++
+       await this.openSocket(minted.url, minted.token, minted.session_update)
+     } catch (error) {
+       this.teardown()
 diff --git a/apps/desktop/src/lib/voice-live-grant.ts b/apps/desktop/src/lib/voice-live-grant.ts
 index b6103aa8f9..bca0dca50b 100644
 --- a/apps/desktop/src/lib/voice-live-grant.ts
@@ -2444,7 +2540,7 @@ index b6103aa8f9..bca0dca50b 100644
 
    if (cached && cached.historyKey === historyKey(history) && Date.now() - cached.mintedAt < ttl) {
 diff --git a/apps/desktop/src/lib/voice-live.ts b/apps/desktop/src/lib/voice-live.ts
-index 88ea8059c9..a06d36cf58 100644
+index 88ea8059c9..88e53ef12c 100644
 --- a/apps/desktop/src/lib/voice-live.ts
 +++ b/apps/desktop/src/lib/voice-live.ts
 @@ -7,7 +7,9 @@ import {
@@ -2469,19 +2565,49 @@ index 88ea8059c9..a06d36cf58 100644
      const response = await hermesApi<{ ok: boolean } & Record<string, unknown>>({
        ...(scope === undefined ? profileScoped() : capabilityScoped(scope)),
        path: '/api/audio/voice-live/status'
-@@ -629,6 +636,12 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+@@ -628,7 +635,23 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+     return transcriptWindow(this.transcript)
    }
 
-   async start(history: LiveHistoryMessage[]): Promise<void> {
-+    if (isBrowserHostedDesktop() && !(await allowBrowserNativeContent())) {
-+      throw new Error('Deployment policy disables GPT-Live WebRTC.')
++  private async checkLivePolicy(): Promise<void> {
++    try {
++      if (!(await allowBrowserNativeContent())) {
++        throw new Error('Deployment policy disables GPT-Live WebRTC.')
++      }
++    } catch (error) {
++      // A late denial must stop capture and release any billed session.
++      if (this.peer) this.close()
++      throw error
 +    }
++  }
++
+   async start(history: LiveHistoryMessage[]): Promise<void> {
++    if (isBrowserHostedDesktop()) await this.checkLivePolicy()
 +    if (this.finalized) {
 +      return
 +    }
      if (this.peer) {
        throw new Error('GPT-Live session already started')
      }
+@@ -709,6 +732,8 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+     await connection.setLocalDescription(offer)
+     await waitForIceGathering(connection)
+
++    // The microphone prompt can stay open across a deployment change.
++    if (!this.finalized && isBrowserHostedDesktop()) await this.checkLivePolicy()
+     if (this.finalized) {
+       return
+     }
+@@ -763,6 +788,9 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+     if (fallback) {
+       this.handlers.onAuthFallback?.(fallback)
+     }
++    // The answer can arrive after the deployment has disabled direct media.
++    if (isBrowserHostedDesktop()) await this.checkLivePolicy()
++    if (this.finalized) return
+     await connection.setRemoteDescription({ sdp: response.transport.sdp, type: 'answer' })
+   }
+
 diff --git a/apps/desktop/src/plugins/hermes-bots/avatar.tsx b/apps/desktop/src/plugins/hermes-bots/avatar.tsx
 index dcf88a515e..f02b22ccf2 100644
 --- a/apps/desktop/src/plugins/hermes-bots/avatar.tsx

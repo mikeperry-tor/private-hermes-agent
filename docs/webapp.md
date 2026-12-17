@@ -379,7 +379,10 @@ placeholders.
   preserves the profile's voice preference for `browser_native`.
   The WebApp requires both the page policy and a fresh response from the local
   deployment to allow `browser_native` before it opens a direct WebRTC or
-  WebSocket live-voice connection (including before using any prewarmed grant).
+  WebSocket live-voice connection. It checks again after microphone permission
+  and any prewarmed grant, including on Gemini reconnects. GPT-Live checks
+  before sending the offer and applying the answer. If the policy check fails,
+  the WebApp stops capture and requests release of any billed GPT-Live session.
   The local gateway also reports live voice unavailable at
   `GET /api/audio/voice-live/status` and rejects
   `POST /api/audio/voice-live/session`, `POST /api/audio/voice-live/release`,
