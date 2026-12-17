@@ -787,36 +787,18 @@ index 9d34a048a8..127b2a1335 100644
          className={cn('pointer-events-none absolute inset-0 size-full max-w-none object-cover', BLEND_CLASS[art.blend])}
          src={art.src}
 diff --git a/apps/desktop/src/app/settings/config-settings.tsx b/apps/desktop/src/app/settings/config-settings.tsx
-index 9e12fcd708..d8fda82acc 100644
+index 9e12fcd708..b55661bb47 100644
 --- a/apps/desktop/src/app/settings/config-settings.tsx
 +++ b/apps/desktop/src/app/settings/config-settings.tsx
-@@ -5,11 +5,13 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
- import { type SetURLSearchParams, useSearchParams } from 'react-router'
- 
- import { Button } from '@/components/ui/button'
-+import { useExternalPolicy } from '@/components/ui/private-content'
- import { Input } from '@/components/ui/input'
- import { SegmentedControl } from '@/components/ui/segmented-control'
- import { getElevenLabsVoices, getHermesConfigSchema } from '@/hermes'
- import { useI18n } from '@/i18n'
- import { triggerHaptic } from '@/lib/haptics'
-+import { isBrowserHostedDesktop } from '@/lib/platform'
- import { isSubmitEnter } from '@/lib/ime'
- import { asText } from '@/lib/text'
- import { confirm } from '@/store/confirm'
-@@ -289,14 +291,29 @@ function isUnifiedGlobalModel(
-   )
- }
- 
-+const PRIVATE_VOICE_LIVE_PREFIXES = [
-+  'voice.gpt_live.',
-+  'voice.grok_live.',
-+  'voice.gemini_live.',
-+  'voice.elevenlabs_live.'
-+] as const
-+
- function filterConfigVisibleFields(
-   activeSectionId: string,
+@@ -64,6 +64,7 @@ import {
+   isExternalMemoryProvider,
+   sectionFieldEntries,
+   setConfigField,
++  usePrivateVoiceMode,
+   voiceFieldVisible
+ } from './helpers'
+ import { HostGatedConfigField } from './host-gated-config-field'
+@@ -294,9 +295,13 @@ function filterConfigVisibleFields(
    fields: [string, ConfigFieldSchema][],
    config: HermesConfigRecord,
    agentModel: boolean | undefined,
@@ -827,29 +809,24 @@ index 9e12fcd708..d8fda82acc 100644
 -  const voiceFiltered = activeSectionId === 'voice' ? fields.filter(([key]) => voiceFieldVisible(key, config)) : fields
 +  const voiceFiltered =
 +    activeSectionId === 'voice'
-+      ? fields.filter(
-+          ([key]) =>
-+            voiceFieldVisible(key, config) &&
-+            (!privateVoiceMode || !PRIVATE_VOICE_LIVE_PREFIXES.some(prefix => key.startsWith(prefix)))
-+        )
++      ? fields.filter(([key]) => voiceFieldVisible(key, config, privateVoiceMode))
 +      : fields
- 
+
    return voiceFiltered.filter(
      ([key]) =>
-@@ -729,6 +746,9 @@ function ConfigSettingsInner({
+@@ -729,6 +734,8 @@ function ConfigSettingsInner({
        : agentModel || subpage === undefined || configSubpageForField(activeSectionId, key) === subpage
    )
- 
-+  const deployment = useExternalPolicy()
-+  const privateVoiceMode = isBrowserHostedDesktop() && deployment?.mode !== 'browser_native'
+
++  const privateVoiceMode = usePrivateVoiceMode()
 +
    const { showModelSettings, showDesktopSettings, showAttachments, portalSafety, showSharedMetrics } =
      useConfigSectionVisibility({ activeSectionId, agentModel, subpage, hasOwner: Boolean(owner) })
- 
-@@ -856,7 +876,14 @@ function ConfigSettingsInner({
+
+@@ -856,7 +863,14 @@ function ConfigSettingsInner({
      )
    }
- 
+
 -  const visibleFields = filterConfigVisibleFields(activeSectionId, fields, config, agentModel, unifiedGlobalModel)
 +  const visibleFields = filterConfigVisibleFields(
 +    activeSectionId,
@@ -862,8 +839,8 @@ index 9e12fcd708..d8fda82acc 100644
    if (portalSafety) {
      return renderPage(
        <PortalSafetySettings
-@@ -884,7 +911,14 @@ function ConfigSettingsInner({
- 
+@@ -884,7 +898,14 @@ function ConfigSettingsInner({
+
    const renderField = ([key, field]: [string, ConfigFieldSchema]) => (
      <div className="scroll-mt-6 rounded-lg" id={`setting-field-${key}`} key={key}>
 -      {key === 'delegation.model' ? (
@@ -878,7 +855,7 @@ index 9e12fcd708..d8fda82acc 100644
          <SubagentModelGate scope={writeScope ?? scopeProfile}>
            <DelegationRouteRow config={config} onConfigChange={updateConfig} scope={writeScope ?? scopeProfile} />
          </SubagentModelGate>
-@@ -945,7 +979,7 @@ function ConfigSettingsInner({
+@@ -945,7 +966,7 @@ function ConfigSettingsInner({
            value={configFieldValue(config, key)}
          />
        )}
@@ -887,15 +864,51 @@ index 9e12fcd708..d8fda82acc 100644
          <LiveVoiceAccess
            authFor={authKey => getNested(config, authKey)}
            onAuthChange={(authKey, value) => updateConfig(setConfigField(config, authKey, value))}
+diff --git a/apps/desktop/src/app/settings/helpers.ts b/apps/desktop/src/app/settings/helpers.ts
+index b7d88ef53d..671d16f6d8 100644
+--- a/apps/desktop/src/app/settings/helpers.ts
++++ b/apps/desktop/src/app/settings/helpers.ts
+@@ -1,4 +1,6 @@
++import { useExternalPolicy } from '@/components/ui/private-content'
+ import { foldPersonalityName } from '@/lib/personalities'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+ import { asText, normalize } from '@/lib/text'
+ import { LIVE_ENGINE_SIGN_IN } from '@/lib/voice-live'
+ import { localShowReasoning } from '@/store/reasoning-disclosure'
+@@ -179,7 +181,23 @@ export function clearsEnabledToolsets(prev: HermesConfigRecord, next: HermesConf
+ // page share this rule so every indexed field can actually mount when opened.
+ const LIVE_AUTH_KEYS = new Set(Object.values(LIVE_ENGINE_SIGN_IN).map(signIn => signIn.authKey))
+
+-export function voiceFieldVisible(key: string, config: HermesConfigRecord): boolean {
++const PRIVATE_VOICE_LIVE_PREFIXES = [
++  'voice.gpt_live.',
++  'voice.grok_live.',
++  'voice.gemini_live.',
++  'voice.elevenlabs_live.'
++] as const
++
++export function usePrivateVoiceMode(): boolean {
++  const deployment = useExternalPolicy()
++  return isBrowserHostedDesktop() && deployment?.mode !== 'browser_native'
++}
++
++export function voiceFieldVisible(key: string, config: HermesConfigRecord, privateVoiceMode = false): boolean {
++  if (privateVoiceMode && PRIVATE_VOICE_LIVE_PREFIXES.some(prefix => key.startsWith(prefix))) {
++    return false
++  }
++
+   // `voice.<engine>.auth` is drawn by the live voice accounts panel under the engine picker.
+   if (LIVE_AUTH_KEYS.has(key)) {
+     return false
 diff --git a/apps/desktop/src/app/settings/private-voice-settings.test.tsx b/apps/desktop/src/app/settings/private-voice-settings.test.tsx
 new file mode 100644
-index 0000000000..6be9f4198b
+index 0000000000..97bc6a2075
 --- /dev/null
 +++ b/apps/desktop/src/app/settings/private-voice-settings.test.tsx
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,158 @@
 +// @vitest-environment jsdom
 +import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
++import { cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 +import { createRef } from 'react'
 +import { MemoryRouter } from 'react-router'
 +import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -910,6 +923,7 @@ index 0000000000..6be9f4198b
 +vi.mock('@/hermes', async () => ({
 +  ...(await vi.importActual<typeof ConfigApi>('@/api/config')),
 +  profileScopeKey: (scope?: unknown) => (typeof scope === 'string' && scope.trim()) || 'default',
++  getEnvVars: async () => ({}),
 +  getHermesConfigRecord: (profile?: string) => getHermesConfigRecord(profile),
 +  getHermesConfigSchema: () => getHermesConfigSchema(),
 +  saveHermesConfig: (config: unknown, profile?: string) => saveHermesConfig(config, profile),
@@ -917,6 +931,10 @@ index 0000000000..6be9f4198b
 +  getTerminalBackends: vi.fn().mockResolvedValue({ backends: [] }),
 +  getStatus: vi.fn().mockResolvedValue({}),
 +  setApiRequestProfile: () => {}
++}))
++
++vi.mock('@/app/gateway/hooks/use-gateway-request', () => ({
++  useGatewayRequest: () => ({ requestGateway: vi.fn() })
 +}))
 +
 +vi.mock('@/store/confirm', () => ({ confirm: vi.fn().mockResolvedValue(true) }))
@@ -961,7 +979,7 @@ index 0000000000..6be9f4198b
 +  }
 +}
 +
-+async function renderVoiceSettings(mode: string) {
++function setVoicePolicy(mode: string) {
 +  document.documentElement.dataset.hermesDesktopHost = 'browser'
 +  vi.stubGlobal(
 +    'fetch',
@@ -976,7 +994,10 @@ index 0000000000..6be9f4198b
 +  )
 +  getHermesConfigRecord.mockResolvedValue(VOICE_CONFIG)
 +  getHermesConfigSchema.mockResolvedValue(VOICE_SCHEMA)
++}
 +
++async function renderVoiceSettings(mode: string) {
++  setVoicePolicy(mode)
 +  const { ConfigSettings } = await import('./config-settings')
 +  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 +  render(
@@ -1027,6 +1048,85 @@ index 0000000000..6be9f4198b
 +    ).toBeNull()
 +  })
 +})
++
++it.each(['off', 'browser_native'])('indexes only available voice controls in %s', async mode => {
++  setVoicePolicy(mode)
++  const { useSettingsSearchCatalog } = await import('./use-settings-search')
++  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
++  const { result } = renderHook(() => useSettingsSearchCatalog(true), {
++    wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
++  })
++
++  const keys = () => result.current.configEntries.map(entry => entry.target.field)
++  await waitFor(() => expect(keys()).toContain('voice.max_recording_seconds'))
++  expect(keys()).toContain('voice.voice_chat_mode')
++  for (const key of Object.keys(VOICE_SCHEMA.fields).filter(key => key.includes('_live.'))) {
++    expect(keys().includes(key)).toBe(mode === 'browser_native')
++  }
++})
+diff --git a/apps/desktop/src/app/settings/settings-search.ts b/apps/desktop/src/app/settings/settings-search.ts
+index 9e8c3675d6..f38ffc4ef9 100644
+--- a/apps/desktop/src/app/settings/settings-search.ts
++++ b/apps/desktop/src/app/settings/settings-search.ts
+@@ -79,7 +79,8 @@ export function buildConfigSearchEntries(
+   schema: Record<string, ConfigFieldSchema> | null | undefined,
+   config: HermesConfigRecord | null | undefined,
+   copy: ConfigSearchCopy,
+-  sections: DesktopConfigSection[] = SECTIONS
++  sections: DesktopConfigSection[] = SECTIONS,
++  privateVoiceMode = false
+ ): SettingsSearchEntry[] {
+   if (!schema || !config) {
+     return []
+@@ -90,7 +91,8 @@ export function buildConfigSearchEntries(
+   return sections.flatMap(section => {
+     const context = copy.sections[section.id] ?? section.label
+     const fields = sectionFields.get(section.id) ?? []
+-    const visibleFields = section.id === 'voice' ? fields.filter(([key]) => voiceFieldVisible(key, config)) : fields
++    const visibleFields =
++      section.id === 'voice' ? fields.filter(([key]) => voiceFieldVisible(key, config, privateVoiceMode)) : fields
+
+     return visibleFields.map(([key, field]) => ({
+       context,
+diff --git a/apps/desktop/src/app/settings/use-settings-search.ts b/apps/desktop/src/app/settings/use-settings-search.ts
+index 1a6c3c86c3..0eba4d4411 100644
+--- a/apps/desktop/src/app/settings/use-settings-search.ts
++++ b/apps/desktop/src/app/settings/use-settings-search.ts
+@@ -17,6 +17,7 @@ import { useHermesConfigRecord } from '../hooks/use-config-record'
+ import { useOnProfileSwitch } from '../hooks/use-on-profile-switch'
+
+ import { SECTIONS } from './constants'
++import { usePrivateVoiceMode } from './helpers'
+ import { OTHER_SUBPAGES } from './other-subpages'
+ import { settingSearchTargets } from './settings-manifest'
+ import { buildConfigSearchEntries, buildCredentialSearchEntries, type SettingsSearchEntry } from './settings-search'
+@@ -114,14 +115,21 @@ export function useSettingsSearchCatalog(enabled: boolean) {
+   // Never expose stale profile-scoped targets while a catalog is refreshing.
+   // Field/key results wait for the current profile's data rather than briefly
+   // pointing into the previous one.
++  const privateVoiceMode = usePrivateVoiceMode()
+   const configEntries =
+     configQuery.isFetching || schemaQuery.isFetching || configQuery.isError || schemaQuery.isError
+       ? []
+-      : buildConfigSearchEntries(schemaQuery.data?.fields, configQuery.data, {
+-          fieldDescriptions: t.settings.fieldDescriptions,
+-          fieldLabels: t.settings.fieldLabels,
+-          sections: t.settings.sections
+-        })
++      : buildConfigSearchEntries(
++          schemaQuery.data?.fields,
++          configQuery.data,
++          {
++            fieldDescriptions: t.settings.fieldDescriptions,
++            fieldLabels: t.settings.fieldLabels,
++            sections: t.settings.sections
++          },
++          SECTIONS,
++          privateVoiceMode
++        )
+
+   const credentialEntries = buildCredentialSearchEntries(
+     envVarsFetching || envVarsError ? null : envVars,
 diff --git a/apps/desktop/src/components/Backdrop.tsx b/apps/desktop/src/components/Backdrop.tsx
 index 342f3d9169..6b235a2181 100644
 --- a/apps/desktop/src/components/Backdrop.tsx

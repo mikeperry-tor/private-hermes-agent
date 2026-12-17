@@ -375,8 +375,9 @@ placeholders.
   a saved gateway offers live voice engines (`gpt-live`, `grok-live`,
   `gemini-live`, or `elevenlabs-live`). Settings shows the effective mode as
   read-only and hides `voice.gpt_live.*`, `voice.grok_live.*`,
-  `voice.gemini_live.*`, and `voice.elevenlabs_live.*`. Editing other settings
-  preserves the profile's voice preference for `browser_native`.
+  `voice.gemini_live.*`, and `voice.elevenlabs_live.*`. The command palette
+  omits links to the same hidden fields. Editing other settings preserves the
+  profile's voice preference for `browser_native`.
   The WebApp requires both the page policy and a fresh response from the local
   deployment to allow `browser_native` before it opens a direct WebRTC or
   WebSocket live-voice connection. It checks again after microphone permission
