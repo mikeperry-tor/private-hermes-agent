@@ -17,10 +17,11 @@ Hermes Agent release.
    copied helpers, omitted test fixtures, and executor Python and browser pins
    against that same revision. Keep `reference_repos/` read-only; a checkout tag
    alone does not prove what shipped in the container image.
-3. **Update user-facing version links:** Update the Hermes version in `README.md`
-   and its stock Compose comparison link together. Inspect upstream's new
-   `docker-compose.yml` and update the hardening comparison if upstream defaults
-   changed.
+3. **Update user-facing version links and hardening summary:** Update the Hermes
+   version in `README.md` and its stock Compose comparison link together.
+   Inspect upstream's new `docker-compose.yml` and update `README.md`'s
+   `Service hardening` section when upstream defaults change or when Private
+   Hermes adds or retires security patches.
 4. **Verify the build recipe:** Check upstream's WebApp and Ink TUI build
    recipes and hash-verified `pnpm` pin in a separate build stage before
    rebasing patches. Confirm every patched Python file, the rebuilt WebApp
@@ -124,8 +125,11 @@ replay or cherry-pick the needed topics onto `<release-commit>` from
    are now exported in `0001-upstream-candidates.patch`. If upstream has adopted
    all candidate changes, remove `0001-upstream-candidates.patch` and its build
    input instead. Rebase remaining downstream deployment and privacy patches
-   (`0002`+), verify the full series against the packaged source, and run
-   cross-engine qualification.
+   (`0002`+) and verify the full series against the packaged source. Before
+   running cross-engine qualification, pause and ask the operator whether to run
+   an optional independent review over all carried Hermes patches (active wave
+   branches and remaining downstream patches) on `<release-commit>` for latent
+   bugs and test coverage gaps, then run cross-engine qualification.
 6. **Record provenance and keep live-stack fixes in sync:** Record the release
    commit, combined replay head, and patch SHA-256 in
    [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance),

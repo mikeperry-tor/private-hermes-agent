@@ -166,6 +166,13 @@ Update this table in place as each phase and branch completes.
     auto-TTS mode sidecar note on state changes).
   Promote these to later wave branches on the next release upgrade or drop them
   if upstream adopts equivalent changes.
+- **One-time test migration on the next release upgrade:** Audit existing
+  Private Hermes `tests/` for behavioral tests of upstream candidates that
+  predate
+  [test ownership for upstream candidates](../update-workflow.md#test-ownership-for-upstream-candidates),
+  move them onto the owning wave branches or standalone `00NN` patches, and keep
+  Private Hermes tests focused on built-image smoke checks and wrapper
+  integration (remove this item once completed).
 
 ## 1. Branches to submit
 
