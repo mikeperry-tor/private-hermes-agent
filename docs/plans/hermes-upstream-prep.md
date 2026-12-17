@@ -160,6 +160,10 @@ Update this table in place as each phase and branch completes.
     `approvals.cron_smart_policy`, binds per-run approval session keys in
     `_CronRunScope`, and passes the raw cron job prompt inside
     `<cron_job_task>` for guardian scope review).
+  - `components/hermes/patches/0019-voice-reply-delivery.patch` (restores
+    `[[audio_as_voice]]` when a model echoes a current-turn voice-compatible
+    `text_to_speech` `MEDIA:` path without the marker, and adds a per-turn
+    auto-TTS mode sidecar note on state changes).
   Promote these to later wave branches on the next release upgrade or drop them
   if upstream adopts equivalent changes.
 

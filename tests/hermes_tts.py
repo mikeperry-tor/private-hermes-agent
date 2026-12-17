@@ -11,8 +11,12 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 import openai
 
-from gateway.config import PlatformConfig
+from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, build_auto_tts_output_path
+from gateway.platforms.event import MessageEvent, MessageType
+from gateway.run import GatewayRunner
+from gateway.run_turn_runner import TurnRunner
+from gateway.session import SessionSource
 from plugins.platforms.google_chat import adapter as chat
 from plugins.platforms.signal import adapter as signal_adapter
 from speech.audio_container import sniff_container
@@ -92,6 +96,27 @@ with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=respond), \
     assert speech_result.get('success'), speech_result
     media, _ = BasePlatformAdapter.extract_media(speech_result['media_tag'])
     assert media == [(speech_result['file_path'], True)], media
+    # 0019 smoke check: echoed MEDIA: without [[audio_as_voice]] still restores voice-note delivery.
+    echoed_messages = [
+        {'role': 'user', 'content': 'speak'},
+        {'role': 'assistant', 'content': None,
+         'tool_calls': [{'id': 'c1', 'function': {'name': 'text_to_speech', 'arguments': '{}'}}]},
+        {'role': 'tool', 'tool_call_id': 'c1', 'name': 'text_to_speech', 'content': json.dumps(speech_result)},
+    ]
+    restored = TurnRunner.__new__(TurnRunner)._append_auto_media_tags(
+        f"MEDIA:{speech_result['file_path']}", {'messages': echoed_messages}, [], set(),
+    )
+    restored_media, _ = BasePlatformAdapter.extract_media(restored)
+    assert restored_media == [(speech_result['file_path'], True)], restored_media
+    gw = GatewayRunner.__new__(GatewayRunner)
+    gw._voice_mode = {'signal:group:test': 'all'}
+    gw._session_states = {}
+    gw._delivery_adapter_for = lambda _src: None
+    gw._voice_key_for_source = lambda src: f'{src.platform.value}:{src.chat_id}'
+    sig_src = SessionSource(platform=Platform.SIGNAL, chat_id='group:test', chat_type='group', user_id='+15550001111')
+    sig_ev = MessageEvent(text='hi', message_type=MessageType.TEXT, source=sig_src)
+    assert 'ON for all replies' in (gw._auto_tts_sidecar_note(sig_ev, sig_src, 'sig:smoke') or '')
+    assert gw._auto_tts_sidecar_note(sig_ev, sig_src, 'sig:smoke') is None
 
     for rejection in ((500, 'Opus encoding failed'),
                       (500, 'Sample rate 44100 Hz is not supported'),

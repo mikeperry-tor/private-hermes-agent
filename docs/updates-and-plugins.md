@@ -293,8 +293,10 @@ for upgrade steps.
 | `0016-rfb-profile-scope` | The RFB viewer uses the gateway server's profile scope so it can resolve the launch profile when opening the executor display. | Verify with `COMPUTER_USE_ENABLED=true make webapp-test`. Drop on the next release upgrade because W3-1 already includes the fix on its `origin/main` base. |
 | `0017-pre-tool-call-fail-closed` | All three tool dispatch paths block execution when a `pre_tool_call` dispatch raises. Warnings and tool results report the exception type and omit its text. | Verify built images with `tests/hermes_build.py` (which runs `tests/hermes_cron_approvals.py`) and run `tests/agent/test_pre_tool_dispatch_failures.py` in patched Hermes. Promote to a wave branch or drop when upstream blocks dispatch failures safely. |
 | `0018-cron-smart-approval` | [Cron approvals](configuration.md#cron-approvals) add guardian review (`smart` and `always_llm`), `approvals.cron_smart_policy`, `<cron_job_task>` scope context, and per-run denial-count isolation. | Verify built images with `tests/hermes_build.py` (which runs `tests/hermes_cron_approvals.py`) and run `tests/approval/test_cron_smart_approval.py` in patched Hermes. Promote to a wave branch or drop when upstream supports these modes. |
+| `0019-voice-reply-delivery` | Restores `[[audio_as_voice]]` when a model echoes a current-turn voice-compatible `text_to_speech` `MEDIA:` path without the marker (unless `[[as_document]]` is set), and injects a per-turn sidecar note on auto-TTS mode changes so the model knows when replies are already spoken automatically. | Verify built images with `tests/hermes_build.py` (which runs `tests/hermes_tts.py`) and run `tests/gateway/test_voice_reply_delivery.py` in patched Hermes. Promote to a wave branch or drop when upstream preserves the voice marker and surfaces auto-TTS mode to the model. |
 
-Both patches include their upstream tests in the Hermes source tree. Follow the
+Patches `0017` through `0019` include their upstream tests in the Hermes source
+tree. Follow the
 [offline test instructions](update-workflow.md#offline-docker-verification-for-upstream-branches)
 with the patches applied to the pinned source.
 
