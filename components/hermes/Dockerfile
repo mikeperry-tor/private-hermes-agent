@@ -41,6 +41,7 @@ COPY --from=webapp-build /opt/hermes/plugins/computer_use/ /opt/hermes/plugins/c
 COPY --from=webapp-build /opt/hermes/plugins/kanban/ /opt/hermes/plugins/kanban/
 COPY --from=webapp-build /opt/hermes/plugins/platforms/google_chat/ /opt/hermes/plugins/platforms/google_chat/
 COPY --from=webapp-build /opt/hermes/plugins/platforms/mattermost/ /opt/hermes/plugins/platforms/mattermost/
+COPY --from=webapp-build /opt/hermes/plugins/platforms/matrix/ /opt/hermes/plugins/platforms/matrix/
 COPY --from=webapp-build /opt/hermes/plugins/platforms/signal/ /opt/hermes/plugins/platforms/signal/
 COPY --from=webapp-build /opt/hermes/plugins/platforms/simplex/ /opt/hermes/plugins/platforms/simplex/
 COPY --from=webapp-build /opt/hermes/plugins/platforms/slack/ /opt/hermes/plugins/platforms/slack/

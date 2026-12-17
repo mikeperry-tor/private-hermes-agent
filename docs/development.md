@@ -379,27 +379,14 @@ Debian 13 ARM64 rootless Podman 5.4.2 (Compose 5.7.1) includes:
 
 ## Packaged Hermes qualification
 
-The derived Hermes image builds from official Hermes v1.0.2
-(`750c82d8c6ea29fe0d431cd71d4baef86692eb64`, multiarch index
-`sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a`). The
-build verifies the ARM64 source stamp and renderer receipt against official
-source hash `46ef4edb54d30977826cc23a23141441f46180bd2f059d19f40e5c4310f19242`
-before applying the [downstream patches](updates-and-plugins.md#downstream-responsibility-inventory).
-The packaged candidate patch (`0001-upstream-candidates.patch`, SHA-256
-`aff9d95af7e8ba12f54fb24b04d5715a6f7382ecb91bd70f379bfad3e78a055f`) is exported
-from `stack-patches/v1.0.2/combined` (`a61a967fbe16208f55cb1457fc5a7b54d4aedc23`)
-and consolidates all 17 wave branches (`W1-1` through `W4-6`). Downstream
-patches `0002` through `0004` and `0008` through `0010` target the `v1.0.2`
-package layout (`terminal_backends/`, `bots/desktop/`, `browser/`, and
-`tools/mcp/`). `0008` gates `/api/git/github-pr` and `/api/linear/issue` link
-previews in private content modes; `0009` adds `X-Private-Hermes-Trusted-Page`
-to `/webapp/launch` and `/webapp/window` and strips Google Fonts links and
-`<meta>` CSP origins from exported session HTML; `browser_policy.py` includes
-`/webapp/gateway-connections/oauth/callback` in `native_auth_page`; and `0010`
-gates `media-attachment`, `library-collections`, `library-image-view`,
-`agent-orb`, and `portal-agent-screen` in `apps/desktop/src/`.
-See [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
-for the local topic and replay record.
+The wrapper pins Hermes v1.0.6. See the
+[release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
+for the base image, combined commit, and candidate patch digest, and the
+[patch inventory](updates-and-plugins.md#downstream-responsibility-inventory)
+for the changes applied to that release. The reviewed v1.0.6 patch series
+still needs a fresh image build and cross-engine qualification.
+
+### Previous release evidence
 
 The table records the v1.0.2 qualification matrix across macOS Docker Desktop
 ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
@@ -609,22 +596,37 @@ probes immediately with no extra startup deadline.
 
 ## Local upstream candidate qualification
 
-The `fork` remote ([mikeperry-tor/hermes-agent](https://github.com/mikeperry-tor/hermes-agent))
-hosts the `stack-patches/<release>/*` release refs, the original `upstream-pr/*`
-qualification refs, and the active `fix/*` and `feat/*` submission branches. See
-[local preparation package dispositions](updates-and-plugins.md#local-preparation-package-dispositions)
-and [hermes-upstream-prep.md](plans/hermes-upstream-prep.md).
+The [submission plan](plans/hermes-upstream-prep.md#1-branches-to-submit)
+tracks local branch heads in `upstream_work/hermes-agent/`. The
+[offline test commands](update-workflow.md#offline-docker-verification-for-upstream-branches)
+use disposable Linux ARM64 containers on Docker Desktop, isolated homes,
+read-only source mounts, and no network or engine socket.
 
-Candidate tests run inside temporary Docker Desktop Linux ARM64 containers
-with isolated homes, `--init`, no engine socket, and no private mounts (using
-`scripts/check` and containerized Python and Node toolchains). The packaged
-release replay targets Hermes v1.0.2 (`750c82d8c6ea29fe0d431cd71d4baef86692eb64`,
-`stack-patches/v1.0.2/combined` at `a61a967fbe16208f55cb1457fc5a7b54d4aedc23`),
-and all 17 active submission branches (`W1-1` through `W4-6`) are also rebased
-and verified on `origin/main` (`59e88db4b9323b328228fc2cccfb37e8a13d4d18`). The
-[submission plan](plans/hermes-upstream-prep.md#1-branches-to-submit) records
-the local submission branches, bases, and verification checkpoints for all
-upstream candidate topics.
+For v1.0.6 the review covers all 17 branches and the remaining downstream
+patches. The combined Desktop and Electron run passes 485 tests with four
+skips. The TUI passes 46 tests. Both TypeScript projects typecheck.
+The renderer with downstream changes also typechecks and passes 632 tests
+across 29 files with four skips. Regenerating the gateway contracts and
+serve-handler ledger produces no diff.
+
+The combined Python run covers changed test files, cron, MCP, configuration,
+and related suites. It reports 5,814 passes, 49 skips, and 28 failures across
+452 files. The same environment reproduces 26 failures on unmodified v1.0.6
+in file permission, configuration, update, and Doctor checks. The two other
+failures involve a desktop probe fixture and the supervisor registry during
+cloud browser replacement. After fixes, 316 tests pass and 12 skip across
+14 focused files, including both failures. The final SSH and cron run passes
+259 tests across 15 files. These runs overlap.
+
+Two separate Matrix updater fixtures also fail on the release baseline.
+The offline container lacks `uv` on the default search path and a cached
+wheel needed for installation. Windows path checks use `PureWindowsPath`
+on Linux.
+
+### Earlier upstream test results
+
+The table below covers the v1.0.2 replay. The Wave 4 topics and branch
+names in that release differ from the current submission plan.
 
 | Candidate | Recorded passing checks (`v1.0.2` `750c82d8c6`) | Scope |
 | --- | --- | --- |

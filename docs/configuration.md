@@ -180,16 +180,26 @@ Hermes handles `execute_code` and `terminal` calls during cron runs (default
 | `smart` | Routes `execute_code`, flagged `terminal` commands, and remote repository writes (unless covered by `command_allowlist`) to the guardian LLM (`auxiliary.approval`). Blocks any non-`APPROVE` verdict (`DENY`, `ESCALATE`, failed policy read, or LLM error), manual-only findings, scan-incomplete commands, and `_run_approval_gate` actions (such as SSH-config or shell-rc writes and plugin escalations). |
 | `always_llm` | Same fail-closed guardian review as `smart`, except it also reviews unflagged and `command_allowlist`-matched `terminal` commands so every `terminal` and `execute_code` call in cron requires guardian approval. |
 
-Hardline catastrophic-command blocks and explicit `approvals.deny` globs run
-before `approvals.cron_mode` and remain non-bypassable. Global
+For shell commands, Hermes enforces catastrophic-command blocks and explicit
+`approvals.deny` globs before applying `approvals.cron_mode`. These shell
+checks do not inspect the Python source passed to `execute_code`. Global
 `approvals.mode: off`, YOLO mode, preconfirmed commands, and backends that
 Hermes exempts from approval prompts skip guardian review.
+
+For a managed SSH cron job, use a script or monitor path without `..`
+components or trailing whitespace in filenames or symbolic link targets.
+Use a single slash after `~`.
+Hermes checks the same path when saving, checking, and running a job. If a
+saved job fails this check, edit the path in the job. If another edit changes
+the job inputs during inspection, reload the job and retry the edit.
 
 To customize the guardian's rules for scheduled jobs without changing
 interactive sessions, set `approvals.cron_smart_policy` in the profile's
 `config.yaml`. A non-empty `approvals.cron_smart_policy` replaces
-`approvals.smart_policy` in the guardian's system prompt during cron runs; when
-empty, `approvals.smart_policy` applies. During cron guardian review, Hermes
+`approvals.smart_policy` in the guardian's system prompt during cron runs.
+When the cron policy is empty, Hermes uses `approvals.smart_policy`.
+Hermes denies the action if the selected policy is not a string or if it
+cannot read the configuration. During cron guardian review, Hermes
 also passes the job's name and the stored job prompt inside a delimited
 `<cron_job_task>` block in the user prompt so the guardian can check whether a
 command fits the scheduled task.
@@ -1370,6 +1380,11 @@ when enabling E2EE:
   login, your password stays in Hermes's configuration, each restart re-runs
   `/login` to issue a fresh token for that device, and standalone sends such as
   cron delivery remain unavailable without `MATRIX_ACCESS_TOKEN`.
+- **Matrix settings** accept `off`, `optional`, or `required` for
+  `MATRIX_E2EE_MODE` and `auto`, `room`, or `thread` for `MATRIX_SESSION_SCOPE`.
+  The dashboard and the adapter reject unknown values. Correct the named
+  setting in the affected profile if the adapter cannot start. Leaving
+  `MATRIX_E2EE_MODE` unset preserves the legacy `MATRIX_ENCRYPTION` setting.
 - **Enabling and switching devices:** Set `MATRIX_E2EE_MODE=required` (and
   `MATRIX_RECOVERY_KEY` so Hermes self-signs its device under cross-signing) in
   the profile's `.env` or under **Channels -> Matrix -> Advanced** (see

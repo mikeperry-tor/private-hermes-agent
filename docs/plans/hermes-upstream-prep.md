@@ -11,11 +11,11 @@ upgrades.
 
 - **Plan path:** `docs/plans/hermes-upstream-prep.md`
 - **Wrapper branch and starting commit:** `hermes_v1.0.6` at `984f06a`
-- **Current status:** Stage 1 (`59e88db4b9 -> v1.0.6` `bfc3c81caa2837c53baa6930c3c9a458b1c0acc0`)
-  is in progress. Phase 0 pre-flight (image digest, source stamp, renderer
-  `sourceHash`, overlap scan, `backup/59e88db4b9/*` snapshots, and 4-wave rollup
-  triage) is complete; Wave 1-4 rebases and new multi-commit Wave 4 rollups are
-  underway. Prior heads are preserved under `backup/59e88db4b9/*`,
+- **Stage 1** pauses before image and cross-engine
+  qualification. The local replay on `v1.0.6` includes all 17 wave heads.
+  Independent reviewers examined the candidate branches, merge resolutions,
+  and six downstream patches. See the [native test results](../development.md#local-upstream-candidate-qualification).
+  Prior heads are preserved under `backup/59e88db4b9/*`,
   `backup/v1.0.2/*`, `backup/0b92776a3d/*`, `backup/v1.0.0/*`,
   `backup/v0.23.5/*`, `backup/04be1bc06/*`, `backup/88a1c1f4b/*`,
   `backup/v0.23.4/*`, `stack-patches/v1.0.2/combined` (`a61a967fbe`),
@@ -28,24 +28,16 @@ upgrades.
   and
   [planned pauses and multi-stage transitions](../workflows/planning.md#planned-pauses-and-multi-stage-transitions):
   - **Stage 1 (`59e88db4b9` -> `v1.0.6` `bfc3c81caa2837c53baa6930c3c9a458b1c0acc0`):**
-    Snapshot `backup/59e88db4b9/*`, rebase Waves 1-3 (`W1-1` through `W3-3`) onto
-    `v1.0.6` (folding `0016-rfb-profile-scope.patch`, already on `W3-1`, into its
-    owning logical commit), roll Wave 4 into 5 thematic `main`-based PRs (`W4-1`
-    MCP 4-commit rollup, `W4-2` WebApp JSON highlighting, `W4-3` messaging
-    connectors 4-commit rollup, `W4-4` voice STT and TTS 3-commit rollup, and
-    `W4-5` tool-call and cron approval hardening 2-commit rollup), build and
-    review `stack-patches/v1.0.6/combined`, then pause this plan to execute the
-    Private Hermes `v1.0.6` stack upgrade (exporting Waves 1-4 into
-    `0001-upstream-candidates.patch`, dropping `0011`-`0019`, rebasing
-    `0002`-`0004` and `0008`-`0010`, migrating pre-existing upstream candidate
-    tests, updating `README.md` `Service hardening`, pausing for the optional
-    full patch review, and running cross-engine qualification).
+    Preserve the previous branches, rebase Waves 1-3, consolidate Wave 4,
+    and merge all topics into `stack-patches/v1.0.6/combined`. Export `0001`,
+    replay the remaining downstream patches, review the series, and qualify
+    the packaged release.
   - **Stage 2 (`v1.0.6` `bfc3c81caa` -> latest `origin/main`):** Hold Stage 2
     until Stage 1 packaging, audits, and cross-engine qualification complete and
     the operator confirms Stage 2 timing. Then verify wave sync, hop `W1-1`
-    through `W4-5` onto latest `origin/main`, clean commit history, and refresh
+    through `W4-6` onto latest `origin/main`, clean commit history, and refresh
     submission drafts and wrapper docs.
-- **Wave structure:** 4 merge-dependency waves (16 active PRs and 1 deferred
+- **Wave structure:** 4 merge-dependency waves (17 active topics and 1 deferred
   design) using wave-numbered drafts (`W1-*.md`, `W2-*.md`, `W3-*.md`,
   `W4-*.md`, `deferred-*.md`). Waves 1-3 follow the managed-config and SSH
   executor isolation dependency chain; Wave 4 contains independent `main`-based
@@ -97,78 +89,39 @@ must:
 
 Update this table in place as each phase and branch completes.
 
-| Phase or item | Target branch | Target base | Commit or ref | Validation (`scripts/check` and Docker tests) | Draft | Review | Status |
+| Phase or item | Target branch | Target base | Commit or ref | Validation (`scripts/check` and Docker tests) | Planned draft | Review | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Phase 0: Pre-flight, `backup/59e88db4b9/*`, image verification, overlap scan, and 4-wave rollup triage | `v1.0.6` (`bfc3c81caa`) | `v1.0.6` (`bfc3c81caa`) | `bfc3c81caa` (`750c82d8c6 -> 59e88db4b9 -> bfc3c81caa -> f19ebcf413`) | 17 `backup/59e88db4b9/*` refs saved; official `v1.0.6` digest (`sha256:31757ca295c4`), source commit (`bfc3c81caa`, `dirty: false`), and renderer `sourceHash` (`596c6c3b3954`) verified; `uv.lock` and `pnpm-lock.yaml` updated; `typescript` 6.0.3 unchanged | n/a | n/a | Done |
-| `W1-1` Managed config | `fix/managed-config` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | `W1-1-managed-config.md` | Pending | In progress |
-| `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | `W1-2-ssh-workspace-fixes.md` | Pending | In progress |
-| `W1-3` Desktop and browser fixes | `fix/executor-desktop-browser` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | `W1-3-executor-desktop-browser-fixes.md` | Pending | In progress |
-| `W1-4` Literal SSH and OSC 7 `cwd` | `fix/terminal-ssh-cwd` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | `W1-4-terminal-ssh-cwd.md` | Pending | In progress |
-| `W1-5` Speech output placement | `fix/tts-output-placement` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | `W1-5-tts-output-placement.md` | Pending | In progress |
-| `W2-1` Explicit SSH client config | `feat/ssh-client-config` | Rebased `W1-1` | Pending | Pending | `W2-1-ssh-client-config.md` | Pending | Pending |
-| `W2-2` URL reference opt-out | `feat/url-reference-fetching` | Rebased `W1-1` | Pending | Pending | `W2-2-url-reference-fetching.md` | Pending | Pending |
-| `W2-3` Managed tool denials | `feat/managed-tool-denials` | Rebased `W1-1` | Pending | Pending | `W2-3-managed-tool-denials.md` | Pending | Pending |
-| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | Rebased `W2-1` and `W1-3` | Pending (`0016` folded) | Pending | `W3-1-executor-desktop-placement.md` | Pending | Pending |
-| `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | Rebased `W1-1` and `W1-4` | Pending | Pending | `W3-2-webapp-executor-terminals.md` | Pending | Pending |
-| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | Rebased `W2-1` and `W1-2` | Pending | Pending | `W3-3-ssh-executor-isolation.md` | Pending | Pending |
-| `W4-1` MCP improvements (4-commit rollup) | `feat/mcp-improvements` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | `W4-1-mcp-improvements.md` | Pending | Pending |
-| `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | `W4-2-webapp-technical-json-highlighting.md` | Pending | Pending |
-| `W4-3` Messaging connectors (4-commit rollup) | `feat/messaging-connectors` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | `W4-3-messaging-connectors.md` | Pending | Pending |
-| `W4-4` Voice STT and TTS delivery (3-commit rollup) | `feat/voice-stt-tts` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | `W4-4-voice-stt-tts.md` | Pending | Pending |
-| `W4-5` Tool-call and cron approval hardening (2-commit rollup) | `feat/tool-call-approval-hardening` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | `W4-5-tool-call-approval-hardening.md` | Pending | Pending |
-| Phase 2: Combined `v1.0.6` replay, `stack-patches/v1.0.6/combined`, and review | `stack-patches/v1.0.6/combined` | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | n/a | Pending | Pending |
-| Pause: Private Hermes `v1.0.6` stack upgrade, test migration, `README.md` hardening, optional full patch review, and cross-engine qualification | `0001-upstream-candidates.patch` and wrapper pin | `v1.0.6` (`bfc3c81caa`) | Pending | Pending | n/a | Pending | Pending |
-| Phase 3: Verify wave sync, clean history, and hop `W1-1` through `W4-5` onto `origin/main` | `W1-1` through `W4-5` plus combined check | `origin/main` | Pending | Pending | All 16 `W*.md` drafts refreshed | Pending | Pending |
+| `W1-1` Managed config | `fix/managed-config` | `bfc3c81caa` | `dedeeafff0` | 25 checks and combined suites | `W1-1-managed-config.md` | Reviewed | Merged locally |
+| `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `bfc3c81caa` | `db60a6cefa` | 25 checks and combined suites | `W1-2-ssh-workspace-fixes.md` | Reviewed | Merged locally |
+| `W1-3` Desktop and browser fixes | `fix/executor-desktop-browser` | `bfc3c81caa` | `f04f408281` | 25 checks and combined suites | `W1-3-executor-desktop-browser-fixes.md` | Reviewed | Merged locally |
+| `W1-4` Literal SSH and OSC 7 `cwd` | `fix/terminal-ssh-cwd` | `bfc3c81caa` | `eb9c00f5b0` | 25 checks and combined suites | `W1-4-terminal-ssh-cwd.md` | Reviewed | Merged locally |
+| `W1-5` Speech output placement | `fix/tts-output-placement` | `bfc3c81caa` | `944edb7b7b` | 25 checks and combined suites | `W1-5-tts-output-placement.md` | Reviewed | Merged locally |
+| `W2-1` Explicit SSH client config | `feat/ssh-client-config` | `5a5fe2f9fb` | `d2961b614a` | 25 checks and combined suites | `W2-1-ssh-client-config.md` | Reviewed | Merged locally |
+| `W2-2` URL reference opt-out | `feat/url-reference-fetching` | `5a5fe2f9fb` | `5822e2fc71` | 25 checks and combined suites | `W2-2-url-reference-fetching.md` | Reviewed | Merged locally |
+| `W2-3` Managed tool denials | `feat/managed-tool-denials` | `5a5fe2f9fb` | `6626649619` | 25 checks and combined suites | `W2-3-managed-tool-denials.md` | Reviewed | Merged locally |
+| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `19636e0097` | `90bfdd852d` | 25 checks and combined suites | `W3-1-executor-desktop-placement.md` | Reviewed | Merged locally |
+| `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `13973ca5e9` | `7b4aa58364` | 25 checks and combined suites | `W3-2-webapp-executor-terminals.md` | Reviewed | Merged locally |
+| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `c41e53c4b9` | `81720d39b1` | 25 checks and combined suites | `W3-3-ssh-executor-isolation.md` | Reviewed | Merged locally |
+| `W4-1` MCP improvements | `feat/mcp-improvements` | `bfc3c81caa` | `27ada3353d` | 25 checks and combined suites | `W4-1-mcp-improvements.md` | Reviewed | Merged locally |
+| `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `bfc3c81caa` | `4247ac7de6` | 25 checks and combined suites | `W4-2-webapp-technical-json-highlighting.md` | Reviewed | Merged locally |
+| `W4-3` Messaging connectors | `feat/messaging-connectors` | `bfc3c81caa` | `69fbd0e4c5` | 25 checks and combined suites | `W4-3-messaging-connectors.md` | Reviewed | Merged locally |
+| `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `bfc3c81caa` | `eda0341607` | 25 checks and combined suites | `W4-4-voice-stt-tts.md` | Reviewed | Merged locally |
+| `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `bfc3c81caa` | `ec5198adfd` | 25 checks and combined suites | `W4-5-tool-call-approval-hardening.md` | Reviewed | Merged locally |
+| `W4-6` General bug fixes | `fix/general-bugfixes` | `bfc3c81caa` | `612c6c3388` | 25 checks and combined suites | `W4-6-general-bugfixes.md` | Reviewed | Merged locally |
+| Phase 2: Combined replay | `stack-patches/v1.0.6/combined` | `bfc3c81caa` | `9c4e9155af` | 25 checks pass, see [native results](../development.md#local-upstream-candidate-qualification) | n/a | Reviewed | Merged locally |
+| Pause: Private Hermes v1.0.6 | Candidate export and downstream patches | `bfc3c81caa` | `0001`-`0004` and `0008`-`0010` | All seven patches apply | n/a | Reviewed | Awaiting engine qualification |
+| Phase 3: Rebase for submission | `W1-1` through `W4-6` | `origin/main` | Pending | Pending | Refresh 17 drafts | Pending | On hold |
 
 #### Open findings and next action
 
-- **Next action:** Review and push the 17 `origin/main`-based submission
-  branches (`W1-1` through `W4-6`) and `stack-patches/v1.0.2/combined`
-  (`a61a967fbe`) to `fork` (`git@github.com:mikeperry-tor/hermes-agent.git`),
-  then open upstream PRs in wave order (starting with `W1-1`
-  `fix/managed-config`) using the refreshed drafts under
-  `upstream_work/submissions/W*.md`.
-- **Standalone candidates pending wave triage:**
-  - `components/hermes/patches/0011-stt-audio-marker.patch` (adds
-    `stt.include_audio_path` with the `HERMES_STT_INCLUDE_AUDIO_PATH`
-    environment fallback to omit the trailing `[User sent audio: <path>]` line
-    after successful voice transcription. Slack and Mattermost audio uploads
-    retain their paths. Private Hermes defaults
-    `HERMES_STT_INCLUDE_AUDIO_PATH=false` in `compose.yaml` while keeping
-    upstream's default `true`).
-  - `components/hermes/patches/0012-signal-attachment-data-uri.patch` (encodes
-    outbound Signal attachments as inline data URIs and converts voice notes
-    from both `text_to_speech` and `/voice on` to AAC in M4A without a filename
-    for Signal iOS).
-  - `components/hermes/patches/0013-tts-opus-fallback.patch` (switches to MP3
-    on OpenAI-compatible format, Opus encoder, and sample rate errors before the SDK
-    retries, then uses Hermes's local Ogg/Opus conversion).
-  - `components/hermes/patches/0014-google-chat-audio-mime.patch` (sets the
-    Google Chat audio upload type from the file extension).
-  - `components/hermes/patches/0015-simplex-transfers.patch` (shares files
-    with a separate SimpleX daemon through an opt-in directory).
-  - `components/hermes/patches/0017-pre-tool-call-fail-closed.patch` (fails
-    closed with a warning and block verdict when `_dispatch_pre_tool_call_hooks`
-    raises in `tools/calls.py`, `agent/tool_executor.py`, or
-    `agent/agent_runtime_helpers.py`).
-  - `components/hermes/patches/0018-cron-smart-approval.patch` (adds `smart`
-    and `always_llm` modes to `approvals.cron_mode`, adds
-    `approvals.cron_smart_policy`, binds per-run approval session keys in
-    `_CronRunScope`, and passes the raw cron job prompt inside
-    `<cron_job_task>` for guardian scope review).
-  - `components/hermes/patches/0019-voice-reply-delivery.patch` (restores
-    `[[audio_as_voice]]` when a model echoes a current-turn voice-compatible
-    `text_to_speech` `MEDIA:` path without the marker, and adds a per-turn
-    auto-TTS mode sidecar note on state changes).
-  Promote these to later wave branches on the next release upgrade or drop them
-  if upstream adopts equivalent changes.
-- **One-time test migration on the next release upgrade:** Audit existing
-  Private Hermes `tests/` for behavioral tests of upstream candidates that
-  predate
-  [test ownership for upstream candidates](../update-workflow.md#test-ownership-for-upstream-candidates),
-  move them onto the owning wave branches or standalone `00NN` patches, and keep
-  Private Hermes tests focused on built-image smoke checks and wrapper
-  integration (remove this item once completed).
+- Rebuild and qualify the reviewed patch series when the operator resumes
+  the stack upgrade. Follow the [Hermes update workflow](../update-workflow.md).
+  Check the current wrapper smoke tests against the upstream test ownership
+  rules before closing the upgrade.
+- Keep Stage 2, draft refresh, and publication on hold. Publication requires
+  explicit authorization. Keep fixes in their owning wave branches and
+  re-export the candidate patch after any change.
 
 ## 1. Branches to submit
 
@@ -181,28 +134,13 @@ under `upstream_work/submissions/`.
 | **Wave 1** | Managed-config foundation and standalone executor or placement bug fixes | `main` | `W1-1` through `W1-5` |
 | **Wave 2** | Managed policy and security controls on existing features | `W1-1` | `W2-1` through `W2-3` |
 | **Wave 3** | Complete SSH executor isolation boundaries | Waves 1-2 | `W3-1` through `W3-3` |
-| **Wave 4** | Independent thematic multi-commit PRs (MCP, WebApp, messaging, voice, and approval hardening) | `main` | `W4-1` through `W4-5` |
+| **Wave 4** | Independent thematic multi-commit PRs (MCP, WebApp, messaging, voice, approval hardening, and general fixes) | `main` | `W4-1` through `W4-6` |
 
-| ID | Draft (`upstream_work/submissions/`) | Local branch | Current head (`origin/main` `59e88db4b9` base) | Review base | Current scope (`base..HEAD`) | Status |
-| --- | --- | --- | --- | --- | --- | --- |
-| `W1-1` | `W1-1-managed-config.md` | `fix/managed-config` | `1af44cd304` | `origin/main` (`59e88db4b9`) | 2 commits | Verified on `origin/main`; carries `contributors/emails/mikeperry-git@untrusted.systems`. |
-| `W1-2` | `W1-2-ssh-workspace-fixes.md` | `fix/ssh-workspace` | `9291d06e0e` | `origin/main` (`59e88db4b9`) | 6 commits | Verified on `origin/main` (adapted to `tools/builtin/files/` and `FileLedger`). |
-| `W1-3` | `W1-3-executor-desktop-browser-fixes.md` | `fix/executor-desktop-browser` | `f938fc409d` | `origin/main` (`59e88db4b9`) | 3 commits | Verified on `origin/main` (includes `_CLEAR_STALE_SINGLETON` NUL normalization). |
-| `W1-4` | `W1-4-terminal-ssh-cwd.md` | `fix/terminal-ssh-cwd` | `c7c7cc9852` | `origin/main` (`59e88db4b9`) | 1 commit | Verified on `origin/main`. |
-| `W1-5` | `W1-5-tts-output-placement.md` | `fix/tts-output-placement` | `228ba8d237` | `origin/main` (`59e88db4b9`) | 1 commit | Verified on `origin/main`. |
-| `W2-1` | `W2-1-ssh-client-config.md` | `feat/ssh-client-config` | `051b836bae` | `W1-1` (`1af44cd304`) | 1 commit | Verified on `origin/main`; enables `terminal.ssh_config` via `hermes_cli/terminal_env.py`. |
-| `W2-2` | `W2-2-url-reference-fetching.md` | `feat/url-reference-fetching` | `06ff19d355` | `W1-1` (`1af44cd304`) | 1 commit | Verified on `origin/main`; enables `context_references.fetch_urls: false`. |
-| `W2-3` | `W2-3-managed-tool-denials.md` | `feat/managed-tool-denials` | `77d1bb6fd0` | `W1-1` (`1af44cd304`) | 6 commits (`0015` folded) | Verified on `origin/main`; 6 linear commits enabling `tools.disabled`. |
-| `W3-1` | `W3-1-executor-desktop-placement.md` | `feat/executor-desktop-placement` | `164b494228` | `W2-1` and `W1-3` | 5 commits | The RFB profile fix passes 25 checks and 109 tests. The v1.0.2 package carries it in `0016-rfb-profile-scope.patch`. |
-| `W3-2` | `W3-2-webapp-executor-terminals.md` | `feat/webapp-executor-terminals` | `197d10e1a6` | `W1-1` and `W1-4` | 6 commits | Verified on `origin/main`; 6 sequential commits (adapted to `runsElsewhere` and `host_terminal` surface policy). |
-| `W3-3` | `W3-3-ssh-executor-isolation.md` | `feat/ssh-executor-isolation` | `3892bac265` | `W2-1` and `W1-2` | 10 commits (`0014` and `0017` folded) | Verified on `origin/main`; 10 sequential commits with splittable skills #9 and cron #10 tails. |
-| `W4-1` | `W4-1-mcp-probe-redirects.md` | `fix/mcp-probe-redirects` | `64e693f95c` | `origin/main` (`59e88db4b9`) | 1 commit (from `0011`) | Verified on `origin/main`. |
-| `W4-2` | `W4-2-mcp-stateless-keepalive.md` | `fix/mcp-stateless-keepalive` | `956a3878f6` | `origin/main` (`59e88db4b9`) | 1 commit (from `0020`) | Verified on `origin/main`. |
-| `W4-3` | `W4-3-mcp-server-instructions.md` | `feat/mcp-server-instructions` | `427b8a62f6` | `origin/main` (`59e88db4b9`) | 1 commit (from `0012`) | Verified on `origin/main`. |
-| `W4-4` | `W4-4-mcp-unwrap-result.md` | `feat/mcp-unwrap-result` | `a96fe8d3b7` | `origin/main` (`59e88db4b9`) | 1 commit (from `0013` backend) | Verified on `origin/main`. |
-| `W4-5` | `W4-5-webapp-technical-json-highlighting.md` | `feat/webapp-technical-json-highlighting` | `8b7266e3b8` | `origin/main` (`59e88db4b9`) | 1 commit (from `0013` frontend and `0018`) | Verified on `origin/main`. |
-| `W4-6` | `W4-6-matrix-advanced-card-env.md` | `feat/matrix-advanced-card-env` | `4661e09b45` | `origin/main` (`59e88db4b9`) | 1 commit (from `0019`) | Verified on `origin/main`. |
-| Deferred | `deferred-webapp-content-privacy.md` | `upstream-pr/webapp-content-privacy` | `25a1302eacb563c59eb3b7454c1a53f8c89f274c` | Deferred | Design only (0 commits) | Downstream patches `0008`-`0010` remain until upstream design settles. |
+The [checkpoint table](#execution-checkpoints) lists the local heads, bases,
+and intended draft names. The drafts still describe the previous release.
+See the [topic inventory](../updates-and-plugins.md#local-preparation-package-dispositions)
+for the scope of each branch. WebApp content privacy remains a deferred
+design in `deferred-webapp-content-privacy.md`.
 
 ## 2. Upstream submission and merge-order checklist
 
@@ -217,10 +155,10 @@ under `upstream_work/submissions/`.
    - `W3-1` after `W2-1` and `W1-3` (keep `W1-2`'s Chromium sync-exclusion fix
      when testing or shipping `W3-1` with live Chromium and SSH sync-back).
    - `W3-2` after `W1-1` and `W1-4`.
-   - `W3-3` after `W1-1`, `W1-2`, and `W2-1`. Point component maintainers to
-     the sequential commit ranges listed in `W3-3-ssh-executor-isolation.md`; if
-     maintainers request smaller PRs, split commits 9 (skills) and 10 (cron) off
-     cleanly without disturbing commits 1-8.
+   - `W3-3` after `W1-1`, `W1-2`, and `W2-1`. If maintainers request smaller
+     PRs, keep each skills or cron change with its later fixes and tests.
+     Refresh the commit ranges in `W3-3-ssh-executor-isolation.md` after
+     rebasing.
 4. **Wave 4 (`W4-1` through `W4-6`):** Independent `main`-based PRs with no
    code dependency on Waves 1-3. They can open in any order once `W1-1` lands
    (or carry the contributor email file if opened earlier).
@@ -245,28 +183,28 @@ under `upstream_work/submissions/`.
 
 Run these targets with the container commands in
 [Offline Docker verification for upstream branches](../update-workflow.md#offline-docker-verification-for-upstream-branches)
-during both Stage 1 (`v1.0.2`) and Stage 2 (`origin/main`). Always include
+during both Stage 1 (`v1.0.6`) and Stage 2 (`origin/main`). Always include
 `scripts/check --base <BASE_SHA>` and `git show --check` on every commit.
 
 | ID | Python test paths | Desktop and TUI checks | Generated artifacts |
 | --- | --- | --- | --- |
 | `W1-1` | `tests/hermes_cli/test_managed_scope*.py`, `tests/hermes_cli/test_config*.py`, `tests/ci/test_docs_drift.py`, `tests/ci/test_prompt_surface.py` | None | None |
-| `W1-2` | `tests/tools/test_ssh_environment.py`, `tests/tools/test_file_tools*.py`, `tests/hermes_cli/test_ssh_workspace*.py`, `tests/agent/test_subprocess_env_guard.py`, `tests/ci/test_docs_drift.py`, `tests/ci/test_prompt_surface.py` | Desktop `tsc`; `ui-tui` `tsc` and touched TUI tests | None |
-| `W1-3` | `tests/tools/test_computer_use*.py`, `tests/tools/test_browser*.py`, `tests/tools/test_bot_desktop*.py`, `tests/ci/test_docs_drift.py`, `tests/ci/test_prompt_surface.py` | Desktop `tsc` and touched desktop tests | None |
+| `W1-2` | `tests/terminal_backends/test_ssh_environment.py`, `tests/tools/test_file_tools*.py`, `tests/hermes_cli/test_ssh_workspace*.py`, `tests/agent/test_subprocess_env_guard.py`, `tests/ci/test_docs_drift.py`, `tests/ci/test_prompt_surface.py` | Desktop `tsc`; `ui-tui` `tsc` and touched TUI tests | None |
+| `W1-3` | `tests/tools/test_computer_use*.py`, `tests/tools/test_browser*.py`, `tests/bots/desktop/test_bot_desktop*.py`, `tests/ci/test_docs_drift.py`, `tests/ci/test_prompt_surface.py` | Desktop `tsc` and touched desktop tests | None |
 | `W1-4` | Terminal and SSH `cwd` Python tests | Desktop `tsc`, `cwd-tracking.test.ts` and `terminals.test.ts` (`--project ui`), and `apps/desktop/electron/ssh-connection.test.ts` and `windows-remote-lifecycle.test.ts` (`--project electron`) | None |
 | `W1-5` | `tests/tools/test_tts_output_placement.py`, `tests/tools/test_tts_output_dir_profile_scope.py`, `tests/tools/test_tts_path_traversal.py`, `tests/ci/test_docs_drift.py`, `tests/ci/test_prompt_surface.py` (adjust paths if moved under `speech/` in Stage 2) | None | None |
-| `W2-1` | `tests/tools/test_ssh_environment.py`, `tests/hermes_cli/test_doctor.py`, `tests/hermes_cli/test_managed_scope_env.py`, `tests/hermes_cli/test_ssh_workspace_fs.py`, `tests/ci/test_docs_drift.py` | None | None |
+| `W2-1` | `tests/terminal_backends/test_ssh_environment.py`, `tests/hermes_cli/test_doctor.py`, `tests/hermes_cli/test_managed_scope_env.py`, `tests/hermes_cli/test_ssh_workspace_fs.py`, `tests/ci/test_docs_drift.py` | None | None |
 | `W2-2` | `tests/agent/test_context_references.py`, `tests/gateway/test_local_context_ref_turn_text.py`, `tests/ci/test_docs_drift.py` | None | None |
 | `W2-3` | Managed tool-denial, prompt-surface, MCP, and worker tests | None | None |
-| `W3-1` | All touched `tests/tools/test_browser*.py`, `tests/tools/test_bot_desktop*.py`, `test_managed_executor_desktop.py`, `tests/ci/test_docs_drift.py`, `tests/ci/test_prompt_surface.py` | None | None |
+| `W3-1` | All touched `tests/tools/test_browser*.py`, `tests/bots/desktop/test_bot_desktop*.py`, `test_managed_executor_desktop.py`, `tests/ci/test_docs_drift.py`, `tests/ci/test_prompt_surface.py` | None | None |
 | `W3-2` | `test_managed_operator_shell.py`, `test_executor_terminal.py`, `test_webapp_relay_proxy.py`, `test_session_shell.py`, `test_session_terminal_cwd_owner.py`, `test_serve_handler_ledger.py`, `test_canonical_wire_contract.py`, `test_generated.py`, `test_docs_drift.py`, `test_prompt_surface.py` | Desktop `tsc` and terminal and gateway Vitest; `ui-tui` `tsc` and `submissionDestinationRenderer.test.tsx` | Regenerate OpenRPC contracts and serve-handler ledger if touched |
 | `W3-3` | Touched workspace, delegation, Kanban, media, and skill tests; full `tests/cron/`; `test_serve_handler_ledger.py`, `test_canonical_wire_contract.py`, `test_generated.py`, `test_docs_drift.py`, `test_prompt_surface.py` | Desktop `tsc` and touched workspace Vitest; `ui-tui` `tsc` and `canonicalGateway.test.ts` | Regenerate OpenRPC contracts and serve-handler ledger if touched |
-| `W4-1` | `tests/tools/mcp/test_mcp_http_lifecycle.py`, `tests/tools/mcp/test_mcp_pure_contracts.py`, and new redirect-probe unit tests | None | None |
-| `W4-2` | `tests/tools/mcp/test_mcp_keepalive_probe.py` | None | None |
-| `W4-3` | `tests/tools/mcp/test_mcp_pure_contracts.py`, new MCP server-instructions system-prompt tests, `tests/ci/test_prompt_surface.py`, `tests/ci/test_docs_drift.py` | None | None |
-| `W4-4` | Full `tests/tools/mcp/`, `tests/agent/test_display*.py` and `tests/agent/test_tool_guardrails*.py` (or focused MCP failure classification tests) | None | None |
-| `W4-5` | None | Desktop `tsc`, `fallback.test.ts`, and `status-roles.test.ts` (`--project ui`) | None |
-| `W4-6` | Messaging catalog, `setup_hidden_env`, and scoped Matrix enablement Python tests; `tests/ci/test_docs_drift.py` | Desktop `tsc` and touched messaging tests (`--project ui`) | None |
+| `W4-1` | Full `tests/tools/mcp/`, prompt surface, docs drift, agent display, and tool guardrail tests | None | None |
+| `W4-2` | None | Desktop `tsc`, `fallback.test.ts`, and `status-roles.test.ts` | None |
+| `W4-3` | Matrix card, Google Chat, Signal, and SimpleX tests | None | None |
+| `W4-4` | STT audio path, OpenAI TTS fallback, and gateway voice delivery tests | None | None |
+| `W4-5` | Hook dispatch, cron approval, and docs drift tests | None | None |
+| `W4-6` | Matrix settings, media append, saved gateway relay, desktop lease, browser cleanup, SSH workspace, and SSH environment tests | Desktop `tsc` and voice routing, grant, and Gemini tests | None |
 
 ## 4. Phased execution plan
 
@@ -274,115 +212,26 @@ Always set `GIT_COMMITTER_NAME="Mike Perry"` and
 `GIT_COMMITTER_EMAIL="mikeperry-git@untrusted.systems"` and use clean temporary
 worktrees under `upstream_work/worktrees/` for every rebase and combined merge.
 
-### Phase 0: Pre-flight, safety refs, overlap scan, and patch triage (`0b92776a3d -> v1.0.2`)
+### Phases 0 through 2
 
-1. **Snapshot `0b92776a3d` heads locally:** Create read-only backup refs
-   `backup/0b92776a3d/<branch-leaf>` for all 11 existing branches (`W1-1`
-   through `W3-3`) in `upstream_work/hermes-agent/`.
-2. **Verify `v1.0.2` ancestry, image metadata, and worktree hygiene:** Confirm
-   `git -C upstream_work/hermes-agent rev-parse v1.0.2^{commit}` equals
-   `750c82d8c6ea29fe0d431cd71d4baef86692eb64`, confirm linear ancestry
-   `2e0157dd9 -> 0b92776a3d -> 750c82d8c6 -> origin/main`, verify the official
-   `nousresearch/hermes-agent:v1.0.2` image digest, source stamp, and renderer
-   hash, check `nousresearch/hermes-sandbox` tags, and prune stale worktrees.
-   Do not modify prior `stack-patches/*` or `backup/*` refs.
-3. **Scan `0b92776a3d..750c82d8c6` overlaps and build inputs:** Check commits in
-   `0b92776a3d..750c82d8c6` against `W1-1` through `W3-3`, promoted Wave 4
-   patches (`0011`-`0013`, `0018`-`0020`), and retained downstream patches
-   (`0002`-`0004`, `0008`-`0010`) to identify superseded fixes, behavioral
-   conflicts, and dependency changes in `pyproject.toml`, `uv.lock`, root
-   `package.json`, `pnpm-lock.yaml`, `apps/desktop/package.json`, and
-   `ui-tui/package.json` affecting the offline Docker test images or wrapper
-   Dockerfile.
-4. **Phase 0 gate:** `backup/0b92776a3d/*` refs saved, `v1.0.2` (`750c82d8c6`)
-   verified, overlap and build-input notes recorded, and Phase 0 marked `Done`
-   in `### Execution checkpoints`.
+Use the [release replay workflow](../update-workflow.md#rebuild-the-candidate-patch-for-a-new-release)
+for the pre-flight checks, safety refs, topic rebases, combined merge,
+and patch export. The [checkpoints](#execution-checkpoints) record the
+v1.0.6 replay. Keep all original release refs and the merge history of
+`stack-patches/v1.0.6/combined`.
 
-### Phase 1: Rebase `W1-1` through `W3-3` and create `W4-1` through `W4-6` on `v1.0.2` (`750c82d8c6`)
+### Phase 3: Post-`v1.0.6` hop onto `origin/main` for upstream submission
 
-Rebuild `private-hermes-executor-access-native-tests:local` and
-`private-hermes-webapp-build:qualification` first if Phase 0 detects Python or
-npm lockfile changes. Save Phase 1 verification logs under
-`upstream_work/wave-rebase-evidence/v1.0.2/`.
-
-1. **Wave 1 (base = `750c82d8c6`):** Rebase `W1-1` through `W1-5` onto
-   `750c82d8c6`, preserving sequential commits.
-2. **Wave 2 (base = rebased `W1-1`):** Rebase `W2-1`, `W2-2`, and `W2-3` onto
-   rebased `W1-1`. On `W2-3`, fold trailing hotfix commit `8e0316973f` (`0015`)
-   into its owning logical commits (`c718c3e579` for skill gating and
-   `d5cb500ec3` for `focus_pane` schema refresh), restoring 6 clean commits.
-3. **Wave 3 (clean prerequisite bases on `750c82d8c6`):**
-   - `W3-1` onto a clean merge of rebased `W2-1` and `W1-3`, folding trailing
-     hotfix commit `43e3e932d7` (`0016`) into `c03fdbeaec` (`feat(desktop): ...`)
-     to restore 4 clean commits.
-   - `W3-2` onto a clean merge of rebased `W1-1` and `W1-4` (6 sequential
-     commits; regenerate OpenRPC contracts and serve-handler ledger inside
-     Docker if touched).
-   - `W3-3` onto a clean merge of rebased `W1-1`, `W1-2`, and `W2-1`, folding
-     trailing hotfix commits `ac7922d792` (`0014`) and `4c66f61376` (`0017`)
-     into their owning commits before the splittable skills (#9) and cron (#10)
-     tails to restore 10 clean commits (regenerate OpenRPC contracts and
-     serve-handler ledger inside Docker if touched).
-4. **Wave 4 (base = `750c82d8c6`, independent of Waves 1-3):** Create `W4-1`
-   through `W4-6` directly on `750c82d8c6` from `0011`-`0013` and `0018`-`0020`
-   (splitting `0013` into backend `W4-4` and frontend `W4-5` combined with
-   `0018`, rebasing `W4-2` over `ef18c9bd0d`, and updating `tests/tools/mcp/*`
-   for `W4-4`), with native upstream unit tests and submission drafts under
-   `upstream_work/submissions/W4-*.md`.
-5. **Phase 1 gate:** All 17 active branches pass `scripts/check` (0 blocking,
-   including `ty-gate`), `git show --check` on every commit, and their
-   [Section 3](#3-per-branch-verification-targets) Docker checks; checkpoint
-   rows updated and committed.
-
-### Phase 2: Combined `v1.0.2` replay, review, and pause for stack upgrade
-
-1. **Build and verify `stack-patches/v1.0.2/combined`:** Merge all 17
-   `v1.0.2`-based wave branches (`W1-1` through `W4-6`) onto `750c82d8c6`
-   (keeping the 17 individual branches untouched), resolve shared paths per
-   [Shared-path conflict rules](../update-workflow.md#shared-path-conflict-rules),
-   and run `scripts/check --base 750c82d8c6`, cross-topic Python tests, and
-   Desktop and `ui-tui` `tsc --noEmit` plus Vitest.
-2. **Independent subagent review:** Spawn a fresh read-only subagent to audit
-   all 17 `v1.0.2` branches (`750c82d8c6..HEAD`) and
-   `stack-patches/v1.0.2/combined` for commit cleanliness, `scripts/check`
-   results, absence of leaked wrapper paths, and parity against
-   `backup/0b92776a3d/*` and the promoted `0011`-`0020` patches.
-3. **Pause for the Private Hermes `v1.0.2` stack upgrade:** Resolve any review
-   findings, update this plan in place per
-   [planned pauses and multi-stage transitions](../workflows/planning.md#planned-pauses-and-multi-stage-transitions),
-   and commit. Then execute the Private Hermes `v1.0.2` stack upgrade under
-   [docs/update-workflow.md](../update-workflow.md): audit
-   `2e0157dd9..750c82d8c6`, update `components/hermes/Dockerfile` and
-   `verify-build.mjs`, export `0001-upstream-candidates.patch` from
-   `stack-patches/v1.0.2/combined`, drop standalone patches `0011`-`0020`,
-   rebase remaining downstream patches (`0002`-`0004` and `0008`-`0010`), run
-   full-scope security and privacy audits, and run live cross-engine
-   qualification on macOS Docker Desktop ARM64, native Linux Docker
-   (`ssh debvml`), and rootless Podman (`ssh debvml`) including populated
-   `v1.0.0 -> v1.0.2` migration.
-4. **Resume handoff from the `v1.0.2` upgrade:** Any candidate-topic fix
-   discovered during `v1.0.2` qualification or daily use must follow
-   [Maintaining candidate fixes between upgrades](../update-workflow.md#maintaining-candidate-fixes-between-upgrades)
-   (committed directly on the owning wave branch on `750c82d8c6`, re-merged
-   into `stack-patches/v1.0.2/combined`, and re-exported into
-   `0001-upstream-candidates.patch`). When the stack upgrade completes, update
-   `Current status`, mark the `Pause` row `Done` with the `v1.0.2` wrapper
-   commit SHA, and add `### v1.0.2 build provenance` to
-   [Section 5](#5-packaged-release-provenance).
-
-### Phase 3: Post-`v1.0.2` hop onto `origin/main` for upstream submission
-
-Resume here only after the `v1.0.2` stack upgrade passes full-scope audits and
+Resume here only after the `v1.0.6` stack upgrade passes full-scope audits and
 cross-engine qualification and the operator confirms Stage 2 timing:
 
-1. **Verify wave sync before hopping:** Confirm `stack-patches/v1.0.2/combined`
-   contains no commits outside `W1-1` through `W4-6` and that any `00NN-*.patch`
-   hotfixes targeting active wave topics are already present on their owning
-   wave branches per
+1. **Verify wave sync** using the [Stage 2 checks](../update-workflow.md#stage-2-hop-qualified-branches-onto-originmain)
+   and the [release provenance](#5-packaged-release-provenance). Preserve
+   the combined merge history and follow
    [Maintaining candidate fixes between upgrades](../update-workflow.md#maintaining-candidate-fixes-between-upgrades).
 2. **Snapshot, fetch `origin/main`, and audit structural moves:** Save
-   `backup/v1.0.2/<branch-leaf>` refs for all 17 branches, fetch latest
-   `origin/main` (`MAIN_SHA`), and audit `750c82d8c6..MAIN_SHA` for any
+   `backup/v1.0.6/<branch-leaf>` refs for all 17 branches, fetch latest
+   `origin/main` (`MAIN_SHA`), and audit `bfc3c81caa..MAIN_SHA` for any
    additional package moves, renames, or newly superseded topics. Refresh
    offline Docker test images if npm or Python test dependencies changed.
 3. **Transition checkpoints, rebase, and clean commit history onto `MAIN_SHA`:**
@@ -407,11 +256,29 @@ cross-engine qualification and the operator confirms Stage 2 timing:
 
 ## 5. Packaged release provenance
 
+### v1.0.6 candidate provenance
+
+`stack-patches/v1.0.6/combined` (`9c4e9155af97faf6516311a325ff8882f3a9bbb3`)
+includes all 17 local wave branches on Hermes v1.0.6
+(`bfc3c81caa2837c53baa6930c3c9a458b1c0acc0`, image index
+`sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b`).
+The [export rules](../update-workflow.md#rebuild-the-candidate-patch-for-a-new-release)
+produce `components/hermes/patches/0001-upstream-candidates.patch`
+(370 paths, SHA-256
+`5eb53dcd789938813359dd01f86edc2ba99f092b0f79c7b3daf9fd0e007a8b2a`).
+All seven patches apply in order to the pinned source. Image qualification
+remains pending.
+
+The combined branch keeps the original `W3-3` commits. Folding the cron
+test fix into its owning commit leaves identical trees at `3ec6dc9a6d` and
+`23cda6d583` on `W3-3`, and at `ea1788fc9f` and `6475260f73` on the combined
+branch. The upstream check results apply to both pairs.
+
 ### v1.0.2 build provenance
 
 `stack-patches/v1.0.2/combined` (`a61a967fbe16208f55cb1457fc5a7b54d4aedc23`)
 in `upstream_work/hermes-agent/` merges all 17 verified `v1.0.2` wave branches
-(`W1-1` through `W4-6`, listed in [Section 1](#1-branches-to-submit)) onto
+(`W1-1` through `W4-6` under the v1.0.2 numbering) onto
 official Hermes v1.0.2 (`750c82d8c6ea29fe0d431cd71d4baef86692eb64`, multiarch
 index `sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a`).
 Exporting `750c82d8c6..a61a967fbe` (excluding `tests/`, `website/`,

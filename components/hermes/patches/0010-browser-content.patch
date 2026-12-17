@@ -2015,11 +2015,11 @@ index a397e00177..da40887036 100644
  
  const KNOWN_IMAGE_EXTENSION_RE = /\.(?:apng|avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i
 diff --git a/apps/desktop/src/lib/gemini-live.ts b/apps/desktop/src/lib/gemini-live.ts
-index dd335622ae..58c5f730b4 100644
+index 2fd4969fe3..cd976467b0 100644
 --- a/apps/desktop/src/lib/gemini-live.ts
 +++ b/apps/desktop/src/lib/gemini-live.ts
 @@ -1,4 +1,5 @@
- import type { OwnerScope } from '@/api/client'
+ import { type OwnerScope, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
 
  import { GeminiCaptionFilter } from './gemini-live-captions'
@@ -2424,10 +2424,10 @@ index 0000000000..efa5492851
 +})
 diff --git a/apps/desktop/src/lib/private-voice.test.ts b/apps/desktop/src/lib/private-voice.test.ts
 new file mode 100644
-index 0000000000..c1793a4a59
+index 0000000000..f60ed75092
 --- /dev/null
 +++ b/apps/desktop/src/lib/private-voice.test.ts
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,227 @@
 +// @vitest-environment jsdom
 +import { afterEach, expect, it, vi } from 'vitest'
 +
@@ -2643,12 +2643,24 @@ index 0000000000..c1793a4a59
 +  expect(api).toHaveBeenCalledTimes(1)
 +  expect(api).toHaveBeenCalledWith(expect.objectContaining({ path: '/api/audio/voice-config' }))
 +})
++
++it('keeps the prewarm owner while waiting for local policy', async () => {
++  const { api } = await setup('browser_native')
++  const { setApiRequestConnection, setApiRequestProfile } = await import('@/api/client')
++  const { prewarmLiveGrant } = await import('./voice-live-grant')
++  setApiRequestProfile('research')
++  prewarmLiveGrant('gemini-live', null, [])
++  setApiRequestConnection('other')
++  setApiRequestProfile('other')
++
++  await vi.waitFor(() => expect(api).toHaveBeenCalledWith(expect.objectContaining(owner)))
++})
 diff --git a/apps/desktop/src/lib/realtime-socket-live.ts b/apps/desktop/src/lib/realtime-socket-live.ts
-index b41d8bdb8f..632bc6a9d8 100644
+index aa438e2da0..de43e2b9a2 100644
 --- a/apps/desktop/src/lib/realtime-socket-live.ts
 +++ b/apps/desktop/src/lib/realtime-socket-live.ts
 @@ -1,4 +1,5 @@
- import type { OwnerScope } from '@/api/client'
+ import { type OwnerScope, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
 
  import { base64FromBytes, float32ToPcm16 } from './live-pcm'
@@ -2733,18 +2745,17 @@ index 1d5626a423..d4b0d2c287 100644
      hermesApiAs<VoiceConfigResponse>(owner, { path: '/api/audio/voice-config' })
    )
 diff --git a/apps/desktop/src/lib/voice-live-grant.ts b/apps/desktop/src/lib/voice-live-grant.ts
-index b6103aa8f9..d16a796395 100644
+index 7e568e0fda..c06f3dbc2e 100644
 --- a/apps/desktop/src/lib/voice-live-grant.ts
 +++ b/apps/desktop/src/lib/voice-live-grant.ts
-@@ -1,5 +1,7 @@
- import { type OwnerScope, ownerScoped } from '@/api/client'
+@@ -1,4 +1,6 @@
+ import { hermesApiAs, type OwnerScope, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
 +import { allowBrowserNativeContent } from '@/components/ui/private-content'
- import { hermesApi } from '@/hermes'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
 
  import type { LiveEngineMode, LiveHistoryMessage } from './voice-live'
 
-@@ -56,12 +58,25 @@ export function noteLiveGrantConfig(revision: string): void {
+@@ -55,12 +57,25 @@ export function noteLiveGrantConfig(revision: string): void {
    }
  }
 
@@ -2762,16 +2773,16 @@ index b6103aa8f9..d16a796395 100644
  /** One mint, no cache. Throws with the backend's detail (no key, vendor refusal). */
  export async function mintLiveGrant<T extends Record<string, unknown>>(
    engine: LiveEngineMode,
-   owner: null | OwnerScope,
+   owner: ResolvedOwner,
    body: Record<string, unknown>
  ): Promise<T> {
 +  if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
 +
-   const response = await hermesApi<{ detail?: string; ok?: boolean } & T>({
-     ...ownerScoped(owner ?? undefined),
+   const response = await hermesApiAs<{ detail?: string; ok?: boolean } & T>(owner, {
      body: { ...body, engine },
+     method: 'POST',
 @@ -113,12 +128,16 @@ export async function takeLiveGrant<T extends Record<string, unknown>>(
-   const key = cacheKey(engine, owner)
+   const key = cacheKey(engine, resolved)
    const cached = cache.get(key)
    cache.delete(key)
 +
@@ -2789,7 +2800,7 @@ index b6103aa8f9..d16a796395 100644
      }
    }
 diff --git a/apps/desktop/src/lib/voice-live.ts b/apps/desktop/src/lib/voice-live.ts
-index 88ea8059c9..88e53ef12c 100644
+index e32ba73b2f..a6392be1cc 100644
 --- a/apps/desktop/src/lib/voice-live.ts
 +++ b/apps/desktop/src/lib/voice-live.ts
 @@ -7,7 +7,9 @@ import {
@@ -2814,7 +2825,7 @@ index 88ea8059c9..88e53ef12c 100644
      const response = await hermesApi<{ ok: boolean } & Record<string, unknown>>({
        ...(scope === undefined ? profileScoped() : capabilityScoped(scope)),
        path: '/api/audio/voice-live/status'
-@@ -628,7 +635,23 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+@@ -623,7 +630,23 @@ export class VoiceLiveSession implements VoiceLiveTransport {
      return transcriptWindow(this.transcript)
    }
 
@@ -2838,7 +2849,7 @@ index 88ea8059c9..88e53ef12c 100644
      if (this.peer) {
        throw new Error('GPT-Live session already started')
      }
-@@ -709,6 +732,8 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+@@ -704,6 +727,8 @@ export class VoiceLiveSession implements VoiceLiveTransport {
      await connection.setLocalDescription(offer)
      await waitForIceGathering(connection)
 
@@ -2847,7 +2858,7 @@ index 88ea8059c9..88e53ef12c 100644
      if (this.finalized) {
        return
      }
-@@ -763,6 +788,9 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+@@ -753,6 +778,9 @@ export class VoiceLiveSession implements VoiceLiveTransport {
      if (fallback) {
        this.handlers.onAuthFallback?.(fallback)
      }

@@ -320,10 +320,29 @@ index d013cb6ba7..65519c4b15 100644
          if backend is None:
              return None
 diff --git a/agent/coding_context.py b/agent/coding_context.py
-index 6c835d75c5..bb906156ab 100644
+index 6c835d75c5..30377ad9b5 100644
 --- a/agent/coding_context.py
 +++ b/agent/coding_context.py
-@@ -373,19 +373,36 @@ class RuntimeMode:
+@@ -21,6 +21,7 @@ from pathlib import Path
+ from typing import Any, Optional
+ 
+ from hermes_cli._subprocess_compat import bounded_git_probe
++from tools.context import host_feature_enabled
+ 
+ logger = logging.getLogger("hermes.coding_context")
+ 
+@@ -353,7 +354,9 @@ class RuntimeMode:
+             if family is not None:
+                 brief = f"{brief}\n{_EDIT_FORMAT_GUIDANCE[family][1]}"
+             prefix.append(brief)
+-        workspace = build_coding_workspace_block(self.cwd) if workspace_block is None else workspace_block
++        workspace = ""
++        if host_feature_enabled("workspace_snapshot"):
++            workspace = build_coding_workspace_block(self.cwd) if workspace_block is None else workspace_block
+         trailing = [f"Operator instructions (from config):\n{self.instructions}"] if self.instructions else []
+         return prefix, [workspace] if workspace else [], trailing
+ 
+@@ -373,19 +376,40 @@ class RuntimeMode:
  
  def resolve_runtime_mode(
      *, platform: Optional[str] = None, cwd: Optional[str | Path] = None, config: Optional[dict[str, Any]] = None,
@@ -339,7 +358,11 @@ index 6c835d75c5..bb906156ab 100644
 +    from hermes_cli.main_resume_args import uses_managed_executor
 +
 +    surface = (platform or "").strip().lower()
-+    if uses_managed_executor():
++    if not host_feature_enabled("workspace_snapshot"):
++        # The sandbox owns this path. Keep explicit coding guidance without probing the host.
++        resolved_cwd = Path(cwd or "/")
++        profile = CODING_PROFILE if mode == "on" else GENERAL_PROFILE
++    elif uses_managed_executor():
 +        from agent.runtime_cwd import scope_terminal_cwd
 +        from agent.ssh_project_context import executor_coding_workspace
 +        resolved_cwd = Path(scope_terminal_cwd() or "/workspace")
@@ -363,7 +386,7 @@ index 6c835d75c5..bb906156ab 100644
          surface=platform or "",
          cwd=resolved_cwd,
          config_mode=mode,
-@@ -420,7 +437,8 @@ def coding_system_prompt_parts(
+@@ -420,7 +444,8 @@ def coding_system_prompt_parts(
  ) -> tuple[list[str], list[str], list[str]]:
      """Return coding prefix, workspace snapshot, and trailing guidance.  ``workspace_block``
      replays the caller's pinned session-start snapshot instead of probing git again."""
@@ -373,12 +396,12 @@ index 6c835d75c5..bb906156ab 100644
      return mode.system_prompt_parts(valid_tool_names=valid_tool_names, workspace_block=workspace_block)
  
  
-@@ -540,9 +558,13 @@ WORKSPACE_BLOCK_HEADER = "Workspace (snapshot at session start — re-check with
+@@ -540,9 +565,12 @@ WORKSPACE_BLOCK_HEADER = "Workspace (snapshot at session start — re-check with
  def build_coding_workspace_block(cwd: Optional[str | Path] = None) -> str:
      """Workspace snapshot for the system prompt (empty outside a workspace): git state when
      in a repo, plus project facts — so marker-only (non-git) projects still get one."""
+-    from tools.context import host_feature_enabled
 +    from hermes_cli.main_resume_args import uses_managed_executor
-     from tools.context import host_feature_enabled
      if not host_feature_enabled("workspace_snapshot"):
          return ""  # the agent's workspace is in its sandbox; this host's cwd says nothing about it
 +    if uses_managed_executor():
@@ -1295,7 +1318,7 @@ index 0e8364089f..fc71d15f81 100644
              # The ceiling is the user's own review bound (auxiliary.background_review), never the
              # fork's routing block: that is {} without ``task`` and the plugin's own defaults with one.
 diff --git a/agent/prompt_builder.py b/agent/prompt_builder.py
-index 340c140984..bbbf829502 100644
+index 340c140984..ef94fed396 100644
 --- a/agent/prompt_builder.py
 +++ b/agent/prompt_builder.py
 @@ -346,6 +346,29 @@ KANBAN_GUIDANCE = (
@@ -1328,19 +1351,20 @@ index 340c140984..bbbf829502 100644
  TOOL_USE_ENFORCEMENT_GUIDANCE = (
      "# Tool-use enforcement\n"
      "You MUST use your tools to take action — do not describe what you would do or plan to do without actually doing "
-@@ -1035,6 +1058,11 @@ def build_environment_hints() -> str:
+@@ -1035,6 +1058,12 @@ def build_environment_hints() -> str:
      backend = (_tenv_read("TERMINAL_ENV") or "local").strip().lower()
      is_remote_backend = backend in _REMOTE_TERMINAL_BACKENDS or _plugin_backend_is_remote(backend)
      hints = [_remote_backend_hint(backend)] if is_remote_backend else _local_host_hints()
 +    from hermes_cli.main_resume_args import uses_managed_executor
-+    if backend == "ssh" and uses_managed_executor():
++    from tools.context import host_feature_enabled
++    if backend == "ssh" and host_feature_enabled("workspace_snapshot") and uses_managed_executor():
 +        from agent.runtime_cwd import scope_terminal_cwd
 +        if cwd := scope_terminal_cwd():
 +            hints.append(f"Selected executor working directory: {cwd}")
      # A host-placed Bot Screen is only reachable from a local backend (a sandboxed terminal cannot
      # open windows on the gateway host), and a sandbox-placed one is the sandbox probe's business.
      if not is_remote_backend:
-@@ -1451,6 +1479,9 @@ def _build_skills_system_prompt_inner(
+@@ -1451,6 +1480,9 @@ def _build_skills_system_prompt_inner(
      # Skill files are part of the key: another process (a hub install in a second terminal, the curator
      # inside the gateway, a git pull of an external dir) never clears this process's LRU, so a key of
      # config alone served the pre-change index to every running session until restart (#92313).
@@ -1350,7 +1374,7 @@ index 340c140984..bbbf829502 100644
      manifest = _build_skills_manifest(skills_dir)
      files = frozenset((rel, *sig) for rel, sig in manifest.items())
      files |= {(str(d), rel, *sig) for _, d in extra_roots for rel, sig in _build_skills_manifest(d).items()}
-@@ -1465,7 +1496,7 @@ def _build_skills_system_prompt_inner(
+@@ -1465,7 +1497,7 @@ def _build_skills_system_prompt_inner(
      # that changes without any skill file changing, so its entry is never served from the cache.
      with _SKILLS_PROMPT_CACHE_LOCK:
          cached = _SKILLS_PROMPT_CACHE.get(cache_key)
@@ -1359,7 +1383,7 @@ index 340c140984..bbbf829502 100644
              _SKILLS_PROMPT_CACHE.move_to_end(cache_key)
              return cached[0]
      snapshot = _load_skills_snapshot(skills_dir, manifest)
-@@ -1495,6 +1526,12 @@ def _build_skills_system_prompt_inner(
+@@ -1495,6 +1527,12 @@ def _build_skills_system_prompt_inner(
      rows: list[tuple[dict, bool]] = []
      for root in project_roots:
          rows += _scan_extra_root(root, iter_project_skill_files(root), TIER_PROJECT, "Error reading project skill %s: %s")
@@ -1372,7 +1396,7 @@ index 340c140984..bbbf829502 100644
      rows += [({**entry, "tier": TIER_LOCAL, "root": skills_dir}, ok) for entry, ok in candidates]
      for tier, root in ((t, d) for t, d in extra_roots if t != TIER_PROJECT and d.exists()):
          rows += _scan_extra_root(root, iter_skill_index_files(root, "SKILL.md"), tier, "Error reading external skill %s: %s")
-@@ -1524,6 +1561,8 @@ def _build_skills_system_prompt_inner(
+@@ -1524,6 +1562,8 @@ def _build_skills_system_prompt_inner(
  
      unloadable = sorted({e["name"] for e in visible_entries if not e["load_name"]})
      result = _render_skills_index(skills_by_category, compact_categories, available_tools, unloadable)
@@ -1381,7 +1405,25 @@ index 340c140984..bbbf829502 100644
      app_gated = any(entry.get("requires_apps") for entry, _ in candidates if isinstance(entry, dict))
      with _SKILLS_PROMPT_CACHE_LOCK:
          _SKILLS_PROMPT_CACHE[cache_key] = (result, app_gated)
-@@ -1780,7 +1819,11 @@ def _project_context_suppressed(cwd: Optional[str], cwd_path: Path, allow_instal
+@@ -1755,7 +1795,7 @@ def discover_context_files(cwd_path: Path) -> list[tuple[str, str, Path, Optiona
+             for kind, finder in _CONTEXT_FILE_CANDIDATES.items() for label, path, content in finder(cwd_path)]
+ 
+ 
+-def _context_cwd_path(cwd: Optional[str]) -> Optional[Path]:
++def _context_cwd_path(cwd: str | Path | None) -> Optional[Path]:
+     """Resolved discovery root, or None when the launch dir is gone: a Kanban worker's workspace is
+     removed on ``kanban_complete`` while the process still sits in it, and a prompt rebuild then must
+     not raise from ``os.getcwd()`` — project context is skipped, as ``runtime_cwd`` skips a missing
+@@ -1768,7 +1808,7 @@ def _context_cwd_path(cwd: Optional[str]) -> Optional[Path]:
+         return None
+ 
+ 
+-def _project_context_suppressed(cwd: Optional[str], cwd_path: Path, allow_install_tree_fallback: bool) -> bool:
++def _project_context_suppressed(cwd: str | Path | None, cwd_path: Path, allow_install_tree_fallback: bool) -> bool:
+     """A FALLBACK-picked cwd inside the Hermes install tree must not gain system-prompt authority (the desktop
+     default would load this repo's contributor AGENTS.md). An explicitly configured cwd is honored verbatim —
+     the Hermes tree is a legitimate workspace when the user deliberately points a session at it — and
+@@ -1780,7 +1820,11 @@ def _project_context_suppressed(cwd: Optional[str], cwd_path: Path, allow_instal
  
  def _load_hermes_md(cwd_path: Path, context_length: Optional[int] = None) -> str:
      """.hermes.md / HERMES.md — nearest match walking up to the git root."""
@@ -1394,7 +1436,7 @@ index 340c140984..bbbf829502 100644
          if content:
              return _context_section(_strip_yaml_frontmatter(content), label, ".hermes.md", path, context_length)
      return ""
-@@ -1797,9 +1840,13 @@ def _load_agents_md(cwd_path: Path, context_length: Optional[int] = None) -> str
+@@ -1797,9 +1841,13 @@ def _load_agents_md(cwd_path: Path, context_length: Optional[int] = None) -> str
      files) is deduplicated. With a single match — the common case, and always the case outside a git repo —
      output is identical to the historical single-file behavior.
      """
@@ -1409,7 +1451,7 @@ index 340c140984..bbbf829502 100644
          if content and content not in seen_content:  # else: empty, or an identical copy along the chain
              seen_content.add(content)
              sections.append(_context_section(content, label, label, candidate, context_length))
-@@ -1807,12 +1854,16 @@ def _load_agents_md(cwd_path: Path, context_length: Optional[int] = None) -> str
+@@ -1807,12 +1855,16 @@ def _load_agents_md(cwd_path: Path, context_length: Optional[int] = None) -> str
          return sections[0] if sections else ""
      # Per-file budgets applied above; also cap the merged chain so a deep monorepo can't multiply the budget.
      return _truncate_content("\n\n".join(sections), "AGENTS.md (directory chain)", context_length=context_length,
@@ -1428,7 +1470,7 @@ index 340c140984..bbbf829502 100644
          if content:
              return _context_section(content, name, "CLAUDE.md", path, context_length)
      return ""
-@@ -1820,9 +1871,13 @@ def _load_claude_md(cwd_path: Path, context_length: Optional[int] = None) -> str
+@@ -1820,9 +1872,13 @@ def _load_claude_md(cwd_path: Path, context_length: Optional[int] = None) -> str
  
  def _load_cursorrules(cwd_path: Path, context_length: Optional[int] = None) -> str:
      """.cursorrules + .cursor/rules/*.mdc — cwd only, concatenated."""
@@ -1443,7 +1485,7 @@ index 340c140984..bbbf829502 100644
      )
      if not cursorrules_content:
          return ""
-@@ -1830,9 +1885,21 @@ def _load_cursorrules(cwd_path: Path, context_length: Optional[int] = None) -> s
+@@ -1830,9 +1886,21 @@ def _load_cursorrules(cwd_path: Path, context_length: Optional[int] = None) -> s
                               read_path=str(cwd_path / ".cursorrules"))
  
  
@@ -1459,13 +1501,14 @@ index 340c140984..bbbf829502 100644
 +
 +
  def build_context_files_prompt(
-     cwd: Optional[str] = None, skip_soul: bool = False, context_length: Optional[int] = None,
+-    cwd: Optional[str] = None, skip_soul: bool = False, context_length: Optional[int] = None,
++    cwd: str | Path | None = None, skip_soul: bool = False, context_length: Optional[int] = None,
      allow_install_tree_fallback: bool = False, home_override: Path | None = None,
 +    *, executor_cwd: str | None = None,
  ) -> str:
      """Discover and load context files for the system prompt (each capped, see ``_get_context_file_max_chars``).
  
-@@ -1845,6 +1912,23 @@ def build_context_files_prompt(
+@@ -1845,6 +1913,23 @@ def build_context_files_prompt(
  
      if safe_worker_enabled() or not host_feature_enabled("context_files"):
          return ""  # hosted: the project's files are in the agent's sandbox, this host's are not its
@@ -1489,7 +1532,7 @@ index 340c140984..bbbf829502 100644
      cwd_path = _context_cwd_path(cwd)
      if cwd_path is None:
          sections = []
-@@ -1857,10 +1941,4 @@ def build_context_files_prompt(
+@@ -1857,10 +1942,4 @@ def build_context_files_prompt(
      else:
          sections = [_load_hermes_md(cwd_path, context_length) or _load_agents_md(cwd_path, context_length)
                      or _load_claude_md(cwd_path, context_length) or _load_cursorrules(cwd_path, context_length)]
@@ -2444,10 +2487,10 @@ index 0000000000..961983a28a
 +    return workspace.cwd, "\n".join(lines)
 diff --git a/agent/ssh_project_skills.py b/agent/ssh_project_skills.py
 new file mode 100644
-index 0000000000..f81019e867
+index 0000000000..59567e4316
 --- /dev/null
 +++ b/agent/ssh_project_skills.py
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,206 @@
 +"""Locate and inspect explicitly trusted project skills on the SSH executor."""
 +
 +from __future__ import annotations
@@ -2455,7 +2498,8 @@ index 0000000000..f81019e867
 +import base64
 +import json
 +import logging
-+from pathlib import Path, PurePosixPath
++import ntpath
++from pathlib import Path, PurePosixPath, PureWindowsPath
 +from tempfile import TemporaryDirectory
 +
 +from hermes_cli.ssh_workspace_fs import SshWorkspaceFsError
@@ -2493,6 +2537,18 @@ index 0000000000..f81019e867
 +    return data
 +
 +
++def _snapshot_child(parent, name):
++    """Keep each executor filename a single component on the scanning host."""
++    child = parent / name
++    if not name or name in (".", "..") or child.name != name:
++        raise ValueError("Invalid executor skill entry.")
++    if isinstance(child, PureWindowsPath):
++        reserved = ntpath.isreserved(name) if hasattr(ntpath, "isreserved") else child.is_reserved()
++        if reserved or ":" in name or name.endswith((" ", ".")):
++            raise ValueError("Invalid executor skill entry.")
++    return child
++
++
 +def _snapshot_skill(workspace, directory, allowed, staging):
 +    from tools.skills_guard import MAX_FILE_COUNT, MAX_SINGLE_FILE_KB, MAX_TOTAL_SIZE_KB
 +
@@ -2504,8 +2560,7 @@ index 0000000000..f81019e867
 +        _, _, entries = workspace.backend.reference_path(
 +            str(path), (str(allowed),), kind="directory", limit=MAX_FILE_COUNT + 1, include_hidden=True)
 +        for name, size in entries:
-+            if not name or "/" in name or name in (".", ".."):
-+                raise ValueError("Invalid executor skill entry.")
++            staged = _snapshot_child(staging / relative, name)
 +            entry = relative / name
 +            count += 1
 +            if count > MAX_FILE_COUNT:
@@ -2517,7 +2572,6 @@ index 0000000000..f81019e867
 +            total += len(data)
 +            if total > MAX_TOTAL_SIZE_KB * 1024:
 +                raise ValueError("Executor skill exceeds the scanner's bundle limits.")
-+            staged = staging / entry
 +            staged.parent.mkdir(parents=True, exist_ok=True)
 +            staged.write_bytes(data)
 +
@@ -2528,7 +2582,7 @@ index 0000000000..f81019e867
 +    from tools.skills_tool_plugin import _read_skill_text, _serve_skill_file
 +
 +    with TemporaryDirectory(prefix="hermes-project-skill-") as temp:
-+        snapshot = Path(temp) / directory.name
++        snapshot = _snapshot_child(Path(temp), directory.name)
 +        snapshot.mkdir()
 +        _snapshot_skill(workspace, directory, allowed, snapshot)
 +        if scan_skill(snapshot, source="project-local").verdict == "dangerous":
@@ -3112,7 +3166,7 @@ index dc2bb6b9c3..d3b927d3a4 100644
      child._subagent_id, child._parent_subagent_id = subagent_id, parent_subagent_id
      _apply_child_compression_cap(child, delegation_cfg)
 diff --git a/agent/subdirectory_hints.py b/agent/subdirectory_hints.py
-index dc5dbec033..62e7a320eb 100644
+index dc5dbec033..97b7cfa956 100644
 --- a/agent/subdirectory_hints.py
 +++ b/agent/subdirectory_hints.py
 @@ -8,7 +8,8 @@ import hashlib
@@ -3125,12 +3179,12 @@ index dc5dbec033..62e7a320eb 100644
  from typing import Dict, Any, Optional, Set
  
  from agent.prompt_builder import _read_text_with_timeout, _scan_context_content, _truncate_content
-@@ -157,12 +158,18 @@ class SubdirectoryHintTracker:
+@@ -157,12 +158,19 @@ class SubdirectoryHintTracker:
          # AGENTS.md/CLAUDE.md injection at startup must not get the same files spliced into
          # tool results later — cron jobs relaying exact stdout leaked them to chat (#9441).
          from tools.context import host_feature_enabled
 +        from hermes_cli.main_resume_args import uses_managed_executor
-+        self._managed = uses_managed_executor()
++        self._managed = False
          if not host_feature_enabled("subdirectory_hints"):
              # Hosted: the working dir names the agent's sandbox. Nothing is resolved or read here.
              self.enabled, self.working_dir, self._home_is_working_dir = False, Path(working_dir or "/"), True
@@ -3139,13 +3193,14 @@ index dc5dbec033..62e7a320eb 100644
 +            self._loaded_digests = set()
              return
          self.enabled = enabled
++        self._managed = uses_managed_executor()
 +        if self._managed:
 +            self._reset_executor_directory(working_dir or "/")
 +            return
          self.working_dir = Path(working_dir or os.getcwd()).resolve()
          # $HOME is not a project (#76902): the packaged Desktop app with no default project
          # dir configured resolves its cwd (and TERMINAL_CWD) to home, and the containment
-@@ -172,7 +179,7 @@ class SubdirectoryHintTracker:
+@@ -172,7 +180,7 @@ class SubdirectoryHintTracker:
          # session adopts a real project (see ``rebind_working_dir``).
          self._home_is_working_dir = _is_home_like_working_dir(self.working_dir)
          # The working dir is pre-marked loaded (startup context handles it).
@@ -3154,7 +3209,7 @@ index dc5dbec033..62e7a320eb 100644
          # Content digests already injected: the same file reached through
          # symlinks/hardlinks/copies is never re-sent. Seeded with the CWD hint
          # file prompt_builder already loaded.
-@@ -186,6 +193,10 @@ class SubdirectoryHintTracker:
+@@ -186,6 +194,10 @@ class SubdirectoryHintTracker:
          from tools.context import host_feature_enabled
          if not host_feature_enabled("subdirectory_hints"):
              return
@@ -3165,7 +3220,7 @@ index dc5dbec033..62e7a320eb 100644
          try:
              new_dir = Path(working_dir).expanduser().resolve()
              if not new_dir.is_dir() or _is_home_like_working_dir(new_dir):
-@@ -212,14 +223,47 @@ class SubdirectoryHintTracker:
+@@ -212,14 +224,47 @@ class SubdirectoryHintTracker:
  
          if not self.enabled or safe_worker_enabled() or not host_feature_enabled("subdirectory_hints"):
              return None  # hosted: the paths name the agent's sandbox; nothing is resolved here
@@ -3214,7 +3269,7 @@ index dc5dbec033..62e7a320eb 100644
          for key in _PATH_ARG_KEYS:
              val = args.get(key)
              if isinstance(val, str) and val.strip():
-@@ -229,13 +273,23 @@ class SubdirectoryHintTracker:
+@@ -229,13 +274,23 @@ class SubdirectoryHintTracker:
              self._extract_paths_from_command(cmd, candidates)
          return list(candidates)
  
@@ -3240,7 +3295,7 @@ index dc5dbec033..62e7a320eb 100644
                  p = self.working_dir / p
              p = p.resolve()
              if p.suffix or (p.exists() and p.is_file()):
-@@ -251,7 +305,7 @@ class SubdirectoryHintTracker:
+@@ -251,7 +306,7 @@ class SubdirectoryHintTracker:
          except (OSError, ValueError, RuntimeError):
              pass
  
@@ -3249,7 +3304,7 @@ index dc5dbec033..62e7a320eb 100644
          """Extract path-like tokens (contain / or .; not flags or URLs) from a shell command."""
          try:
              tokens = shlex.split(cmd)
-@@ -268,7 +322,7 @@ class SubdirectoryHintTracker:
+@@ -268,7 +323,7 @@ class SubdirectoryHintTracker:
                  continue
              self._add_path_candidate(token, candidates)
  
@@ -3258,7 +3313,7 @@ index dc5dbec033..62e7a320eb 100644
          """Reject paths outside the working-dir tree: loading ~/.codex/AGENTS.md
          or ~/.claude/CLAUDE.md would mix another agent's instructions into this
          session. Falls back to an ancestor check when ``is_relative_to`` fails."""
-@@ -290,7 +344,7 @@ class SubdirectoryHintTracker:
+@@ -290,7 +345,7 @@ class SubdirectoryHintTracker:
              return False
          return path not in self._loaded_dirs and self._within_working_dir(path) and not self._is_excluded(path)
  
@@ -3267,7 +3322,7 @@ index dc5dbec033..62e7a320eb 100644
          """True when a segment *below* the working dir is an excluded copy dir
          (a user deliberately working inside ``vendor/`` keeps that segment legitimate)."""
          try:
-@@ -312,29 +366,31 @@ class SubdirectoryHintTracker:
+@@ -312,29 +367,31 @@ class SubdirectoryHintTracker:
                      continue
              except OSError:
                  continue
@@ -3313,10 +3368,10 @@ index dc5dbec033..62e7a320eb 100644
          """Working-dir-relative, else ``~/``-relative (POSIX rendering so Windows
          never shows ``~/AppData\\Local\\...`` chimeras), else absolute."""
 diff --git a/agent/system_prompt.py b/agent/system_prompt.py
-index 4ab22deb11..4fdf019627 100644
+index 4ab22deb11..1d9714fe7e 100644
 --- a/agent/system_prompt.py
 +++ b/agent/system_prompt.py
-@@ -21,7 +21,7 @@ from agent.delegation_context import owned_kanban_task
+@@ -21,13 +21,14 @@ from agent.delegation_context import owned_kanban_task
  from agent.prompt_cache_scope import conversation_id
  from agent.prompt_builder import (
      DEFAULT_AGENT_IDENTITY, EXECUTION_GUIDANCE_MODELS, GOOGLE_MODEL_OPERATIONAL_GUIDANCE,
@@ -3325,7 +3380,14 @@ index 4ab22deb11..4fdf019627 100644
      PARALLEL_TOOL_CALL_GUIDANCE, PLATFORM_HINTS, SESSION_SEARCH_GUIDANCE,
      SKILLS_GUIDANCE, STEER_CHANNEL_NOTE, TASK_COMPLETION_GUIDANCE, TELEGRAM_RICH_MESSAGES_HINT,
      TOOL_USE_ENFORCEMENT_GUIDANCE, TOOL_USE_ENFORCEMENT_MODELS, drain_truncation_warnings,
-@@ -88,7 +88,11 @@ def _tui_embedded_pane_clarifier(hint: str) -> str:
+ )
+ from agent import prompt_builder as _pb
+ from agent.runtime_cwd import resolve_agent_cwd, resolve_context_cwd
++from tools.context import host_feature_enabled
+ from tools.toolsets import _select_tool_names
+ from hermes_constants import get_default_hermes_root, get_hermes_home
+ from utils import is_truthy_value
+@@ -88,7 +89,15 @@ def _tui_embedded_pane_clarifier(hint: str) -> str:
  def _plugin_session_info(agent: Any) -> dict[str, str]:
      """Return immutable-at-render-time metadata exposed to prompt sections."""
      try:
@@ -3333,12 +3395,16 @@ index 4ab22deb11..4fdf019627 100644
 +        from agent.runtime_cwd import scope_terminal_cwd
 +        from hermes_cli.main_resume_args import uses_managed_executor, requested_executor_project
 +
-+        cwd = ((scope_terminal_cwd() or requested_executor_project() or "/workspace") if uses_managed_executor()
-+               else str(resolve_context_cwd() or ""))
++        if not host_feature_enabled("workspace_snapshot"):
++            cwd = ""
++        elif uses_managed_executor():
++            cwd = scope_terminal_cwd() or requested_executor_project() or "/workspace"
++        else:
++            cwd = str(resolve_context_cwd() or "")
      except Exception:
          cwd = ""
      info = {k: str(getattr(agent, k, None) or "") for k in ("session_id", "model", "provider", "platform")}
-@@ -300,16 +304,13 @@ def _tool_guidance_block(agent: Any) -> Optional[str]:
+@@ -300,16 +309,13 @@ def _tool_guidance_block(agent: Any) -> Optional[str]:
              getattr(agent, "_user_profile_enabled", True),
              skill_manage_available="skill_manage" in names,
          )
@@ -3358,7 +3424,7 @@ index 4ab22deb11..4fdf019627 100644
      ]
      return " ".join(g for g in tool_guidance if g) or None
  
-@@ -334,7 +335,10 @@ def _skills_prompt(agent: Any) -> str:
+@@ -334,7 +340,10 @@ def _skills_prompt(agent: Any) -> str:
      avail_toolsets = {tool_schemas.get_toolset_for_tool(tool_name) for tool_name in agent.valid_tool_names} - {None, ""}
      try:
          from agent.coding_context import coding_compact_skill_categories
@@ -3370,7 +3436,7 @@ index 4ab22deb11..4fdf019627 100644
      except Exception:
          _compact_cats = frozenset()
      return _pb.build_skills_system_prompt(available_tools=agent.valid_tool_names, available_toolsets=avail_toolsets,
-@@ -375,7 +379,8 @@ def _bot_mode_parts(agent: Any) -> list[str]:
+@@ -375,7 +384,8 @@ def _bot_mode_parts(agent: Any) -> list[str]:
      date pinned in a months-long session is misinformation."""
      parts: list[str] = []
      try:
@@ -3380,7 +3446,7 @@ index 4ab22deb11..4fdf019627 100644
          _title = str(getattr(agent, "_session_title_hint", "") or "").strip()
          if not _title:
              from agent.agent_init_session import agent_interface
-@@ -387,7 +392,10 @@ def _bot_mode_parts(agent: Any) -> list[str]:
+@@ -387,7 +397,10 @@ def _bot_mode_parts(agent: Any) -> list[str]:
                                else _sdb.get_session_title(_sid)) or "").strip()
          _bot_section = get_bot_mode_protocol_section(_agent_home(agent)) if _title == BOT_CHAT_TITLE else None
          if _bot_section:
@@ -3392,7 +3458,7 @@ index 4ab22deb11..4fdf019627 100644
              # Capability epoch lets the restore path rebuild ONCE per
              # user-initiated capability change in an eternal session.
              parts.append(epoch_line(_agent_home(agent)))
-@@ -409,6 +417,13 @@ def _active_profile_line(agent: Any) -> str:
+@@ -409,6 +422,13 @@ def _active_profile_line(agent: Any) -> str:
      otherwise print "default" for a bot profile)."""
      _agent_home_path = _agent_home(agent)
      active_profile = _active_profile_name(agent, _ambient_file_safety_profile_name)
@@ -3406,17 +3472,20 @@ index 4ab22deb11..4fdf019627 100644
      if active_profile == "default":
          # With an explicit agent home, the default profile's data lives at the
          # ROOT (get_hermes_home() on a bound profile session is the PROFILE dir).
-@@ -729,6 +744,9 @@ def _coding_parts(agent: Any) -> tuple[list[str], list[str], list[str]]:
+@@ -729,6 +749,12 @@ def _coding_parts(agent: Any) -> tuple[list[str], list[str], list[str]]:
          from agent.coding_context import coding_system_prompt_parts
          if not agent.valid_tool_names:
              return [], [], []
 +        from hermes_cli.main_resume_args import uses_managed_executor
++        if not host_feature_enabled("workspace_snapshot"):
++            return coding_system_prompt_parts(platform=agent.platform, model=agent.model,
++                                              valid_tool_names=agent.valid_tool_names)
 +        if uses_managed_executor():
 +            return _executor_coding_parts(agent)
          cwd = resolve_context_cwd()
          cwd_key = _workspace_pin_key()
          if getattr(agent, "_frozen_workspace_snapshot", None) is None:
-@@ -746,6 +764,22 @@ def _coding_parts(agent: Any) -> tuple[list[str], list[str], list[str]]:
+@@ -746,6 +772,22 @@ def _coding_parts(agent: Any) -> tuple[list[str], list[str], list[str]]:
      return [], [], []
  
  
@@ -3439,17 +3508,19 @@ index 4ab22deb11..4fdf019627 100644
  def _post_workspace_parts(agent: Any) -> list[str]:
      """Blocks that follow the worktree-specific context: environment probe
      (config.yaml agent.environment_probe; one line, nothing when clean, skipped
-@@ -774,13 +808,136 @@ def _context_files_part(agent: Any, ctx_len: Optional[int], soul_loaded: bool) -
+@@ -772,15 +814,138 @@ def _context_files_part(agent: Any, ctx_len: Optional[int], soul_loaded: bool) -
+     IS the user's shell cwd. Desktop launch artifacts skip the session cwd but
+     still honor the profile-scoped TERMINAL_CWD; without one, the fallback guard
      can reject Hermes's bundled AGENTS.md."""
-     if agent.skip_context_files:
+-    if agent.skip_context_files:
++    if agent.skip_context_files or not host_feature_enabled("context_files"):
          return []
 +    from hermes_cli.main_resume_args import uses_managed_executor
      launch_artifact = getattr(agent, "_context_cwd_is_launch_artifact", False)
 -    cwd = resolve_context_cwd(include_session_override=not launch_artifact)
 +    cwd = None if uses_managed_executor() else resolve_context_cwd(include_session_override=not launch_artifact)
      return [_pb.build_context_files_prompt(
--        cwd=cwd, skip_soul=soul_loaded, context_length=ctx_len,
-+        cwd=str(cwd) if cwd is not None else None, skip_soul=soul_loaded, context_length=ctx_len,
+         cwd=cwd, skip_soul=soul_loaded, context_length=ctx_len,
          allow_install_tree_fallback=agent.platform in ("cli", "tui"), home_override=_agent_home(agent))]
  
  
@@ -3578,7 +3649,7 @@ index 4ab22deb11..4fdf019627 100644
  def _join_tier(parts: list[Optional[str]]) -> str:
      """Join non-empty parts; None/blank entries are dropped."""
      return "\n\n".join(p.strip() for p in parts if p and p.strip())
-@@ -835,7 +992,11 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None)
+@@ -835,7 +1000,11 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None)
      # ── Volatile tier (most likely to differ on a rebuild; kept last so the stable prefix stays reusable) ──
      # Skills are runtime-mutable, so the index leads the volatile band: on a longest-prefix
      # backend an unchanged index stays inside the reused prefix; a changed one re-prefills from here.
@@ -3674,7 +3745,7 @@ index f69192f32b..d521475a97 100644
      landed = [str(p) for p in files if p] if isinstance(files, list) else []
      resolved = data.get("resolved_path")
 diff --git a/agent/tool_executor.py b/agent/tool_executor.py
-index e94cc397f6..f2aebd5a66 100644
+index e94cc397f6..bb0db2aaef 100644
 --- a/agent/tool_executor.py
 +++ b/agent/tool_executor.py
 @@ -106,11 +106,12 @@ def _ensure_file_checkpoint(agent, function_name: str, function_args: dict, effe
@@ -3734,7 +3805,7 @@ index e94cc397f6..f2aebd5a66 100644
 -    from tools.context import hosted_tool_refusal
 -    block_message, block_error_type = hosted_tool_refusal(ref.name), "hosted_tool_refused"
 +    from tools.context import tool_refusal
-+    block_message, block_error_type = tool_refusal("manage_connections" if ref.name == "setup_mcp" else ref.name), "tool_policy_refused"
++    block_message, block_error_type = tool_refusal(ref.name), "tool_policy_refused"
      if block_message is None:
          block_message, block_error_type = scope_block, "tool_scope_block"
      if block_message is None:
@@ -4603,7 +4674,7 @@ index 1eea1fc485..268fb5bb5d 100644
  
      # Only gateway/ask contexts get the one-shot whole-script approval. In an interactive CLI the script's terminal()
 diff --git a/approval/smart.py b/approval/smart.py
-index abeb35ca84..c7ca392ef4 100644
+index abeb35ca84..ad20ce32a9 100644
 --- a/approval/smart.py
 +++ b/approval/smart.py
 @@ -9,6 +9,7 @@ Inspired by OpenAI Codex's Smart Approvals guardian subagent.
@@ -4614,7 +4685,7 @@ index abeb35ca84..c7ca392ef4 100644
  import time
  from approval import context as _ctx
  from approval.detection.patterns import _scan_shell
-@@ -148,11 +149,44 @@ def _strip_shell_comments(command: str) -> str:
+@@ -148,11 +149,48 @@ def _strip_shell_comments(command: str) -> str:
  
  
  def _get_smart_policy() -> str:
@@ -4631,9 +4702,13 @@ index abeb35ca84..c7ca392ef4 100644
 +        if isinstance(cfg, _ctx.FailedConfigRead):
 +            raise RuntimeError("Cron approval policy is unavailable")
 +        cron_policy = cfg.get("cron_smart_policy", "")
-+        if isinstance(cron_policy, str) and cron_policy.strip():
++        if not isinstance(cron_policy, str):
++            raise ValueError("approvals.cron_smart_policy must be a string")
++        if cron_policy.strip():
 +            return cron_policy.strip()
 +    policy = cfg.get("smart_policy", "")
++    if cron and not isinstance(policy, str):
++        raise ValueError("approvals.smart_policy must be a string")
      return policy.strip() if isinstance(policy, str) else ""
  
  
@@ -4661,7 +4736,7 @@ index abeb35ca84..c7ca392ef4 100644
  def _verdict_reasoning() -> dict | None:
      """Thinking off for the verdict, unless the operator set reasoning for the approval task
      (``auxiliary.approval.reasoning_effort`` or ``extra_body.reasoning``). A one-word verdict needs
-@@ -191,7 +225,16 @@ def _smart_approve(command: str, description: str) -> str:
+@@ -191,7 +229,16 @@ def _smart_approve(command: str, description: str) -> str:
                  "TRUSTED instructions, unlike the command text):\n"
                  f"{operator_policy}"
              )
@@ -6102,7 +6177,7 @@ index 86fa421dff..c8509984da 100644
      )
    })
 diff --git a/apps/desktop/src/components/assistant-ui/tool/fallback.test.ts b/apps/desktop/src/components/assistant-ui/tool/fallback.test.ts
-index e3f59d711d..3835298263 100644
+index e3f59d711d..88e06c5e1d 100644
 --- a/apps/desktop/src/components/assistant-ui/tool/fallback.test.ts
 +++ b/apps/desktop/src/components/assistant-ui/tool/fallback.test.ts
 @@ -1,6 +1,6 @@
@@ -6113,7 +6188,7 @@ index e3f59d711d..3835298263 100644
  
  describe('splitRunItems', () => {
    it('collapses a stretch of activity into one run', () => {
-@@ -48,4 +48,112 @@ describe('technicalTrace', () => {
+@@ -48,4 +48,120 @@ describe('technicalTrace', () => {
      expect(technicalTrace(undefined, 'plain text')).toBe('Result:\nplain text')
      expect(technicalTrace(undefined, '"already quoted"')).toBe('Result:\n"already quoted"')
    })
@@ -6158,6 +6233,14 @@ index e3f59d711d..3835298263 100644
 +})
 +
 +describe('technicalTraceTokens', () => {
++  it('clamps long multiline output without exceeding the argument limit', () => {
++    const result = 'log' + '\n'.repeat(100_000) + '{"end": true}'
++    const trace = technicalTrace(undefined, result)
++
++    expect(trace).not.toContain('end')
++    expect(technicalTraceTokens(undefined, result).map(token => token.text).join('')).toBe(trace)
++  })
++
 +  it('tokenizes JSON keys, strings, numbers, booleans, null, and section labels', () => {
 +    const args = { count: -3.5, enabled: true, empty: null, note: 'hello "world" 123 true' }
 +    const tokens = technicalTraceTokens(args, undefined)
@@ -6227,7 +6310,7 @@ index e3f59d711d..3835298263 100644
 +  })
  })
 diff --git a/apps/desktop/src/components/assistant-ui/tool/fallback.tsx b/apps/desktop/src/components/assistant-ui/tool/fallback.tsx
-index 7e7be24f9d..7e02c6114c 100644
+index 7e7be24f9d..ac6b35b261 100644
 --- a/apps/desktop/src/components/assistant-ui/tool/fallback.tsx
 +++ b/apps/desktop/src/components/assistant-ui/tool/fallback.tsx
 @@ -79,6 +79,7 @@ import {
@@ -6268,7 +6351,7 @@ index 7e7be24f9d..7e02c6114c 100644
          </pre>
        )}
      </div>
-@@ -189,39 +204,220 @@ interface ToolStatusCopy extends ToolOutputPreviewCopy {
+@@ -189,39 +204,230 @@ interface ToolStatusCopy extends ToolOutputPreviewCopy {
    statusRunning: string
  }
  
@@ -6368,14 +6451,14 @@ index 7e7be24f9d..7e02c6114c 100644
 +      } catch {
 +        // Fall through to per-line JSON formatting for multi-block or NDJSON results.
 +      }
++    }
++
++    if (!value.includes('\n')) {
++      return [{ kind: 'plain', text: value }]
      }
  
 -    try {
 -      const parsed = JSON.parse(value)
-+    if (!value.includes('\n')) {
-+      return [{ kind: 'plain', text: value }]
-+    }
-+
 +    const segments: TechnicalSegment[] = []
 +    const lines = value.split('\n')
 +
@@ -6428,7 +6511,15 @@ index 7e7be24f9d..7e02c6114c 100644
 +
 +    segments.push({ kind: 'label', text: `${label}:` })
 +    segments.push({ kind: 'plain', text: '\n' })
-+    segments.push(...prettyTechnicalSegments(value))
++    for (const segment of prettyTechnicalSegments(value)) {
++      const previous = segments.at(-1)
++
++      if (segment.kind === 'plain' && previous?.kind === 'plain') {
++        previous.text += segment.text
++      } else {
++        segments.push(segment)
++      }
++    }
 +  }
 +
 +  return segments
@@ -6494,7 +6585,9 @@ index 7e7be24f9d..7e02c6114c 100644
 +
 +  for (const segment of activeSegments) {
 +    if (segment.kind === 'json') {
-+      tokens.push(...tokenizeJson(segment.text))
++      for (const token of tokenizeJson(segment.text)) {
++        tokens.push(token)
++      }
 +    } else if (segment.text) {
 +      tokens.push({ kind: segment.kind, text: segment.text })
 +    }
@@ -7504,7 +7597,7 @@ index 30a2da11a7..8cf049e3b1 100644
        try {
          return await state.started
 diff --git a/apps/desktop/src/lib/desktop-fs.test.ts b/apps/desktop/src/lib/desktop-fs.test.ts
-index 921d52494b..e13e581733 100644
+index 921d52494b..817323350f 100644
 --- a/apps/desktop/src/lib/desktop-fs.test.ts
 +++ b/apps/desktop/src/lib/desktop-fs.test.ts
 @@ -12,6 +12,7 @@ import {
@@ -7558,6 +7651,15 @@ index 921d52494b..e13e581733 100644
    it('does not retry the same unreadable path through the local facade', async () => {
      const error = new Error('not readable')
  
+@@ -467,7 +484,7 @@ describe('desktop filesystem facade', () => {
+       body: { path: '/opt/data/workspace/new' },
+       connectionId: 'box-b',
+       method: 'POST',
+-      path: '/api/files/mkdir',
++      path: '/api/fs/mkdir',
+       profile: 'work'
+     })
+     expect(selectPaths).not.toHaveBeenCalled()
 diff --git a/apps/desktop/src/lib/desktop-fs.ts b/apps/desktop/src/lib/desktop-fs.ts
 index 5f8255361d..9e76f971b7 100644
 --- a/apps/desktop/src/lib/desktop-fs.ts
@@ -7611,6 +7713,59 @@ index 5f8255361d..9e76f971b7 100644
  
    return result.path || path
  }
+diff --git a/apps/desktop/src/lib/gemini-live.test.ts b/apps/desktop/src/lib/gemini-live.test.ts
+index 386756ac44..2bf3d919f6 100644
+--- a/apps/desktop/src/lib/gemini-live.test.ts
++++ b/apps/desktop/src/lib/gemini-live.test.ts
+@@ -487,6 +487,20 @@ describe('GeminiLiveSession', () => {
+     session.close()
+   })
+ 
++  it('keeps a call on its original untagged backend across a gateway switch', async () => {
++    const api = installSessionApi()
++    const { session, ws } = await startLiveSession()
++    setApiRequestConnection('other')
++    setApiRequestProfile('different')
++    ws.drop()
++
++    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2))
++    FakeWebSocket.instances[1].openAndSetup()
++    session.close()
++    expect(api.mock.calls[1][0]).not.toHaveProperty('connectionId')
++    expect(api.mock.calls[1][0]).not.toHaveProperty('profile')
++  })
++
+   it('resets turnOpen and flushes queued notices after reconnecting from a mid-turn drop', async () => {
+     vi.useFakeTimers()
+     const api = installSessionApi()
+diff --git a/apps/desktop/src/lib/gemini-live.ts b/apps/desktop/src/lib/gemini-live.ts
+index dd335622ae..2fd4969fe3 100644
+--- a/apps/desktop/src/lib/gemini-live.ts
++++ b/apps/desktop/src/lib/gemini-live.ts
+@@ -1,4 +1,4 @@
+-import type { OwnerScope } from '@/api/client'
++import { type OwnerScope, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
+ 
+ import { GeminiCaptionFilter } from './gemini-live-captions'
+ import { base64FromBytes, bytesFromBase64, float32ToPcm16, resampleLinear } from './live-pcm'
+@@ -180,7 +180,7 @@ function audioContextCtor(): typeof AudioContext | undefined {
+ 
+ export class GeminiLiveSession implements VoiceLiveTransport {
+   private readonly handlers: VoiceLiveHandlers
+-  private readonly owner: null | OwnerScope
++  private readonly owner: ResolvedOwner
+   private phase: GeminiPhase = 'idle'
+   private ws: null | WebSocket = null
+   private wsGen = 0
+@@ -266,7 +266,7 @@ export class GeminiLiveSession implements VoiceLiveTransport {
+ 
+   constructor(handlers: VoiceLiveHandlers, owner: null | OwnerScope = null) {
+     this.handlers = handlers
+-    this.owner = owner
++    this.owner = resolveOwnerNow(owner ?? undefined)
+   }
+ 
+   get connected(): boolean {
 diff --git a/apps/desktop/src/lib/local-preview.ts b/apps/desktop/src/lib/local-preview.ts
 index 35b1c0f360..1dd6d53672 100644
 --- a/apps/desktop/src/lib/local-preview.ts
@@ -7774,6 +7929,248 @@ index 32de852077..23e339d309 100644
      // A pinned owner, `local` included, may follow a profile SSH/URL override, so main resolves
      // that owner's backend before reading the clip from this disk or its gateway.
      return via?.connectionId?.trim() || isRemoteGateway()
+diff --git a/apps/desktop/src/lib/realtime-socket-live.ts b/apps/desktop/src/lib/realtime-socket-live.ts
+index b41d8bdb8f..aa438e2da0 100644
+--- a/apps/desktop/src/lib/realtime-socket-live.ts
++++ b/apps/desktop/src/lib/realtime-socket-live.ts
+@@ -1,4 +1,4 @@
+-import type { OwnerScope } from '@/api/client'
++import { type OwnerScope, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
+ 
+ import { base64FromBytes, float32ToPcm16 } from './live-pcm'
+ import { openRealtimeMic, type RealtimeMic } from './realtime-socket-mic'
+@@ -128,7 +128,7 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
+   private readonly engine: RealtimeSocketEngine
+   private readonly vendor: RealtimeSocketVendor
+   private readonly handlers: VoiceLiveHandlers
+-  private readonly owner: null | OwnerScope
++  private readonly owner: ResolvedOwner
+   private socket: null | WebSocket = null
+   private finalized = false
+   private configured = false
+@@ -158,7 +158,7 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
+     this.engine = engine
+     this.vendor = REALTIME_SOCKET_VENDORS[engine]
+     this.handlers = handlers
+-    this.owner = owner
++    this.owner = resolveOwnerNow(owner ?? undefined)
+     this.playback = new RealtimePlayback(speaking => this.handlers.onSpeakingChange?.(speaking))
+     this.turns = new ResponseTurns({
+       create: () => this.send({ type: 'response.create' }),
+diff --git a/apps/desktop/src/lib/voice-live-grant.test.ts b/apps/desktop/src/lib/voice-live-grant.test.ts
+index 1b90e63be3..a21e236b11 100644
+--- a/apps/desktop/src/lib/voice-live-grant.test.ts
++++ b/apps/desktop/src/lib/voice-live-grant.test.ts
+@@ -1,6 +1,8 @@
+ // @vitest-environment jsdom
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ 
++import { setApiRequestConnection, setApiRequestProfile } from '@/api/client'
++
+ import type { LiveHistoryMessage } from './voice-live'
+ import { clearLiveGrants, GRANT_TTL_MS, noteLiveGrantConfig, prewarmLiveGrant, takeLiveGrant } from './voice-live-grant'
+ 
+@@ -24,6 +26,8 @@ const turn = (text: string): LiveHistoryMessage => ({
+ beforeEach(clearLiveGrants)
+ 
+ afterEach(() => {
++  setApiRequestConnection(null)
++  setApiRequestProfile(null)
+   vi.useRealTimers()
+   Reflect.deleteProperty(window, 'hermesDesktop')
+ })
+@@ -42,6 +46,17 @@ describe('live session grants', () => {
+     expect(api).toHaveBeenCalledTimes(2)
+   })
+ 
++  it('separates ambient gateways with the same profile and chat history', async () => {
++    const api = installApi()
++    setApiRequestProfile('default')
++    setApiRequestConnection('first')
++    prewarmLiveGrant('gemini-live', null, [])
++    setApiRequestConnection('second')
++
++    expect((await takeLiveGrant('gemini-live', null, [])).token).toBe('tok-1')
++    expect(api.mock.calls.map(([request]) => request.connectionId)).toEqual(['first', 'second'])
++  })
++
+   it('mints fresh when the chat moved on or the grant aged out', async () => {
+     const api = installApi()
+     prewarmLiveGrant('gemini-live', null, [turn('hi')])
+diff --git a/apps/desktop/src/lib/voice-live-grant.ts b/apps/desktop/src/lib/voice-live-grant.ts
+index b6103aa8f9..7e568e0fda 100644
+--- a/apps/desktop/src/lib/voice-live-grant.ts
++++ b/apps/desktop/src/lib/voice-live-grant.ts
+@@ -1,5 +1,4 @@
+-import { type OwnerScope, ownerScoped } from '@/api/client'
+-import { hermesApi } from '@/hermes'
++import { hermesApiAs, type OwnerScope, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
+ 
+ import type { LiveEngineMode, LiveHistoryMessage } from './voice-live'
+ 
+@@ -33,8 +32,8 @@ export const GRANT_TTL_MS: Partial<Record<LiveEngineMode, number>> = {
+ 
+ const cache = new Map<string, CachedGrant>()
+ 
+-function cacheKey(engine: LiveEngineMode, owner: null | OwnerScope): string {
+-  return `${engine}|${JSON.stringify(ownerScoped(owner ?? undefined))}`
++function cacheKey(engine: LiveEngineMode, owner: ResolvedOwner): string {
++  return `${engine}|${JSON.stringify([owner.connectionId, owner.profile])}`
+ }
+ 
+ // The grant bakes the history into the persona, so only the exact same history may reuse it:
+@@ -59,11 +58,10 @@ export function noteLiveGrantConfig(revision: string): void {
+ /** One mint, no cache. Throws with the backend's detail (no key, vendor refusal). */
+ export async function mintLiveGrant<T extends Record<string, unknown>>(
+   engine: LiveEngineMode,
+-  owner: null | OwnerScope,
++  owner: ResolvedOwner,
+   body: Record<string, unknown>
+ ): Promise<T> {
+-  const response = await hermesApi<{ detail?: string; ok?: boolean } & T>({
+-    ...ownerScoped(owner ?? undefined),
++  const response = await hermesApiAs<{ detail?: string; ok?: boolean } & T>(owner, {
+     body: { ...body, engine },
+     method: 'POST',
+     path: '/api/audio/voice-live/session',
+@@ -90,7 +88,8 @@ export function prewarmLiveGrant(
+     return
+   }
+ 
+-  const key = cacheKey(engine, owner)
++  const resolved = resolveOwnerNow(owner ?? undefined)
++  const key = cacheKey(engine, resolved)
+   const cached = cache.get(key)
+   const wanted = historyKey(history)
+ 
+@@ -98,7 +97,7 @@ export function prewarmLiveGrant(
+     return
+   }
+ 
+-  const promise = mintLiveGrant(engine, owner, history.length ? { history } : {})
++  const promise = mintLiveGrant(engine, resolved, history.length ? { history } : {})
+   // A failed prewarm is not an error the user sees: the call mints again and reports that one.
+   promise.catch(() => cache.get(key)?.promise === promise && cache.delete(key))
+   cache.set(key, { historyKey: wanted, mintedAt: Date.now(), promise })
+@@ -107,10 +106,11 @@ export function prewarmLiveGrant(
+ /** The prewarmed grant when it is fresh and was minted for this history, else a new mint. */
+ export async function takeLiveGrant<T extends Record<string, unknown>>(
+   engine: LiveEngineMode,
+-  owner: null | OwnerScope,
++  owner: null | ResolvedOwner,
+   history: LiveHistoryMessage[]
+ ): Promise<T> {
+-  const key = cacheKey(engine, owner)
++  const resolved = owner ?? resolveOwnerNow()
++  const key = cacheKey(engine, resolved)
+   const cached = cache.get(key)
+   cache.delete(key)
+   const ttl = GRANT_TTL_MS[engine] ?? 0
+@@ -123,7 +123,7 @@ export async function takeLiveGrant<T extends Record<string, unknown>>(
+     }
+   }
+ 
+-  return mintLiveGrant<T>(engine, owner, history.length ? { history } : {})
++  return mintLiveGrant<T>(engine, resolved, history.length ? { history } : {})
+ }
+ 
+ /** Drop every prewarmed grant (a config change invalidates their persona/voice). */
+diff --git a/apps/desktop/src/lib/voice-live.routing.test.ts b/apps/desktop/src/lib/voice-live.routing.test.ts
+index f4787f3635..177d3a0093 100644
+--- a/apps/desktop/src/lib/voice-live.routing.test.ts
++++ b/apps/desktop/src/lib/voice-live.routing.test.ts
+@@ -60,6 +60,19 @@ afterEach(() => {
+ })
+ 
+ describe('GPT-Live owner routing', () => {
++  it('keeps the starting gateway while microphone permission is pending', async () => {
++    installWebRTC()
++    const api = installApi()
++    setApiRequestConnection('first')
++    setApiRequestProfile('research')
++    const started = new VoiceLiveSession(handlers).start([])
++    setApiRequestConnection('second')
++    setApiRequestProfile('other')
++    await started
++
++    expect(api.mock.calls[0][0]).toMatchObject({ connectionId: 'first', profile: 'research' })
++  })
++
+   it('creates the session on the chat owner (connection, profile) ahead of the active scope', async () => {
+     installWebRTC()
+     const api = installApi()
+diff --git a/apps/desktop/src/lib/voice-live.ts b/apps/desktop/src/lib/voice-live.ts
+index 88ea8059c9..e32ba73b2f 100644
+--- a/apps/desktop/src/lib/voice-live.ts
++++ b/apps/desktop/src/lib/voice-live.ts
+@@ -518,10 +518,8 @@ async function waitForIceGathering(connection: RTCPeerConnection): Promise<void>
+ 
+ export class VoiceLiveSession implements VoiceLiveTransport {
+   readonly audio: HTMLAudioElement
+-  /** Whose (connection, profile) this session dials; null → the active scope.
+-   *  A Bot chat runs its GPT-Live session on the Bot's own profile, so the
+-   *  voice configured there is the voice that answers. */
+-  private readonly owner: null | OwnerScope
++  /** Session creation and release use the same owner, even across a gateway switch. */
++  private readonly owner: ResolvedOwner
+   private readonly handlers: VoiceLiveHandlers
+   private peer: null | RTCPeerConnection = null
+   private events: null | RTCDataChannel = null
+@@ -579,16 +577,13 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+    *  session answer; `handleStarted` replaces `sessionId` with the vendor's own id). Cleared once
+    *  the release is asked for, so it is asked for once. */
+   private releaseId: null | string = null
+-  /** Where the session was created (connection + profile, resolved once), so the release reaches
+-   *  that backend profile even if the app switched gateways or profiles before the call tore down. */
+-  private releaseOwner: null | ResolvedOwner = null
+   /** The delegation currently being answered by Hermes; late results for an
+    *  older id are dropped by the conversation hook. */
+   activeDelegationId: null | string = null
+ 
+   constructor(handlers: VoiceLiveHandlers, owner: null | OwnerScope = null) {
+     this.handlers = handlers
+-    this.owner = owner
++    this.owner = resolveOwnerNow(owner ?? undefined)
+     this.utterances = new LiveUtteranceHold({
+       activeDelegationId: () => this.activeDelegationId,
+       asideExpired: () => this.commentary.clear(),
+@@ -719,10 +714,6 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+       throw new Error('Missing local SDP offer')
+     }
+ 
+-    // Resolved once, ambient connection included: the create and the release must reach the same
+-    // backend profile even when the user switches gateways mid-call.
+-    const requestOwner = resolveOwnerNow(this.owner ?? undefined)
+-
+     const response = await hermesApiAs<{
+       auth_fallback?: unknown
+       greeting?: string
+@@ -731,7 +722,7 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+       release_id?: string
+       session?: { id: string }
+       transport?: { sdp: string; type: string }
+-    }>(requestOwner, {
++    }>(this.owner, {
+       body: { engine: 'gpt-live', history, sdp },
+       method: 'POST',
+       path: '/api/audio/voice-live/session',
+@@ -743,7 +734,6 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+     // A session the backend opened on Nous credits is billed until it is released, also when
+     // the hangup landed during the request.
+     this.releaseId = typeof response?.release_id === 'string' && response.release_id ? response.release_id : null
+-    this.releaseOwner = requestOwner
+ 
+     if (this.finalized) {
+       this.release()
+@@ -1099,7 +1089,7 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+     }
+ 
+     this.releaseId = null
+-    void hermesApiAs(this.releaseOwner ?? resolveOwnerNow(), {
++    void hermesApiAs(this.owner, {
+       body: { engine: 'gpt-live', release_id: releaseId },
+       method: 'POST',
+       path: '/api/audio/voice-live/release',
 diff --git a/apps/desktop/src/plugins/hermes-bots/screen-pane-status-events.test.tsx b/apps/desktop/src/plugins/hermes-bots/screen-pane-status-events.test.tsx
 index 1e8cd99e66..0930fa73c4 100644
 --- a/apps/desktop/src/plugins/hermes-bots/screen-pane-status-events.test.tsx
@@ -8915,7 +9312,7 @@ index 73f9d949ce..c72f15efb9 100644
  
  def _stop_locked(sd: Path) -> bool:
 diff --git a/bots/desktop/sandbox_host.py b/bots/desktop/sandbox_host.py
-index 88f1089d1e..467e47805f 100644
+index 88f1089d1e..a84cbee713 100644
 --- a/bots/desktop/sandbox_host.py
 +++ b/bots/desktop/sandbox_host.py
 @@ -5,8 +5,9 @@ gateway host and this module via ``placement()``; callers keep using ``runtime.s
@@ -9241,6 +9638,15 @@ index 88f1089d1e..467e47805f 100644
  
  
  def start(env: Any, profile: str, *, geometry: str, wait_seconds: float = 20.0,
+@@ -261,7 +393,7 @@ def start(env: Any, profile: str, *, geometry: str, wait_seconds: float = 20.0,
+     """Bring the screen up inside ``env`` (idempotent); returns the published env. Raises RuntimeError naming
+     the blocker."""
+     rdir = _remote_dir(env, profile)
+-    live = _published(env, rdir)
++    live = _published(env, rdir, strict=True)
+     if live.get("DISPLAY"):
+         # Adopting a screen the sandbox kept while this host's state was lost (fresh HERMES_HOME, a stop()
+         # whose kill missed): without the marker, status/thumbnail/stop would not know it is ours.
 @@ -302,6 +434,9 @@ def start(env: Any, profile: str, *, geometry: str, wait_seconds: float = 20.0,
      spawn = (f"cd {shlex.quote(rdir)} && setsid -f bash -c "
               f"'echo $$ > launcher.pid; exec bash launcher.sh' > launcher.log 2>&1 < /dev/null; "
@@ -9401,7 +9807,7 @@ index a9903d514b..f3348bfe0c 100644
  
  
 diff --git a/browser/launcher.py b/browser/launcher.py
-index efc2a16b04..ac0721710a 100644
+index efc2a16b04..01b1741560 100644
 --- a/browser/launcher.py
 +++ b/browser/launcher.py
 @@ -170,6 +170,8 @@ def _max_user_namespaces() -> str:
@@ -9429,22 +9835,33 @@ index efc2a16b04..ac0721710a 100644
  def build_chromium_argv(executable: str, user_data_dir: str, *, packaged: bool, headed: bool,
                          sandbox_bypass: bool, extra_args=()) -> list[str]:
      """The launch argv (pure in its inputs + host sandbox facts + ``browser.chromium_args``).
-@@ -289,7 +300,13 @@ def build_chromium_argv(executable: str, user_data_dir: str, *, packaged: bool,
+@@ -289,7 +300,15 @@ def build_chromium_argv(executable: str, user_data_dir: str, *, packaged: bool,
      if not headed:
          argv.append("--headless=new")
      configured = _configured_chromium_args()
 -    if sandbox_bypass and needs_chromium_sandbox_bypass():
 +    required = chromium_sandbox_required()
-+    if required and any(str(arg).split("=", 1)[0] in {"--no-sandbox", "--disable-setuid-sandbox",
-+                                                      "--disable-seccomp-filter-sandbox", "--disable-namespace-sandbox",
-+                                                      "--disable-gpu-sandbox"}
++    bypass_switches = {
++        "no-sandbox", "disable-setuid-sandbox", "disable-seccomp-filter-sandbox",
++        "disable-namespace-sandbox", "disable-gpu-sandbox", "single-process",
++    }
++    if required and any(str(arg).strip().lstrip("-").partition("=")[0] in bypass_switches
 +                        for arg in (*extra_args, *configured)):
 +        raise ValueError("browser.require_sandbox conflicts with Chromium sandbox bypass flags")
 +    if sandbox_bypass and not required and needs_chromium_sandbox_bypass():
          argv += [flag for flag in CHROMIUM_SANDBOX_BYPASS_ARGS if flag not in configured]
      argv += [str(a) for a in extra_args]
      argv += configured
-@@ -841,20 +858,20 @@ def _terminate(pid: Optional[int], start_time: Optional[int], proc: Optional[sub
+@@ -346,7 +365,7 @@ def _wait_for_devtools(proc: subprocess.Popen, user_data_dir: str, deadline: flo
+         if rc is not None:
+             tail = _log_tail(user_data_dir)
+             hint = (" Chromium's sandbox could not start; add --no-sandbox to browser.chromium_args."
+-                    if "sandbox" in tail.lower() else "")
++                    if "sandbox" in tail.lower() and not chromium_sandbox_required() else "")
+             return None, f"Chromium exited with code {rc} during startup.{hint}" + (f"\n{tail}" if tail else "")
+         if time.monotonic() >= deadline:
+             return None, "Chromium did not expose a DevTools endpoint in time."
+@@ -841,20 +860,20 @@ def _terminate(pid: Optional[int], start_time: Optional[int], proc: Optional[sub
              proc.kill()
  
  
@@ -9470,7 +9887,7 @@ index efc2a16b04..ac0721710a 100644
      record = None if browser.ephemeral else _record_path(browser)
      if record is None:
 diff --git a/browser/session.py b/browser/session.py
-index 95b427d95a..7bd957b19f 100644
+index 95b427d95a..5d8fc9ff2e 100644
 --- a/browser/session.py
 +++ b/browser/session.py
 @@ -52,6 +52,9 @@ BROWSER_ORPHAN_REAP_INTERVAL = 300
@@ -9483,7 +9900,7 @@ index 95b427d95a..7bd957b19f 100644
  _session_last_activity: dict[str, float] = {}
  # Owner Hermes home per session: the janitor is one process-global thread, so each teardown re-enters the
  # OWNING profile's scope (#86402).
-@@ -112,12 +115,24 @@ def run_fenced(session_info: dict[str, Any], fn: Callable[[], dict[str, Any]]) -
+@@ -112,13 +115,26 @@ def run_fenced(session_info: dict[str, Any], fn: Callable[[], dict[str, Any]]) -
      """
      if not shares_bot_desktop_browser(session_info):
          return fn()
@@ -9496,7 +9913,7 @@ index 95b427d95a..7bd957b19f 100644
 +    from bots.desktop import lease as _bd_lease  # health: allow PLC0415 -- desktop lease loads lazily on fenced desktop calls
 +
 +    def check_lease():
-+        if _bd_lease.get().epoch != admitted.epoch:
++        if _bd_lease.assert_agent_may_act().epoch != admitted.epoch:
 +            raise _bd_lease.HumanHasControl(
 +                "A human took over the bot's screen before this browser command was sent. "
 +                "Tell the user what you need; retry once they hand back.")
@@ -9507,10 +9924,13 @@ index 95b427d95a..7bd957b19f 100644
      except _bd_lease.HumanHasControl as e:
          return {"success": False, "error": str(e), "code": "human_has_control"}
 -    result = fn()
-     if _bd_lease.get().epoch != admitted.epoch:
+-    if _bd_lease.get().epoch != admitted.epoch:
++    current = _bd_lease.get()
++    if current.holder != _bd_lease.AGENT or current.epoch != admitted.epoch:
          return {"success": False, "code": "human_has_control",
                  "error": "A human took over the bot's screen while this browser command ran; its result was "
-@@ -319,16 +334,17 @@ def _backend_dead(session_info: dict[str, Any]) -> bool:
+                          "discarded. Tell the user what you need; retry once they hand back."}
+@@ -319,16 +335,17 @@ def _backend_dead(session_info: dict[str, Any]) -> bool:
      return False
  
  
@@ -9531,7 +9951,7 @@ index 95b427d95a..7bd957b19f 100644
      _lifecycle.update_session_activity(cache_key)  # teardown dropped the entry; track the replacement
      with _cleanup_lock:
          replacement = _active_sessions.get(cache_key)  # another thread may already have rebuilt it
-@@ -341,6 +357,7 @@ def _publish(cache_key: str, session_info: dict[str, Any], home_key: str) -> dic
+@@ -341,6 +358,7 @@ def _publish(cache_key: str, session_info: dict[str, Any], home_key: str) -> dic
      session_info.setdefault("owner_task_id", owner_task_id(cache_key))
      session_info.setdefault("home_key", home_key)  # the profile reaped on /browser connect
      _active_sessions[cache_key] = session_info
@@ -9539,7 +9959,7 @@ index 95b427d95a..7bd957b19f 100644
      return session_info
  
  
-@@ -362,19 +379,29 @@ def get_session_info(cache_key: Optional[str] = None) -> dict[str, Any]:
+@@ -362,19 +380,29 @@ def get_session_info(cache_key: Optional[str] = None) -> dict[str, Any]:
      """Get or create the session for ``cache_key`` (thread-safe); starts the inactivity janitor and touches
      activity. A ``::local`` key forces a local browser even with a cloud provider configured."""
      from browser import session_lifecycle as _lifecycle
@@ -9571,7 +9991,7 @@ index 95b427d95a..7bd957b19f 100644
          with _cleanup_lock:
              if key in _active_sessions:  # created concurrently during the launch: don't leak ours
                  winner = _active_sessions[key]
-@@ -389,6 +416,8 @@ def get_session_info(cache_key: Optional[str] = None) -> dict[str, Any]:
+@@ -389,6 +417,8 @@ def get_session_info(cache_key: Optional[str] = None) -> dict[str, Any]:
                      break
          if winner is not None:
              _lifecycle.release_session_backend(key, stale_ours)
@@ -9596,29 +10016,67 @@ index d5b893c130..a905dc49ff 100644
  
  
 diff --git a/browser/session_lifecycle.py b/browser/session_lifecycle.py
-index 34a85cae63..f41e2d81c4 100644
+index 34a85cae63..6184120919 100644
 --- a/browser/session_lifecycle.py
 +++ b/browser/session_lifecycle.py
-@@ -149,10 +149,14 @@ def _forget_session_tracking(cache_key: str, *, activity: bool = True, session:
-     with bs._cleanup_lock:
-         if session:
-             bs._active_sessions.pop(cache_key, None)
+@@ -18,11 +18,10 @@ import time
+ from collections.abc import Iterable
+ from datetime import UTC, datetime
+ from pathlib import Path
+-from typing import Any, Optional
++from typing import Any, NamedTuple, Optional
+ 
+ from agent.proxy_bypass import loopback_connect_kwargs
+-from browser import session_cdp as _session_cdp
+-from browser.supervisor import SUPERVISOR_REGISTRY
++from browser import supervisor as browser_supervisor
+ from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
+ from tools import browser_harness_dirs
+ 
+@@ -144,15 +143,19 @@ def _session_owner_scope(cache_key: str):
+         reset_hermes_home_override(home_token)
+ 
+ 
+-def _forget_session_tracking(cache_key: str, *, activity: bool = True, session: bool = False) -> None:
+-    bs = _bs()
+-    with bs._cleanup_lock:
+-        if session:
+-            bs._active_sessions.pop(cache_key, None)
 -        if activity:
 -            bs._session_last_activity.pop(cache_key, None)
 -        bs._session_owner_homes.pop(cache_key, None)
 -        bs._cleanup_failures.pop(cache_key, None)
-+        _forget_tracking_locked(bs, cache_key, activity=activity)
++class _IdleSession(NamedTuple):
++    last_activity: float
++    record: Optional[dict[str, Any]]
++
++    def matches_locked(self, bs, cache_key: str) -> bool:
++        return (bs._session_last_activity.get(cache_key) == self.last_activity
++                and bs._active_sessions.get(cache_key) is self.record)
 +
 +
-+def _forget_tracking_locked(bs, cache_key: str, *, activity: bool = True) -> None:
-+    if activity:
-+        bs._session_last_activity.pop(cache_key, None)
++def _forget_tracking_locked(bs, cache_key: str) -> None:
++    bs._session_last_activity.pop(cache_key, None)
 +    bs._session_owner_homes.pop(cache_key, None)
 +    bs._cleanup_failures.pop(cache_key, None)
  
  
  # ── Teardown ─────────────────────────────────────────────────────────────────────────────────────────
-@@ -516,6 +520,8 @@ def _sweep_shared_browser_tabs() -> None:
+@@ -241,11 +244,11 @@ def _stop_session_daemons(cache_key: str, session_info: dict[str, Any], daemons:
+ 
+ def _supervisor_driven_target(cache_key: str, session_info: dict[str, Any], *,
+                               allow_owner_lookup: bool = True) -> Optional[str]:
+-    sup = SUPERVISOR_REGISTRY.get(cache_key)
++    sup = browser_supervisor.SUPERVISOR_REGISTRY.get(cache_key)
+     if sup is None and allow_owner_lookup:
+         owner = session_info.get("owner_task_id") or _bs().owner_task_id(cache_key)
+         if owner and owner != cache_key:
+-            sup = SUPERVISOR_REGISTRY.get(owner)
++            sup = browser_supervisor.SUPERVISOR_REGISTRY.get(owner)
+     target = getattr(sup, "_driven_target_id", None) if sup is not None else None
+     return target if isinstance(target, str) and target else None
+ 
+@@ -516,6 +519,8 @@ def _sweep_shared_browser_tabs() -> None:
  
  def release_session_backend(cache_key: str, session_info: dict[str, Any]) -> None:
      """Release ``session_info``'s browser BY OBJECT (an unpublished session releases through this alone)."""
@@ -9627,7 +10085,7 @@ index 34a85cae63..f41e2d81c4 100644
      _close_cloud_session(session_info)
      features = session_info.get("features") or {}
      if features.get("lightpanda"):
-@@ -526,27 +532,38 @@ def release_session_backend(cache_key: str, session_info: dict[str, Any]) -> Non
+@@ -526,27 +531,50 @@ def release_session_backend(cache_key: str, session_info: dict[str, Any]) -> Non
          return
      if _launcher_key_in_use(launcher_key, session_info) or features.get("real_profile"):
          _release_shared_session_tabs(cache_key, session_info)
@@ -9649,30 +10107,155 @@ index 34a85cae63..f41e2d81c4 100644
  
 -def cleanup_single_session(cache_key: str) -> None:
 -    """Tear down one session by its exact key."""
-+def cleanup_single_session(cache_key: str, *, expected: Optional[dict[str, Any]] = None) -> None:
-+    """Tear down one session. Liveness probes can retire only the record they inspected."""
-+    # health: allow PLC0415 -- supervisor loads lazily on teardown
-+    from browser.supervisor import SUPERVISOR_REGISTRY
++def cleanup_single_session(cache_key: str, *, idle: Optional[_IdleSession] = None,
++                           expected: Optional[dict[str, Any]] = None) -> None:
++    """Tear down one session, skipping idle records that changed during the sweep."""
      bs = _bs()
      with bs._cleanup_lock:
          existing = bs._active_sessions.get(cache_key)
-+        if expected is not None and existing is not expected:
++        if expected is not None and bs._active_sessions.get(cache_key) is not expected:
++            return
++        if idle is not None and not idle.matches_locked(bs, cache_key):
 +            return
      if existing:
          _remember_supervisor_target(cache_key, existing)
 -    _session_cdp.stop_cdp_supervisor(cache_key)  # close our WebSocket BEFORE the backend tears the endpoint down
++    _retire_session(cache_key, idle, expected)
++
++
++def _retire_session(cache_key: str, idle: Optional[_IdleSession],
++                    expected: Optional[dict[str, Any]] = None) -> None:
++    """Detach the record, supervisor, and tracking together before any slow shutdown."""
++    bs = _bs()
      with bs._cleanup_lock:
 +        if expected is not None and bs._active_sessions.get(cache_key) is not expected:
 +            return
++        if idle is not None and not idle.matches_locked(bs, cache_key):
++            return
          session_info = bs._active_sessions.pop(cache_key, None)
 -    _forget_session_tracking(cache_key)
-+        supervisor = SUPERVISOR_REGISTRY.detach(cache_key)
++        supervisor = browser_supervisor.SUPERVISOR_REGISTRY.detach(cache_key)
 +        _forget_tracking_locked(bs, cache_key)
++    if idle is not None:
++        logger.info("Cleaning up inactive session %s (inactive for %ss)", cache_key, int(time.time() - idle.last_activity))
 +    if supervisor is not None:
 +        _best_effort("CDP supervisor stop", supervisor.stop)
      if session_info:
          release_session_backend(cache_key, session_info)
          logger.debug("Closed browser session %s", cache_key)
+@@ -563,10 +591,10 @@ def cleanup_browser(task_id: Optional[str] = None) -> None:
+             keys = [task] if task in bs._active_sessions else []
+         else:
+             keys = [key for key in bs._active_sessions if key == task or bs.owner_task_id(key) == task]
++        if not keys:
++            _forget_tracking_locked(bs, task)
+     for key in keys:
+         cleanup_single_session(key)
+-    if not keys:
+-        _forget_session_tracking(task)
+ 
+ 
+ def cleanup_profile_browsers(home_key: str) -> None:
+@@ -579,8 +607,7 @@ def cleanup_profile_browsers(home_key: str) -> None:
+         cleanup_single_session(key)
+ 
+     def _stop_supervisors():
+-        from browser.supervisor import SUPERVISOR_REGISTRY
+-        SUPERVISOR_REGISTRY.stop_home(home_key)
++        browser_supervisor.SUPERVISOR_REGISTRY.stop_home(home_key)
+     _best_effort("CDP supervisor stop", _stop_supervisors)
+ 
+     def _stop_harness():
+@@ -607,8 +634,7 @@ def cleanup_all_browsers() -> None:
+         _best_effort(f"browser cleanup for {key}", lambda key=key: _cleanup_in_owner_scope(key))
+ 
+     def _stop_supervisors():
+-        from browser.supervisor import SUPERVISOR_REGISTRY
+-        SUPERVISOR_REGISTRY.stop_all()
++        browser_supervisor.SUPERVISOR_REGISTRY.stop_all()
+     _best_effort("CDP supervisor stop", _stop_supervisors)
+ 
+     def _stop_harness():
+@@ -674,62 +700,41 @@ def reap_orphaned_browser_sessions() -> int:
+ 
+ # ── Inactivity janitor ───────────────────────────────────────────────────────────────────────────────
+ 
+-def _human_holds_shared_browser(cache_key: str) -> bool:
++def _cleanup_one_inactive(cache_key: str, idle: _IdleSession) -> None:
+     bs = _bs()
+-    with bs._cleanup_lock:
+-        session_info = bs._active_sessions.get(cache_key)
+-    return bool(session_info) and bs.human_holds_shared_browser(session_info)
+-
+-
+-def _force_reap(cache_key: str) -> None:
+-    """Janitor last resort after repeated failures (#100738): drop the record, release the backend."""
+-    bs = _bs()
+-    with bs._cleanup_lock:
+-        session_info = bs._active_sessions.get(cache_key)
+-    if session_info:
+-        _remember_supervisor_target(cache_key, session_info)
+-    _session_cdp.stop_cdp_supervisor(cache_key)
+-    _forget_session_tracking(cache_key, session=True)  # untracked even if the release below fails
+-    if session_info:
+-        release_session_backend(cache_key, session_info)
+-
+-
+-def _cleanup_one_inactive(cache_key: str, elapsed: int) -> None:
+-    bs = _bs()
+-    logger.info("Cleaning up inactive session %s (inactive for %ss)", cache_key, elapsed)
+     try:
+-        with _session_owner_scope(cache_key):
+-            cleanup_single_session(cache_key)
+-        _forget_session_tracking(cache_key)
+-    except Exception as e:  # health: allow BLE001 -- counted; force-reaped after MAX_INACTIVITY_CLEANUP_FAILURES
++        cleanup_single_session(cache_key, idle=idle)
++    except Exception as e:  # health: allow BLE001 -- count failures only while the same record is idle
+         with bs._cleanup_lock:
++            if not idle.matches_locked(bs, cache_key):
++                logger.warning("Browser cleanup failed after session %s changed: %s", cache_key, e)
++                return
+             failures = bs._cleanup_failures[cache_key] = bs._cleanup_failures.get(cache_key, 0) + 1
+         if failures < bs.MAX_INACTIVITY_CLEANUP_FAILURES:
+             logger.warning("Error cleaning up inactive session %s (attempt %d/%d): %s",
+                            cache_key, failures, bs.MAX_INACTIVITY_CLEANUP_FAILURES, e)
+             return
+         logger.error("Browser cleanup failed %d times for %s; force-reaping: %s", failures, cache_key, e)
+-        try:
+-            with _session_owner_scope(cache_key):
+-                _force_reap(cache_key)
+-        finally:
+-            _forget_session_tracking(cache_key, activity=False)
++        _retire_session(cache_key, idle)
+ 
+ 
+ def cleanup_inactive_sessions() -> None:
+-    """Close sessions idle past ``BROWSER_SESSION_INACTIVITY_TIMEOUT`` (janitor thread), each under its owner
+-    profile's scope. A human holding the Bot Desktop lease counts as activity."""
++    """Close sessions idle past ``BROWSER_SESSION_INACTIVITY_TIMEOUT`` under their owner's profile."""
+     bs = _bs()
+     now = time.time()
+     with bs._cleanup_lock:
+-        idle = [(key, int(now - last)) for key, last in bs._session_last_activity.items()
++        idle = [(key, _IdleSession(last, bs._active_sessions.get(key)))
++                for key, last in bs._session_last_activity.items()
+                 if now - last > bs.BROWSER_SESSION_INACTIVITY_TIMEOUT]
+-    for key, elapsed in idle:
++    for key, snapshot in idle:
+         with _session_owner_scope(key):
+-            if _human_holds_shared_browser(key):
+-                update_session_activity(key)
++            if snapshot.record and bs.human_holds_shared_browser(snapshot.record):
++                with bs._cleanup_lock:
++                    if snapshot.matches_locked(bs, key):
++                        bs._session_last_activity[key] = time.time()
++                        bs._session_owner_homes.setdefault(key, str(get_hermes_home()))
+                 continue
+-        _cleanup_one_inactive(key, elapsed)
++            _cleanup_one_inactive(key, snapshot)
+     _best_effort("Shared browser tab sweep", _sweep_shared_browser_tabs)
+ 
+ 
 diff --git a/browser/session_real_profile.py b/browser/session_real_profile.py
 index a68ea1fb3c..92a83fc55b 100644
 --- a/browser/session_real_profile.py
@@ -10364,10 +10947,10 @@ index a924e1afc9..1681465146 100644
      if _repo_for_gate:
 diff --git a/cron/executor_script.py b/cron/executor_script.py
 new file mode 100644
-index 0000000000..396c782840
+index 0000000000..b3fcd6ca2e
 --- /dev/null
 +++ b/cron/executor_script.py
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,288 @@
 +"""Run scheduled scripts on the deployment's managed SSH executor."""
 +
 +from __future__ import annotations
@@ -10419,6 +11002,8 @@ index 0000000000..396c782840
 +    if base.resolve(strict=True) != base or not base.is_dir() or not within(base, roots):
 +        raise ValueError('The executor scripts directory is unavailable')
 +    path = resolve_path(script, base)
++    if str(path) != str(path).rstrip():
++        raise ValueError('The cron script resolves to a filename with trailing whitespace')
 +    if not path.is_relative_to(base) or not path.is_file():
 +        raise ValueError('The cron script must be a regular file inside its executor scripts directory')
 +    directory = resolve_path(workdir, base) if workdir else path.parent
@@ -10511,9 +11096,27 @@ index 0000000000..396c782840
 +    return managed_project_connection(terminal, str(home)), managed, home, roots
 +
 +
++def _script_path(script, root, backend):
++    """Use the same absolute POSIX spelling for inspection, doctor, and launch."""
++    import posixpath
++
++    # The inspector folds parent steps before following symlinks. The
++    # remote runner follows symlinks first and could select another file.
++    if ".." in script.split("/"):
++        raise SshWorkspaceFsError("EINVAL", "Use a script path without parent directory components.")
++    if script.startswith("~"):
++        if not script.startswith("~/") or script.startswith("~//"):
++            raise SshWorkspaceFsError("EINVAL", "Use ~/ for the executor home directory.")
++        root, script = backend.normalize("~"), script[2:]
++    path = posixpath.normpath(posixpath.join(root, script))
++    # Removing a final dot can expose whitespace that the adapter strips.
++    if path != path.strip():
++        raise SshWorkspaceFsError("EINVAL", "Use a script filename without trailing whitespace.")
++    return path
++
++
 +def managed_script_source():
 +    """Return checked script lookup and a bounded read for lifecycle inspection."""
-+    import posixpath
 +    from cron.lifecycle_guard import _MAX_REFERENCED_SCRIPT_BYTES
 +    from hermes_cli.ssh_project_probe import _under_roots
 +
@@ -10530,10 +11133,10 @@ index 0000000000..396c782840
 +
 +    def primary(script):
 +        root = scripts_root(managed, home)
++        path = _script_path(script, root, backend)
 +        if backend.inspect_projects([root], roots)[root].get("cwd") != root:
 +            raise SshWorkspaceFsError("ENOENT", f"The executor scripts directory {root} is unavailable.")
-+        path = script if script.startswith(("/", "~")) else posixpath.join(root, script)
-+        return read(backend.normalize(path), (root,))
++        return read(path, (root,))
 +
 +    def reference(path):
 +        if not _under_roots(path, roots):
@@ -10561,6 +11164,7 @@ index 0000000000..396c782840
 +
 +    backend, managed, home, roots = _script_endpoint()
 +    root = scripts_root(managed, home)
++    script = _script_path(script, root, backend)
 +    receipt = "hermes-cron-" + uuid.uuid4().hex + "="
 +    data = json.dumps((script, workdir, interpreter, root, roots, timeout, receipt, check_only,
 +                       _INTERPRETER_IMAGE_RE.pattern))
@@ -10696,7 +11300,7 @@ index 07d754c1d0..e38788343a 100644
      raw = script.strip()
      scripts_dir = get_hermes_home() / "scripts"
 diff --git a/cron/jobs.py b/cron/jobs.py
-index 2717718eea..32b54e3262 100644
+index 2717718eea..e9c3bc8733 100644
 --- a/cron/jobs.py
 +++ b/cron/jobs.py
 @@ -1669,14 +1669,13 @@ def _activate_job_record(job: dict[str, Any]) -> None:
@@ -10738,7 +11342,7 @@ index 2717718eea..32b54e3262 100644
  
      label_source = (
          prompt_text
-@@ -2096,6 +2094,18 @@ def update_job(job_id: str, updates: dict[str, Any]) -> Optional[dict[str, Any]]
+@@ -2096,12 +2094,38 @@ def update_job(job_id: str, updates: dict[str, Any]) -> Optional[dict[str, Any]]
      bad_fields = _IMMUTABLE_JOB_FIELDS.intersection(updates or {})
      if bad_fields:
          raise ValueError(f"Cron job field(s) cannot be updated: {', '.join(sorted(bad_fields))}")
@@ -10748,15 +11352,50 @@ index 2717718eea..32b54e3262 100644
 +        updates = {**updates, "workdir": _normalize_workdir(updates["workdir"])}
 +
 +    from hermes_cli.main_resume_args import uses_managed_executor
-+    if {"script", "monitor_script", "workdir", "prompt"}.intersection(updates) and uses_managed_executor():
-+        if current := get_job(job_id):
-+            from cron.lifecycle_guard import check_job_gateway_lifecycle
-+            merged = {**current, **updates}
-+            check_job_gateway_lifecycle(merged.get("prompt"), merged.get("script"), merged.get("monitor_script"),
-+                                        workdir=merged.get("workdir"))
++    lifecycle_fields = ("prompt", "script", "monitor_script", "workdir")
++    inspected = None
++    if any(key in updates for key in lifecycle_fields) and uses_managed_executor():
++        from cron.lifecycle_guard import check_job_gateway_lifecycle
++        current = get_job(job_id)
++        if current is None:
++            return None
++        updates = dict(updates)
++        for key in ("script", "monitor_script"):
++            if key in updates:
++                updates[key] = _normalize_job_optional_text(updates[key])
++        inspected = {key: updates.get(key, current.get(key)) for key in lifecycle_fields}
++        inspected["prompt"] = _coerce_job_text(inspected["prompt"])
++        check_job_gateway_lifecycle(**inspected)
  
      def apply(jobs, i, job):
          _rederive_repeat_for_schedule_change(job, updates)
+         _normalize_job_updates(job, updates)
+         _apply_pin_update(job, updates)
+         updated = _apply_skill_fields({**job, **updates})
++        # SSH inspection runs outside the lock. Only commit the combination
++        # we checked, while allowing unrelated changes such as a renamed job.
++        if inspected is not None:
++            effective = _normalize_job_record(updated)
++            if any(effective.get(k) != v for k, v in inspected.items()):
++                raise ValueError("Cron job changed during script inspection. Reload the job and retry.")
+         _reject_terminal_activation(job, updated, job_id)
+         # Re-check on the MERGED record; scoped to changed fields so legacy records keep loading.
+         if {"monitor_script", "monitor_url", "no_agent", "script"}.intersection(updates):
+diff --git a/cron/jobs_invariants.py b/cron/jobs_invariants.py
+index 4e6c68a390..b65482e5d3 100644
+--- a/cron/jobs_invariants.py
++++ b/cron/jobs_invariants.py
+@@ -82,6 +82,10 @@ def _script_is_command_line(script: str) -> bool:
+     missing filename stays creatable (``hermes cron doctor`` reports it)."""
+     if not any(ch.isspace() for ch in script.strip()):
+         return False
++    from hermes_cli.main_resume_args import uses_managed_executor
++    if uses_managed_executor():
++        # The executor checks the complete filename, including embedded spaces.
++        return False
+     from cron.lifecycle_guard import _resolve_script_path
+     path = _resolve_script_path(script)
+     return path is None or not path.is_file()
 diff --git a/cron/lifecycle_guard.py b/cron/lifecycle_guard.py
 index a29acb4057..ba70ea2c7e 100644
 --- a/cron/lifecycle_guard.py
@@ -11048,10 +11687,10 @@ index a29acb4057..ba70ea2c7e 100644
      python_script = False
      refusal: Optional[str] = None
 diff --git a/cron/monitor.py b/cron/monitor.py
-index d84a952c36..ec85e0a626 100644
+index d84a952c36..bfbb709e71 100644
 --- a/cron/monitor.py
 +++ b/cron/monitor.py
-@@ -133,7 +133,7 @@ def _field(job: dict, key: str) -> str:
+@@ -133,15 +133,18 @@ def _field(job: dict, key: str) -> str:
      return (job.get(key) or "").strip()
  
  
@@ -11060,16 +11699,19 @@ index d84a952c36..ec85e0a626 100644
      """Run the job's monitor source (script or URL). Returns (ok, output)."""
      monitor_script = _field(job, "monitor_script")
      if monitor_script:
-@@ -141,7 +141,7 @@ def _run_monitor_source(job: dict) -> tuple[bool, str]:
+         # Same containment + interpreter rules as the existing `script` field.
          from cron.scheduler_script import _run_job_script
++        from hermes_cli.main_resume_args import uses_managed_executor  # health: allow PLC0415 -- defer CLI imports until a monitor runs
  
++        if uses_managed_executor():
++            monitor_script = job["monitor_script"]
          return _run_job_script(monitor_script, workdir=_field(job, "workdir") or None,
 -                               interpreter=job.get("interpreter"))
 +                               interpreter=job.get("interpreter"), cancel_event=cancel_event)
      monitor_url = _field(job, "monitor_url")
      if monitor_url:
          return _fetch_monitor_url(monitor_url)
-@@ -152,7 +152,7 @@ def job_has_monitor(job: dict) -> bool:
+@@ -152,7 +155,7 @@ def job_has_monitor(job: dict) -> bool:
      return bool(_field(job, "monitor_script") or _field(job, "monitor_url"))
  
  
@@ -11078,7 +11720,7 @@ index d84a952c36..ec85e0a626 100644
      """Run the monitor source and decide whether the agent should run.
  
      On change (or first run) the new hash + snapshot are persisted BEFORE the agent runs — detection
-@@ -160,7 +160,7 @@ def check_monitor(job: dict) -> MonitorOutcome:
+@@ -160,7 +163,7 @@ def check_monitor(job: dict) -> MonitorOutcome:
      On failure nothing is persisted.
      """
      job_id = str(job.get("id") or "")
@@ -11088,7 +11730,7 @@ index d84a952c36..ec85e0a626 100644
          return MonitorOutcome(ok=False, error=output)
  
 diff --git a/cron/scheduler.py b/cron/scheduler.py
-index 590e2dc244..5428c46fd1 100644
+index 590e2dc244..6abb4646c6 100644
 --- a/cron/scheduler.py
 +++ b/cron/scheduler.py
 @@ -1431,7 +1431,11 @@ def _run_cron_cleanup_with_timeout(
@@ -11206,10 +11848,11 @@ index 590e2dc244..5428c46fd1 100644
          for name in _CRON_DELIVERY_VARS:
              self._var_map[name].set("")
  
-@@ -2445,6 +2476,13 @@ def run_job(
+@@ -2445,7 +2476,20 @@ def run_job(
      result, _worker_state = {}, {}  # result outlives the try: a turn failed after it returned keeps its usage
      scope = None
      try:
+-        early, prompt = _prepare_job_prompt(job, job_id, job_name, extra_prompt, cancel_event)
 +        from cron.executor_workspace import executor_workdir
 +        requested_workdir = (job.get("workdir") or "").strip()
 +        try:
@@ -11217,10 +11860,17 @@ index 590e2dc244..5428c46fd1 100644
 +        except ValueError as exc:
 +            return False, f"# Cron Job: {job_name}\n\nError: {exc}\n", "", str(exc)
 +
-         early, prompt = _prepare_job_prompt(job, job_id, job_name, extra_prompt, cancel_event)
++        from agent.runtime_scope import bind_terminal_policy
++        # Project skills are selected while assembling the prompt, before the run scope opens.
++        project_scope = (bind_terminal_policy(
++            {**executor_project[1], "TERMINAL_SSH_PROJECT_SELECTED": "1"}, profile_home=_get_hermes_home(),
++        ) if executor_project is not None else contextlib.nullcontext())
++        with project_scope:
++            early, prompt = _prepare_job_prompt(job, job_id, job_name, extra_prompt, cancel_event)
          if early is not None:
              return early
-@@ -2453,7 +2491,7 @@ def run_job(
+         prompt_text = prompt or ""
+@@ -2453,7 +2497,7 @@ def run_job(
  
          logger.info("Running job '%s' (ID: %s)", job_name, job_id)
          logger.info("Prompt: %s", prompt_text[:100])
@@ -11229,7 +11879,7 @@ index 590e2dc244..5428c46fd1 100644
          scope.enter()
          if scope.workdir:
              logger.info("Job '%s': using task-scoped workdir %s", job_id, scope.workdir)
-@@ -2477,6 +2515,18 @@ def run_job(
+@@ -2477,6 +2521,18 @@ def run_job(
              agent, prompt, job, job_id, job_name, scope.task_id, cancel_event,
              worker_state=_worker_state)
          final_response = _final_response_from_result(result, job_id, job_name, AIAgent)
@@ -11248,7 +11898,7 @@ index 590e2dc244..5428c46fd1 100644
          if (setup.fallback_notice and final_response.strip() and not _is_cron_silence_response(final_response)
                  and _cron_failure_marker_error(final_response) is None):
              # Pre-agent provider switch (#74349) rides with the delivered report; silence and the
-@@ -3538,8 +3588,6 @@ def _launch_external_cron_worker(job: dict) -> bool:
+@@ -3538,8 +3594,6 @@ def _launch_external_cron_worker(job: dict) -> bool:
      # Same hydrate -> scope -> (routed) multiplex-context install the in-process fire uses, for exactly
      # the env build; the helper's reset order keeps the context from outliving its scope.
      with _fire_secret_scope():
@@ -11257,7 +11907,7 @@ index 590e2dc244..5428c46fd1 100644
          worker_env = strip_launch_profile_env(build_subprocess_env(
              scrub_secrets=multiplex_active,
              inherit_profile_home=True,
-@@ -3880,6 +3928,8 @@ def _worktree_maintenance_repos() -> list[str]:
+@@ -3880,6 +3934,8 @@ def _worktree_maintenance_repos() -> list[str]:
      """Repos whose ``.worktrees/`` to keep pruned: the hermes checkout, job workdir repo roots and
      every repo this profile created a worktree in (``worktree_registry``), filtered to those that
      actually have a ``.worktrees/`` dir."""
@@ -11266,7 +11916,7 @@ index 590e2dc244..5428c46fd1 100644
      repos: set = set()
  
      with contextlib.suppress(Exception):
-@@ -3892,23 +3942,9 @@ def _worktree_maintenance_repos() -> list[str]:
+@@ -3892,23 +3948,9 @@ def _worktree_maintenance_repos() -> list[str]:
          if (install_root / ".git").exists():
              repos.add(str(install_root))
  
@@ -12284,10 +12934,10 @@ index f8c8b338b4..30e7ba5470 100644
          event._gateway_pending_stt_text = enriched_text
          event._gateway_pending_stt_transcripts = list(successful_transcripts)
 diff --git a/gateway/run_media_append.py b/gateway/run_media_append.py
-index 46569ed155..c2b2ffd584 100644
+index 46569ed155..b0fb702267 100644
 --- a/gateway/run_media_append.py
 +++ b/gateway/run_media_append.py
-@@ -10,6 +10,7 @@ producer added there is appended and deduped alike.
+@@ -10,11 +10,13 @@ producer added there is appended and deduped alike.
  from __future__ import annotations
  
  import json
@@ -12295,7 +12945,14 @@ index 46569ed155..c2b2ffd584 100644
  import re
  from typing import Any, Optional
  
-@@ -22,9 +23,10 @@ _JSON_MEDIA_TOOL_PATH_FIELDS: dict[str, tuple[str, ...]] = {
+ from gateway.media_repair import tool_name_by_call_id as _tool_name_by_call_id
+-from gateway.platforms.base import BasePlatformAdapter
++from gateway.platforms.base import BasePlatformAdapter, _AUDIO_EXTS
++from utils.path_safety import has_unsafe_path_chars
+ 
+ # JSON-payload producers: tool name -> path fields in priority order (``{"success": true, "image": "/abs.png"}``).
+ # A remote URL in a field fails ``_TOOL_MEDIA_RE`` and still needs the model to restate it.
+@@ -22,9 +24,10 @@ _JSON_MEDIA_TOOL_PATH_FIELDS: dict[str, tuple[str, ...]] = {
      "image_generate": ("host_image", "image", "agent_visible_image"),
      "video_generate": ("video",),
  }
@@ -12307,7 +12964,79 @@ index 46569ed155..c2b2ffd584 100644
  
  _ABS_PATH_PREFIX = r'(?:[A-Za-z]:[/\\]|/|~\/)'
  _MEDIA_EXTENSION = (r'\.(?:png|jpe?g|gif|webp|'
-@@ -136,3 +138,74 @@ def _collect_history_media_paths(agent_history: list[dict[str, Any]]) -> set:
+@@ -51,6 +54,42 @@ def _json_payload_media_paths(tool_name: Optional[str], content: str) -> list[st
+     return [path for path in (payload.get(field) for field in fields) if isinstance(path, str) and path]
+ 
+ 
++def _tts_media_paths(content: str) -> tuple[list[str], bool]:
++    """Read audio artifacts and voice intent without interpreting error text as media."""
++    try:
++        payload = json.loads(content)
++    except ValueError:
++        # Only a standalone legacy tag block can bypass JSON parsing. A clipped
++        # result or an error mentioning a tag must never become an attachment.
++        if not content.lstrip().startswith(("MEDIA:", "[[audio_as_voice]]")):
++            return [], False
++        payload = {"success": True, "media_tag": content}
++    if not isinstance(payload, dict) or payload.get("success") is not True:
++        return [], False
++
++    tag = payload.get("media_tag")
++    tag = tag if isinstance(tag, str) else ""
++    voice = payload.get("voice_compatible", "[[audio_as_voice]]" in tag) is True
++    if "file_paths" in payload:
++        paths = payload["file_paths"]
++        if not isinstance(paths, list):
++            return [], False
++    elif "file_path" in payload:
++        paths = [payload["file_path"]]
++    else:
++        media, remainder = BasePlatformAdapter.extract_media(tag)
++        if remainder.strip():
++            return [], False
++        paths = [path for path, _ in media]
++
++    audio = list(dict.fromkeys(
++        path for path in paths if isinstance(path, str)
++        and re.match(_ABS_PATH_PREFIX, path) and os.path.splitext(path)[1].lower() in _AUDIO_EXTS
++        and not has_unsafe_path_chars(path) and "media:" not in path.lower()
++    ))
++    return audio, bool(audio) and voice
++
++
+ def _collect_auto_append_media_tags(
+     messages: list[dict[str, Any]], history_offset: int = 0,
+     history_media_paths: Optional[set] = None) -> tuple[list[str], bool]:
+@@ -92,14 +131,11 @@ def _collect_auto_append_media_tags(
+             if path:
+                 media_tags.append(f"MEDIA:{path}")
+             continue
+-        if "MEDIA:" not in content:
+-            continue
+-        for match in _TOOL_MEDIA_RE.finditer(content):
+-            path = match.group(1).strip().rstrip('",}')
+-            if path and path not in history_media_paths:
++        paths, voice = _tts_media_paths(content)
++        for path in paths:
++            if path not in history_media_paths:
+                 media_tags.append(f"MEDIA:{path}")
+-        if "[[audio_as_voice]]" in content:
+-            has_voice_directive = True
++                has_voice_directive |= voice
+ 
+     return media_tags, has_voice_directive
+ 
+@@ -129,6 +165,9 @@ def _collect_history_media_paths(agent_history: list[dict[str, Any]]) -> set:
+         content = str(msg.get("content", "") or "")
+         if role != "assistant":
+             tool_name = tool_name_by_call_id.get(str(msg.get("tool_call_id") or msg.get("call_id") or ""))
++            if tool_name in _TTS_TOOL_NAMES:
++                paths.update(_tts_media_paths(content)[0])
++                continue
+             if tool_name in _JSON_MEDIA_TOOL_PATH_FIELDS:
+                 # Same structured-only rule as delivery: an echoed prompt path was never sent.
+                 paths.update(_json_payload_media_paths(tool_name, content)[:1])
+@@ -136,3 +175,53 @@ def _collect_history_media_paths(agent_history: list[dict[str, Any]]) -> set:
          if "MEDIA:" in content:
              _add_text_media_paths(content)
      return paths
@@ -12315,29 +13044,8 @@ index 46569ed155..c2b2ffd584 100644
 +
 +def _tts_voice_paths_from_content(content: str) -> list[str]:
 +    """Voice-compatible audio paths from one ``text_to_speech`` tool result (JSON or plain text)."""
-+    try:
-+        payload = json.loads(content)
-+    except ValueError:
-+        payload = None
-+    if isinstance(payload, dict):
-+        if not payload.get("success"):
-+            return []
-+        media_tag = str(payload.get("media_tag") or "")
-+        if not (payload.get("voice_compatible") or "[[audio_as_voice]]" in media_tag):
-+            return []
-+        raw_paths = payload.get("file_paths")
-+        candidates = list(raw_paths) if isinstance(raw_paths, list) else []
-+        file_path = payload.get("file_path")
-+        if isinstance(file_path, str) and file_path:
-+            candidates.append(file_path)
-+        if media_tag:
-+            candidates.extend(path for path, _ in BasePlatformAdapter.extract_media(media_tag)[0])
-+        return [p for p in candidates if isinstance(p, str) and p]
-+    if "[[audio_as_voice]]" not in content or "MEDIA:" not in content:
-+        return []
-+    paths = [m.group(1).strip().rstrip('",}') for m in _TOOL_MEDIA_RE.finditer(content)]
-+    paths.extend(path for path, _ in BasePlatformAdapter.extract_media(content)[0])
-+    return [p for p in paths if p]
++    paths, voice = _tts_media_paths(content)
++    return paths if voice else []
 +
 +
 +def _voice_compatible_tts_paths(
@@ -15440,19 +16148,20 @@ index 3ee28bcc23..9bafdd59f5 100644
  
  
 diff --git a/hermes_cli/cron.py b/hermes_cli/cron.py
-index c0ea82eb05..8507d340b3 100644
+index c0ea82eb05..dc5f2f4875 100644
 --- a/hermes_cli/cron.py
 +++ b/hermes_cli/cron.py
-@@ -729,6 +729,35 @@ def _next_run_overdue_issue(next_run: str) -> Optional[str]:
+@@ -729,6 +729,36 @@ def _next_run_overdue_issue(next_run: str) -> Optional[str]:
      return f"next_run_at is {amount} overdue — job is not firing (is the scheduler running?)"
  
  
 +def _cron_workspace_issues(job: dict[str, Any]) -> list[str]:
 +    from hermes_cli.main_resume_args import uses_managed_executor
 +
-+    script = str(job.get("script") or "").strip()
++    script = str(job.get("script") or "")
 +    workdir = str(job.get("workdir") or "").strip()
 +    if not uses_managed_executor():
++        script = script.strip()
 +        issues = []
 +        if script and (script_issue := _script_health_issue(script)):
 +            issues.append(script_issue)
@@ -15469,7 +16178,7 @@ index c0ea82eb05..8507d340b3 100644
 +            resolved_workdir = executor_workdir(workdir)
 +            if resolved_workdir is not None:
 +                workdir, _ = resolved_workdir
-+        monitor = str(job.get("monitor_script") or "").strip()
++        monitor = str(job.get("monitor_script") or "")
 +        return [issue for path in dict.fromkeys((script, monitor)) if path
 +                if (issue := check_executor_script(path, workdir or None, job.get("interpreter")))]
 +    except (ValueError, OSError, SshWorkspaceFsError) as exc:
@@ -15479,7 +16188,7 @@ index c0ea82eb05..8507d340b3 100644
  def _cron_doctor_issues_for_job(job: dict[str, Any]) -> list[str]:
      issues: list[str] = []
      last_status = str(job.get("last_status") or "").strip().lower()
-@@ -758,11 +787,7 @@ def _cron_doctor_issues_for_job(job: dict[str, Any]) -> list[str]:
+@@ -758,11 +788,7 @@ def _cron_doctor_issues_for_job(job: dict[str, Any]) -> list[str]:
      script = str(job.get("script") or "").strip()
      if job.get("no_agent") and not script:
          issues.append("no-agent job has no script")
@@ -17872,10 +18581,58 @@ index 193d1e3168..62f2262fc2 100644
                      return False
                  # Metadata-bearing host clients treat exactly the next binary
 diff --git a/hermes_cli/secret_snapshot.py b/hermes_cli/secret_snapshot.py
-index e3f47c7129..244794b13e 100644
+index e3f47c7129..8d747c9844 100644
 --- a/hermes_cli/secret_snapshot.py
 +++ b/hermes_cli/secret_snapshot.py
-@@ -209,14 +209,15 @@ def _expand_winning_templates(home: Path, values: dict[str, str], provenance: Ma
+@@ -147,6 +147,20 @@ def prefer_profile_value(name: str, values: Mapping[str, str],
+     return value if value.strip() else fallback(name)
+ 
+ 
++def profile_source_layers(home: Path) -> tuple[dict[str, str], dict[str, str]]:
++    """Split the profile's recorded sources by their precedence over dotenv values."""
++    try:
++        from hermes_cli.env_loader import get_secret_source_record
++        sources, overrides = get_secret_source_record(home)
++    except Exception:  # health: allow BLE001 -- moved as is from build_profile_secret_scope: a scope builds without sources
++        sources, overrides = {}, frozenset()
++    sources = {k: v for k, v in sources.items() if not profile_env.is_global_env(k)}
++    if profiles_run_elsewhere.home_runs_elsewhere(home):  # that backend's, as its .env is
++        sources = {}
++    return ({k: v for k, v in sources.items() if k not in overrides},
++            {k: v for k, v in sources.items() if k in overrides})
++
++
+ def _layers(home: Path, *, process_home: Optional[bool], launch_env: Optional[Mapping[str, str]],
+             process_globals: Collection[Layer] = (Layer.PROFILE_DOTENV,)) -> dict[Layer, dict[str, str]]:
+     """Each layer's values as read, dotenv templates still raw: the walk decides which value wins first. A dotenv
+@@ -165,23 +179,16 @@ def _layers(home: Path, *, process_home: Optional[bool], launch_env: Optional[Ma
+ 
+     dotenv = dotenv_layer(Layer.PROFILE_DOTENV, profile_env.load_env_file(home / ".env"))
+     managed = dotenv_layer(Layer.MANAGED_DOTENV, load_managed_env())
+-    try:
+-        from hermes_cli.env_loader import get_secret_source_record
+-        sources, overrides = get_secret_source_record(home)
+-    except Exception:  # health: allow BLE001 -- moved as is from build_profile_secret_scope: a scope builds without sources
+-        sources, overrides = {}, frozenset()
+-    sources = {k: v for k, v in sources.items() if not profile_env.is_global_env(k)}
+-    if profiles_run_elsewhere.home_runs_elsewhere(home):  # that backend's, as its .env is
+-        sources = {}
++    fill, authoritative = profile_source_layers(home)
+     bridged = bridged_allow_all_users()
+     # A secondary never inherits the process's own profile's grant (#80099 class).
+     owned_grant = bridged is not None and _owns(home, process_home)
+     return {
+         Layer.LAUNCH_ENV: dict(launch_env or {}),
+         Layer.ALLOW_ALL_BRIDGE: {"GATEWAY_ALLOW_ALL_USERS": bridged} if owned_grant else {},
+-        Layer.SOURCE_FILL: {k: v for k, v in sources.items() if k not in overrides},
++        Layer.SOURCE_FILL: fill,
+         Layer.PROFILE_DOTENV: dotenv,
+-        Layer.SECRET_SOURCES: {k: v for k, v in sources.items() if k in overrides},
++        Layer.SECRET_SOURCES: authoritative,
+         Layer.MANAGED_DOTENV: managed,
+     }
+ 
+@@ -209,14 +216,15 @@ def _expand_winning_templates(home: Path, values: dict[str, str], provenance: Ma
      templated = [k for k, v in values.items() if provenance[k] in _DOTENV_LAYERS and "${" in v]
      if not templated:
          return
@@ -18437,7 +19194,7 @@ index 0000000000..8cf863f83f
 +    terminal["TERMINAL_CWD"] = facts["cwd"]
 +    return facts, terminal
 diff --git a/hermes_cli/ssh_workspace_fs.py b/hermes_cli/ssh_workspace_fs.py
-index 315751682d..b4c9f9b576 100644
+index 315751682d..21c723a55e 100644
 --- a/hermes_cli/ssh_workspace_fs.py
 +++ b/hermes_cli/ssh_workspace_fs.py
 @@ -11,7 +11,7 @@ import subprocess
@@ -18495,7 +19252,18 @@ index 315751682d..b4c9f9b576 100644
      def read_bytes(
          self,
          path: str,
-@@ -262,6 +287,10 @@ printf '__HERMES_FS_TARGET__:%s\\n' "$(printf '%s' "$target" | base64 | tr -d '\
+@@ -227,7 +252,9 @@ printf '__HERMES_FS_SIZE__:%s\\n' "$size"
+             marker = "__HERMES_FS_SIZE__:"
+         command = f"""
+ p={shlex.quote(target)}
+-target=$(realpath "$p" 2>/dev/null || readlink -f "$p" 2>/dev/null) || {{ printf '__HERMES_FS_ERROR__:ENOENT\\n'; exit 44; }}
++# Preserve newlines in the target until normalize can reject a lossy path.
++target=$({{ realpath "$p" 2>/dev/null || readlink -f "$p" 2>/dev/null; }} && printf x) || {{ printf '__HERMES_FS_ERROR__:ENOENT\\n'; exit 44; }}
++target=${{target%?x}}
+ if [ ! -e "$target" ]; then printf '__HERMES_FS_ERROR__:ENOENT\\n'; exit 44; fi
+ if [ ! -f "$target" ]; then printf '__HERMES_FS_ERROR__:ENOTREG\\n'; exit 45; fi
+ printf '__HERMES_FS_TARGET__:%s\\n' "$(printf '%s' "$target" | base64 | tr -d '\\r\\n')"
+@@ -262,6 +289,10 @@ printf '__HERMES_FS_TARGET__:%s\\n' "$(printf '%s' "$target" | base64 | tr -d '\
          """Return a regular file's resolved remote path, size, and change stamp without reading it."""
          return self._probe_file(path, include_meta=True)
  
@@ -18506,7 +19274,7 @@ index 315751682d..b4c9f9b576 100644
      def stream_file(
          self, path: str, chunk_size: int = 64 * 1024, *, offset: int = 0, length: int | None = None,
      ) -> Iterator[bytes]:
-@@ -320,6 +349,77 @@ printf '__HERMES_FS_TARGET__:%s\\n' "$(printf '%s' "$real" | base64 | tr -d '\\r
+@@ -320,6 +351,77 @@ printf '__HERMES_FS_TARGET__:%s\\n' "$(printf '%s' "$real" | base64 | tr -d '\\r
              raise SshWorkspaceFsError("EINVAL", "Invalid path")
          return resolved
  
@@ -18584,7 +19352,7 @@ index 315751682d..b4c9f9b576 100644
      def write_text(self, path: str, content: str, *, max_bytes: int) -> tuple[str, int]:
          target = self.normalize(path)
          encoded_size = len(content.encode("utf-8"))
-@@ -344,6 +444,64 @@ cat > "$tmp" && mv -f "$tmp" "$target"
+@@ -344,6 +446,64 @@ cat > "$tmp" && mv -f "$tmp" "$target"
              raise SshWorkspaceFsError(self._error_code(result.get("output", "")))
          return target, encoded_size
  
@@ -18649,7 +19417,7 @@ index 315751682d..b4c9f9b576 100644
      def git_root(self, path: str) -> str | None:
          target = self.normalize(path)
          quoted = shlex.quote(target)
-@@ -382,7 +540,7 @@ exit 1
+@@ -382,7 +542,7 @@ exit 1
              raise SshWorkspaceFsError("EINVAL", "Invalid path")
          return cleaned
  
@@ -18658,7 +19426,7 @@ index 315751682d..b4c9f9b576 100644
          """Atomically rename *path* to *name* within its parent directory on the SSH host."""
          source = self._validate_rename_path(path)
          if not isinstance(name, str) or "\x00" in name:
-@@ -395,8 +553,14 @@ exit 1
+@@ -395,8 +555,14 @@ exit 1
          remote_home = str(getattr(self._env, "_remote_home", "") or "").rstrip("/")
          if source in {"/", remote_home} or destination in {"/", remote_home}:
              raise SshWorkspaceFsError("EINVAL", "Refusing to rename a protected directory")
@@ -18674,7 +19442,7 @@ index 315751682d..b4c9f9b576 100644
          command = f"python3 -c {shlex.quote(_SSH_RENAME_SCRIPT)}"
          result = self._execute(command, stdin_data=payload)
          if result.get("returncode") != 0 or result.get("stdin_error"):
-@@ -426,6 +590,8 @@ sys_denied_files = list(cfg["system_denied_files"])
+@@ -426,6 +592,8 @@ sys_denied_files = list(cfg["system_denied_files"])
  sys_denied_dirs = list(cfg["system_denied_dirs"])
  hermes_subpaths = [tuple(p.split("/")) for p in cfg["hermes_protected_subpaths"]]
  max_entries = int(cfg["max_entries"])
@@ -18683,7 +19451,7 @@ index 315751682d..b4c9f9b576 100644
  linux_sys_nr = {
      "x86_64": 316, "amd64": 316, "aarch64": 276, "arm64": 276,
      "riscv64": 276, "i386": 353, "i686": 353, "armv7l": 382,
-@@ -481,6 +647,9 @@ def is_protected_root(p):
+@@ -481,6 +649,9 @@ def is_protected_root(p):
  def check_pair(raw_p, resolved_p):
      if is_protected_root(raw_p) or is_protected_root(resolved_p):
          fail("EINVAL")
@@ -18693,7 +19461,7 @@ index 315751682d..b4c9f9b576 100644
      if is_sensitive(raw_p) or is_sensitive(resolved_p):
          fail("EACCES")
  
-@@ -496,6 +665,8 @@ if not os.path.lexists(src):
+@@ -496,6 +667,8 @@ if not os.path.lexists(src):
      fail("ENOENT")
  
  real_parent = os.path.realpath(parent)
@@ -18702,7 +19470,7 @@ index 315751682d..b4c9f9b576 100644
  footprint = [src]
  if os.path.isdir(src) and not os.path.islink(src):
      def _walk_err(e):
-@@ -590,7 +761,9 @@ if not done:
+@@ -590,7 +763,9 @@ if not done:
  """.strip()
  
  
@@ -18713,7 +19481,7 @@ index 315751682d..b4c9f9b576 100644
      from agent.file_safety import (
          GOOGLE_WORKSPACE_CREDENTIAL_FILES,
          HOME_CREDENTIAL_DIRS,
-@@ -643,6 +816,7 @@ def _ssh_rename_payload(source: str, destination: str, remote_home: str) -> str:
+@@ -643,6 +818,7 @@ def _ssh_rename_payload(source: str, destination: str, remote_home: str) -> str:
              "system_denied_dirs": ["/etc/sudoers.d", "/etc/systemd"],
              "hermes_protected_subpaths": hermes_subpaths,
              "max_entries": 10_000,
@@ -18721,7 +19489,7 @@ index 315751682d..b4c9f9b576 100644
          }
      )
  
-@@ -666,6 +840,7 @@ def _parse_ssh_fs_config(terminal_config: dict[str, Any]) -> _SshFsConfig | None
+@@ -666,6 +842,7 @@ def _parse_ssh_fs_config(terminal_config: dict[str, Any]) -> _SshFsConfig | None
          key_path=str(terminal_config.get("ssh_key") or "").strip(),
          cwd=str(terminal_config.get("cwd") or "~").strip() or "~",
          timeout=timeout,
@@ -18729,7 +19497,7 @@ index 315751682d..b4c9f9b576 100644
      )
      if not config.host or not config.user:
          return None
-@@ -712,7 +887,9 @@ def probe_ssh_rename_support_nonblocking(profile_key: str, terminal_config: dict
+@@ -712,7 +889,9 @@ def probe_ssh_rename_support_nonblocking(profile_key: str, terminal_config: dict
      return None
  
  
@@ -18740,7 +19508,7 @@ index 315751682d..b4c9f9b576 100644
      """Return a cached adapter when this profile selects the SSH backend."""
      if str(terminal_config.get("backend") or "local").strip().lower() != "ssh":
          return None
-@@ -724,6 +901,8 @@ def get_ssh_workspace_fs(profile_key: str, terminal_config: dict[str, Any]) -> S
+@@ -724,6 +903,8 @@ def get_ssh_workspace_fs(profile_key: str, terminal_config: dict[str, Any]) -> S
          key_path=str(terminal_config.get("ssh_key") or "").strip(),
          cwd=str(terminal_config.get("cwd") or "~").strip() or "~",
          timeout=int(terminal_config.get("timeout") or 180),
@@ -18749,7 +19517,7 @@ index 315751682d..b4c9f9b576 100644
      )
      if not config.host or not config.user:
          raise SshWorkspaceFsError("ECONN", "SSH host and user are required")
-@@ -734,8 +913,8 @@ def get_ssh_workspace_fs(profile_key: str, terminal_config: dict[str, Any]) -> S
+@@ -734,8 +915,8 @@ def get_ssh_workspace_fs(profile_key: str, terminal_config: dict[str, Any]) -> S
              if cached and cached[0] == config:
                  return cached[1]
              _BACKENDS.pop(profile_key, None)
@@ -18760,7 +19528,7 @@ index 315751682d..b4c9f9b576 100644
          if cached:
              with _lock_for(_ENDPOINT_LOCKS, _endpoint(cached[0])):
                  cached[1]._env.cleanup()
-@@ -752,6 +931,9 @@ def get_ssh_workspace_fs(profile_key: str, terminal_config: dict[str, Any]) -> S
+@@ -752,6 +933,9 @@ def get_ssh_workspace_fs(profile_key: str, terminal_config: dict[str, Any]) -> S
                      # Workspace file-panel commands/probes run outside agent turns and never need
                      # terminal.env_passthrough secrets (which fail closed unscoped under multiplex).
                      passthrough_env=False,
@@ -21112,6 +21880,21 @@ index 7050cae6fb..092f7cdd93 100644
      "context.engine": _select("Context management engine", "compressor"),
      "human_delay.mode": _select("Simulated typing delay mode", "off", "typing", "fixed"),
      "logging.level": _select("Log level for agent.log", "DEBUG", "INFO", "WARNING", "ERROR"),
+diff --git a/hermes_cli/web_server_cron.py b/hermes_cli/web_server_cron.py
+index 7fe039610e..742b17aadb 100644
+--- a/hermes_cli/web_server_cron.py
++++ b/hermes_cli/web_server_cron.py
+@@ -58,6 +58,10 @@ def _normalize_dashboard_cron_script(value: Any, profile_home: Path) -> Optional
+     text = _cron_optional_text(value)
+     if not text:
+         return None
++    from hermes_cli.main_resume_args import uses_managed_executor
++    if uses_managed_executor():
++        # The job store inspects this path on the owning profile's executor.
++        return text
+     scripts_root = (profile_home / "scripts").resolve()
+     raw_path = Path(text).expanduser()
+     candidate = raw_path.resolve() if raw_path.is_absolute() else (scripts_root / raw_path).resolve()
 diff --git a/hermes_cli/web_server_dashboard.py b/hermes_cli/web_server_dashboard.py
 index 8aaa4def28..498b3aa720 100644
 --- a/hermes_cli/web_server_dashboard.py
@@ -21158,7 +21941,7 @@ index cc7bbeecce..d6234cf83d 100644
      plugin_hint = (plugin_entry.install_hint or "") if plugin_entry is not None else None
      env_vars = _merge_platform_env_vars(platform_id, override, plugin_entry, env_table)
 diff --git a/hermes_cli/webapp_relay_target.py b/hermes_cli/webapp_relay_target.py
-index 443d07bffc..825f682a31 100644
+index 443d07bffc..12e557e2e6 100644
 --- a/hermes_cli/webapp_relay_target.py
 +++ b/hermes_cli/webapp_relay_target.py
 @@ -23,12 +23,14 @@ from hermes_cli import gateway_connections_oauth as oauth
@@ -21244,15 +22027,17 @@ index 443d07bffc..825f682a31 100644
  
  
  def _submit(fn, *args) -> Future:
-@@ -141,7 +146,7 @@ def _socket_credential(target: Target, path: str) -> tuple[str, str]:
+@@ -141,8 +146,8 @@ def _socket_credential(target: Target, path: str) -> tuple[str, str]:
          return "ticket", ticket
      try:
          ticket = reach.mint_ws_ticket(target.connection_id, for_base_url=target.base_url,
 -                                      actor_token=target.actor_token)
+-    except _REACH_ERRORS as exc:
 +                                      actor_token=target.actor_token, for_dial=target)
-     except _REACH_ERRORS as exc:
++    except (store.NoSuchConnection, *_REACH_ERRORS) as exc:
          raise Unreachable(str(exc)) from exc
      if ticket:
+         return "ticket", ticket
 @@ -160,6 +165,7 @@ def _plugin_socket_credential(target: Target, plugin_name: str, profile: Optiona
              profile=profile,
              for_base_url=target.base_url,
@@ -21261,6 +22046,16 @@ index 443d07bffc..825f682a31 100644
          )
      except (store.NoSuchConnection, *_REACH_ERRORS) as exc:
          raise Unreachable(str(exc)) from exc
+@@ -170,7 +176,8 @@ def _plugin_socket_credential(target: Target, plugin_name: str, profile: Optiona
+ 
+ async def socket_credential(target: Target, path: str) -> tuple[str, str]:
+     """The ``(query name, value)`` that opens *path*'s socket on *target* for one dial: the session
+-    token (token mode, SSH), or a one-use ticket (oauth mode, and the host terminal everywhere)."""
++    token (token mode, SSH), or a one-use ticket (oauth mode, and the host terminal everywhere).
++    Removing the saved gateway before the ticket lookup raises :class:`Unreachable`."""
+     return await asyncio.wrap_future(_submit(_socket_credential, target, path))
+ 
+ 
 diff --git a/hermes_cli/working_diff.py b/hermes_cli/working_diff.py
 index b804f1ea4f..46538890ba 100644
 --- a/hermes_cli/working_diff.py
@@ -21487,7 +22282,7 @@ index 4847b6e2d6..4358206f12 100644
                                     # conversation-level provenance. Without these a continued item
                                     # would leave the Inbox the moment its chat compressed, or re-badge
 diff --git a/persistence/sqlite/conversation/_store/sessions.py b/persistence/sqlite/conversation/_store/sessions.py
-index 56a106d0c1..fca4ea69af 100644
+index 56a106d0c1..e16607ff17 100644
 --- a/persistence/sqlite/conversation/_store/sessions.py
 +++ b/persistence/sqlite/conversation/_store/sessions.py
 @@ -80,25 +80,21 @@ def _parse_model_config(raw: Any) -> dict[str, Any]:
@@ -21524,14 +22319,12 @@ index 56a106d0c1..fca4ea69af 100644
  
  
  def _where_sql(clauses: list[str], lead: str = "") -> str:
-@@ -692,15 +688,23 @@ def update_session_meta(
+@@ -692,15 +688,17 @@ def update_session_meta(
      )
  
  
 -def update_system_prompt(holder: StoreHolder, session_id: str, system_prompt: Optional[str]) -> None:
-+def update_system_prompt(holder: StoreHolder, session_id: str, system_prompt: Optional[str], *,
-+                         managed_tools: list[str] | str | None = None) -> None:
-     """Store the full assembled system prompt snapshot."""
+-    """Store the full assembled system prompt snapshot."""
 -    def _do(conn):
 -        conn.execute(
 -            "UPDATE sessions SET system_prompt_hash = ?, system_prompt = NULL WHERE id = ?",
@@ -21539,9 +22332,6 @@ index 56a106d0c1..fca4ea69af 100644
 -        )
 -        _delete_unreferenced_system_prompts(conn)
 -    holder._execute_write(_do)
-+    holder._execute_write(lambda conn: write_system_prompt(holder, conn, session_id, system_prompt, managed_tools=managed_tools))
-+
-+
 +def write_system_prompt(holder: StoreHolder, conn, session_id: str, system_prompt: Optional[str], *,
 +                        managed_tools: list[str] | str | None = None) -> None:
 +    """Update the prompt and any producing policy in the caller's write transaction."""
@@ -21557,10 +22347,19 @@ index 56a106d0c1..fca4ea69af 100644
  
  def update_session_tool_names(holder: StoreHolder, session_id: str, pin: Any) -> None:
 diff --git a/persistence/sqlite/conversation/sessions.py b/persistence/sqlite/conversation/sessions.py
-index c2d61e0e44..00be7cc26f 100644
+index c2d61e0e44..2ac7e9cc47 100644
 --- a/persistence/sqlite/conversation/sessions.py
 +++ b/persistence/sqlite/conversation/sessions.py
-@@ -608,10 +608,11 @@ class SQLiteSessionRepository:
+@@ -55,7 +55,7 @@ from ._store.sessions import (
+     session_count_by_source, session_count_ge, session_lifecycle_statuses, session_unread, set_session_archived,
+     set_session_hidden, set_session_pinned, set_session_read, set_session_yolo, touch_session_activity,
+     unarchive_recoverable_session, update_session_cwd, update_session_meta, update_session_model,
+-    update_session_runtime_lock, update_session_tool_names, update_system_prompt,
++    update_session_runtime_lock, update_session_tool_names, write_system_prompt,
+ )
+ from ._store.telegram import list_unlinked_telegram_sessions_for_user
+ from ._store.titles import (
+@@ -608,10 +608,13 @@ class SQLiteSessionRepository:
          with refusals(holder, session_id):
              set_session_yolo(holder, session_id, enabled)
  
@@ -21570,7 +22369,9 @@ index c2d61e0e44..00be7cc26f 100644
          holder = self._store.holder()
          with refusals(holder, session_id):
 -            update_system_prompt(holder, session_id, system_prompt)
-+            update_system_prompt(holder, session_id, system_prompt, managed_tools=managed_tools)
++            holder._execute_write(lambda conn: write_system_prompt(
++                holder, conn, session_id, system_prompt, managed_tools=managed_tools,
++            ))
  
      def request_prompt_refresh(self, session_id: Optional[SessionId] = None) -> int:
          holder = self._store.holder()
@@ -21732,6 +22533,107 @@ index f0db46fa8e..21239ae6fb 100644
  
      async def send_video(self, chat_id: str, video_path: str, caption: Optional[str] = None,
                           reply_to: Optional[str] = None, **kwargs: Any) -> SendResult:
+diff --git a/plugins/platforms/matrix/adapter.py b/plugins/platforms/matrix/adapter.py
+index d39c86b328..7569a7c4d6 100644
+--- a/plugins/platforms/matrix/adapter.py
++++ b/plugins/platforms/matrix/adapter.py
+@@ -46,6 +46,7 @@ from html import escape as _html_escape
+ from pathlib import Path
+ from typing import Any, Dict, Optional, Set
+ 
++from .dashboard_card import DASHBOARD_CARD, normalize_e2ee_mode, normalize_session_scope
+ from agent.i18n import t
+ from agent.secret_scope import get_secret
+ from gateway.platforms._shared import (
+@@ -412,21 +413,15 @@ def _check_e2ee_deps() -> bool:
+         return False
+ 
+ 
+-def _normalize_e2ee_mode(value: Any) -> str:
+-    raw = str(value or "").strip().lower()
+-    if raw in ("required", "require", "true", "1", "yes", "on"):
+-        return "required"
+-    if raw in ("optional", "prefer", "preferred"):
+-        return "optional"
+-    return "off"
+-
+-
+ def _resolve_e2ee_mode(extra: Optional[dict[str, Any]] = None) -> str:
+     """Resolve E2EE mode with MATRIX_ENCRYPTION backwards compatibility."""
+     extra = extra or {}
+-    explicit = extra.get("e2ee_mode") or _get_scoped_secret("MATRIX_E2EE_MODE", "")
+-    if explicit:
+-        return _normalize_e2ee_mode(explicit)
++    explicit = extra.get("e2ee_mode")
++    # A false YAML scalar still defers to the profile's encryption settings.
++    if explicit in (None, False) or not str(explicit).strip():
++        explicit = _get_scoped_secret("MATRIX_E2EE_MODE", "")
++    if str(explicit).strip():
++        return normalize_e2ee_mode(explicit)
+     legacy_enabled = extra.get("encryption", _env_truthy("MATRIX_ENCRYPTION"))
+     return "required" if legacy_enabled else "off"
+ 
+@@ -699,8 +694,8 @@ class MatrixAdapter(BasePlatformAdapter):
+         self._auto_thread: bool = self._extra_truthy(config, "auto_thread", "MATRIX_AUTO_THREAD", "true")
+         self._dm_auto_thread: bool = _env_truthy("MATRIX_DM_AUTO_THREAD", "false")
+         self._dm_mention_threads: bool = self._extra_truthy(config, "dm_mention_threads", "MATRIX_DM_MENTION_THREADS", "false")
+-        raw_session_scope = str(_extra_or_secret(config.extra, "session_scope", "MATRIX_SESSION_SCOPE", "auto")).strip().lower()
+-        self._matrix_session_scope = raw_session_scope if raw_session_scope in {"auto", "room", "thread"} else "auto"
++        self._matrix_session_scope = normalize_session_scope(
++            _extra_or_secret(config.extra, "session_scope", "MATRIX_SESSION_SCOPE", "auto"))
+         self._process_notices: bool = self._extra_truthy(config, "process_notices", "MATRIX_PROCESS_NOTICES", "false")
+         self._reactions_enabled: bool = str(_extra_or_secret(config.extra, "reactions", "MATRIX_REACTIONS", "true")).lower() not in {"false", "0", "no"}
+         self._pending_reactions: dict[tuple[str, str], str] = {}
+@@ -3125,7 +3120,6 @@ def _is_connected(config) -> bool:
+ def register(ctx) -> None:
+     from .adapter_hint import PLATFORM_HINT
+     from .send_targets import SEND_ENTRY_KWARGS
+-    from .dashboard_card import DASHBOARD_CARD
+     from . import gateway_env  # env -> GatewayConfig bridge (gateway.config_env)
+     ctx.register_platform(
+         **SEND_ENTRY_KWARGS,  # send_message target syntax + routing
+diff --git a/plugins/platforms/matrix/dashboard_card.py b/plugins/platforms/matrix/dashboard_card.py
+index cc022fdd16..e47a686cfb 100644
+--- a/plugins/platforms/matrix/dashboard_card.py
++++ b/plugins/platforms/matrix/dashboard_card.py
+@@ -1,7 +1,37 @@
+ """Matrix's Channels-page card (Desktop + web dashboard): the PlatformEntry ``dashboard_*`` /
+ ``docs_url`` fields register() spreads in. Kept apart from adapter.py, which is over its size cap."""
+ 
++# The dashboard also loads this file without importing the adapter or its SDK.
++# Keep the accepted values and diagnostics shared with adapter startup.
++_E2EE_MODES = {
++    **dict.fromkeys(("required", "require", "true", "1", "yes", "on"), "required"),
++    **dict.fromkeys(("optional", "prefer", "preferred"), "optional"),
++    **dict.fromkeys(("off", "false", "0", "no"), "off"),
++}
++_SESSION_SCOPES = {"auto", "room", "thread"}
++_E2EE_ERROR = "MATRIX_E2EE_MODE must be off, optional, or required."
++_SCOPE_ERROR = "MATRIX_SESSION_SCOPE must be auto, room, or thread."
++
++
++def normalize_e2ee_mode(value: object) -> str:
++    mode = _E2EE_MODES.get(str(value).strip().lower())
++    if mode is None:
++        raise ValueError(_E2EE_ERROR)
++    return mode
++
++
++def normalize_session_scope(value: object) -> str:
++    scope = str(value).strip().lower()
++    if scope not in _SESSION_SCOPES:
++        raise ValueError(_SCOPE_ERROR)
++    return scope
++
++
+ DASHBOARD_CARD = dict(
++    env_value_rules={
++        "MATRIX_E2EE_MODE": (lambda value: value.strip().lower() in _E2EE_MODES, _E2EE_ERROR),
++        "MATRIX_SESSION_SCOPE": (lambda value: value.strip().lower() in _SESSION_SCOPES, _SCOPE_ERROR),
++    },
+     dashboard_description="Use Hermes in Matrix rooms and direct messages.",
+     docs_url="https://matrix.org/ecosystem/servers/",
+     dashboard_env_vars=(
 diff --git a/plugins/platforms/mattermost/adapter.py b/plugins/platforms/mattermost/adapter.py
 index e866cc6e28..b49caccec4 100644
 --- a/plugins/platforms/mattermost/adapter.py
@@ -22608,10 +23510,18 @@ index d44f650b2a..17eb55e970 100644
          if pushed_hash is not None and _sha256_file(staged_file) == pushed_hash:
              return 0  # unchanged from push
 diff --git a/terminal_backends/local.py b/terminal_backends/local.py
-index a0888b565d..4582e9bdd2 100644
+index a0888b565d..02b6636b4e 100644
 --- a/terminal_backends/local.py
 +++ b/terminal_backends/local.py
-@@ -470,15 +470,10 @@ def build_subprocess_env(
+@@ -48,6 +48,7 @@ from terminal_backends.environment_session_env import (
+ from terminal_backends.local_secret_handoff import SecretHandoff, profile_secret_names
+ from hermes_cli._startup_fast import project_root_str
+ from hermes_cli.profile_env import is_global_env, is_process_home, load_env_file
++from hermes_cli.secret_snapshot import profile_source_layers
+ 
+ 
+ _IS_WINDOWS = platform.system() == "Windows"
+@@ -470,15 +471,10 @@ def build_subprocess_env(
      all BEFORE the scrub, so those values pass the same scrub / passthrough rules as any other."""
      env: dict[str, str] = dict(base) if base is not None else os.environ.copy()
      if strip_launch_profile:
@@ -22630,7 +23540,7 @@ index a0888b565d..4582e9bdd2 100644
      if scrub_secrets:
          return _sanitize_subprocess_env(env, dict(extra) if extra else None)
      if inherit_profile_home:
-@@ -667,8 +662,10 @@ def _is_routed_home(target_home: str | Path) -> bool:
+@@ -667,8 +663,10 @@ def _is_routed_home(target_home: str | Path) -> bool:
      return not is_process_home(Path(target_home))
  
  
@@ -22643,7 +23553,7 @@ index a0888b565d..4582e9bdd2 100644
      """Drop the LAUNCH profile's residue from a child env built for another served profile.
      ``os.environ`` holds the default profile's ``.env`` and its bridged ``TERMINAL_*`` settings;
      the secret scrub removes credentials but not settings (``HERMES_MODEL``, ``TERMINAL_ENV``,
-@@ -680,54 +677,47 @@ def strip_launch_profile_env(env: dict, target_home: str | Path | None = None, *
+@@ -680,54 +678,50 @@ def strip_launch_profile_env(env: dict, target_home: str | Path | None = None, *
      installing a HERMES_HOME override without that flag. *routed* is that answer from a caller that
      decided it by another rule (``served_profile_child_env``'s *own_profile*). ``bridged_terminal=False``
      keeps a ``TERMINAL_*`` setting the launch ``.env`` and sources did not supply, for a caller that
@@ -22651,7 +23561,7 @@ index a0888b565d..4582e9bdd2 100644
 +    drops the launch config's own bridged settings itself (the dashboard chat). Overlay an optional
 +    bound scope before restoring administrator-managed values for the target."""
 +    from hermes_cli.env_loader import (  # health: allow PLC0415 -- avoids circular import with hermes_cli
-+        launch_dotenv_keys, managed_dotenv_keys, managed_env_claims, resolve_home_dotenv,
++        launch_dotenv_keys, managed_dotenv_keys, managed_env_claims, resolve_home_dotenv_layers,
 +        routed_dotenv_lookup_env, source_supplied_names,
 +    )
      from hermes_constants import get_hermes_home_override, get_routing_process_hermes_home
@@ -22725,13 +23635,16 @@ index a0888b565d..4582e9bdd2 100644
 +        protected = managed | deployment
 +        env.update((key, value) for key, value in scope.items() if key.upper() not in protected)
 +    if managed:
-+        scoped = resolve_home_dotenv(Path(target), lookup_env=routed_dotenv_lookup_env(Path(target)), managed_only=True)
++        home = Path(target)
++        fill, overrides = profile_source_layers(home) if scope is not None else ({}, {})
++        _, scoped = resolve_home_dotenv_layers(
++            home, lookup_env=routed_dotenv_lookup_env(home), source_fill=fill, source_overrides=overrides)
 +        env.update((key, value) for key, value in scoped.items() if key.upper() in managed)
 +    return strip_profile_gate_env(env) if scope is None else env
  
  
  # --- Shell discovery ---
-@@ -964,17 +954,13 @@ def routed_terminal_base() -> dict:
+@@ -964,17 +958,13 @@ def routed_terminal_base() -> dict:
      so a served profile's commands run with its own ``.env``/source names (launch-residue values
      lose, managed policy keys keep precedence) instead of only the names the launch process also
      happened to define (#142798). The caller's scrub still filters every value."""
@@ -22755,7 +23668,7 @@ index a0888b565d..4582e9bdd2 100644
  
  def _make_run_env(env: dict) -> dict:
 diff --git a/terminal_backends/ssh.py b/terminal_backends/ssh.py
-index 27c8a06d40..bceb533b3a 100644
+index 27c8a06d40..61610fb9a2 100644
 --- a/terminal_backends/ssh.py
 +++ b/terminal_backends/ssh.py
 @@ -113,6 +113,15 @@ def _release_control_socket_ref(socket_path: Path) -> bool:
@@ -22774,7 +23687,7 @@ index 27c8a06d40..bceb533b3a 100644
  class SSHEnvironment(BaseEnvironment):
      """Run commands on a remote machine over SSH.
  
-@@ -126,29 +135,48 @@ class SSHEnvironment(BaseEnvironment):
+@@ -126,35 +135,55 @@ class SSHEnvironment(BaseEnvironment):
      # they stay out of the remote snapshot under multiplex.
      _profile_scoped_passthrough = True
      _passwordless_sudo_probe_supported = True
@@ -22826,7 +23739,16 @@ index 27c8a06d40..bceb533b3a 100644
          if probe_only:
              socket_key = f"{socket_key}:probe:{self._session_id}"
          _socket_id = hashlib.sha256(socket_key.encode()).hexdigest()[:16]
-@@ -171,12 +199,26 @@ class SSHEnvironment(BaseEnvironment):
+         self.control_socket = self.control_dir / f"{_socket_id}.sock"
+-        _acquire_control_socket_ref(self.control_socket)
+-        self._socket_ref_held = True
++        self._socket_ref_held = not fresh_connections
++        if self._socket_ref_held:
++            _acquire_control_socket_ref(self.control_socket)
+         self._sync_manager = None  # cleanup() reads it; set before anything below can raise
+         self._pending_remote_kills: list[subprocess.Popen] = []  # cleanup() lets these land first
+         try:
+@@ -171,12 +200,26 @@ class SSHEnvironment(BaseEnvironment):
              return
          self._remote_home_detected = False
          self._remote_home = self._detect_remote_home()
@@ -22855,7 +23777,7 @@ index 27c8a06d40..bceb533b3a 100644
              self._sync_manager.sync(force=True)
          self.init_session()
  
-@@ -205,16 +247,20 @@ class SSHEnvironment(BaseEnvironment):
+@@ -205,16 +248,20 @@ class SSHEnvironment(BaseEnvironment):
  
      def _target_flags(self, port_flag: str) -> list:
          """Port/key flags shared by ssh (``-p``) and scp (``-P``)."""
@@ -22880,7 +23802,7 @@ index 27c8a06d40..bceb533b3a 100644
          # A peer that stops answering (NAT/firewall idle expiry, a suspended host) is dropped after
          # ~45 s instead of every command riding the dead master until its own timeout; the probes
          # also keep NAT mappings from idling out. Same values as the Desktop SSH tunnel.
-@@ -272,7 +318,11 @@ class SSHEnvironment(BaseEnvironment):
+@@ -272,7 +319,11 @@ class SSHEnvironment(BaseEnvironment):
      def _scp_upload(self, host_path: str, remote_path: str) -> None:
          """Upload a single file via scp over ControlMaster."""
          self._run_ssh(f"mkdir -p {shlex.quote(str(Path(remote_path).parent))}", timeout=10)
@@ -22893,7 +23815,7 @@ index 27c8a06d40..bceb533b3a 100644
          scp_cmd += self._target_flags("-P") + [host_path, f"{self._target}:{remote_path}"]
          result = run_capture(scp_cmd, timeout=30)
          if result.returncode != 0:
-@@ -355,7 +405,10 @@ class SSHEnvironment(BaseEnvironment):
+@@ -355,7 +406,10 @@ class SSHEnvironment(BaseEnvironment):
          # "socket ignored" and some builds exit 2, which failed every sync-back and left a
          # multi-GB temp tar behind on each retry. Exclude them up front.
          ssh_cmd = self._build_ssh_command() + [
@@ -22905,7 +23827,7 @@ index 27c8a06d40..bceb533b3a 100644
          with open(dest, "wb") as f:
              result = subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.PIPE, timeout=120, check=False)
          if result.returncode != 0:
-@@ -385,6 +438,10 @@ class SSHEnvironment(BaseEnvironment):
+@@ -385,6 +439,10 @@ class SSHEnvironment(BaseEnvironment):
          client's env carries the values, so secrets never enter the remote ``bash -c`` argv. The
          remote sshd must ``AcceptEnv`` them (#14091). Profile-scoped names missing from the active
          scope are unset remotely so a shared host cannot serve another profile's value."""
@@ -22916,16 +23838,25 @@ index 27c8a06d40..bceb533b3a 100644
          values, unset_names = (
              resolve_passthrough_env(hermes_env_loader=load_hermes_env_vars)
              if getattr(self, "_passthrough_env", True) else ({}, set())
-@@ -428,6 +485,8 @@ class SSHEnvironment(BaseEnvironment):
+@@ -428,17 +486,20 @@ class SSHEnvironment(BaseEnvironment):
          # first (bounded once for all of them; they were launched concurrently).
          wait_remote_kills(self._pending_remote_kills)
          self._pending_remote_kills = []
+-        close_shared = True
+-        if getattr(self, "_socket_ref_held", False):
+-            self._socket_ref_held = False
+-            close_shared = _release_control_socket_ref(self.control_socket)
+-        if not close_shared:
 +        if self._fresh_connections:
 +            return
-         close_shared = True
-         if getattr(self, "_socket_ref_held", False):
-             self._socket_ref_held = False
-@@ -438,7 +497,7 @@ class SSHEnvironment(BaseEnvironment):
++        # Explicit cleanup can run before the finalizer. Only a holder can
++        # release the last reference and close the shared master.
++        if not getattr(self, "_socket_ref_held", False):
++            return
++        self._socket_ref_held = False
++        if not _release_control_socket_ref(self.control_socket):
+             return
+         for socket in self._control_sockets():
              if not socket.exists():
                  continue
              with contextlib.suppress(OSError, subprocess.SubprocessError):
@@ -23734,10 +24665,10 @@ index 52958f8df8..43a55cf617 100644
      # else's schema carries zero extra surface. The caller memoizes on config.yaml mtime,
 diff --git a/tools/browser_use_executor.py b/tools/browser_use_executor.py
 new file mode 100644
-index 0000000000..b7fc0dfb4d
+index 0000000000..aed0908a96
 --- /dev/null
 +++ b/tools/browser_use_executor.py
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,403 @@
 +"""Browser Python on the terminal executor owning the selected sandbox browser."""
 +from dataclasses import dataclass, field
 +from contextlib import ExitStack, contextmanager, suppress
@@ -23799,8 +24730,6 @@ index 0000000000..b7fc0dfb4d
 +
 +
 +def close(cache_key=None, home_key=None, session_info=None, owner=None):
-+    from agent.memory_provider import spawn_context_thread  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
-+    from hermes_cli.process_identity import release_process_group_once_empty  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
 +    with _lock:
 +        keys = [key for key, value in _sessions.items()
 +                if (cache_key is None or key == cache_key) and
@@ -23810,15 +24739,21 @@ index 0000000000..b7fc0dfb4d
 +        sessions = [_sessions.pop(key) for key in keys]
 +        supervisors = [_detach_task_supervisors(session.supervisors) for session in sessions]
 +    for session, owned_supervisors in zip(sessions, supervisors):
-+        proc = session.process
-+        if proc.stdin:
-+            # A failed flush can leave a buffered write that close retries.
-+            with suppress(BrokenPipeError):
-+                proc.stdin.close()  # Remote EOF stops its CLI group and native daemon.
-+        # Native daemon shutdown can drain in-flight CDP. Do not kill the SSH
-+        # owner early and thereby lose the executor's EOF cleanup channel.
-+        spawn_context_thread(_reap, name="browser-executor-reap",
-+                             args=(proc, release_process_group_once_empty, owned_supervisors)).start()
++        _stop_runner(session, owned_supervisors)
++
++
++def _stop_runner(session, owned_supervisors):
++    from agent.memory_provider import spawn_context_thread  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
++    from hermes_cli.process_identity import release_process_group_once_empty  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
++    proc = session.process
++    if proc.stdin:
++        # A failed flush can leave a buffered write that close retries.
++        with suppress(BrokenPipeError):
++            proc.stdin.close()  # Remote EOF stops its CLI group and native daemon.
++    # Native daemon shutdown can drain in-flight CDP. Do not kill the SSH
++    # owner early and thereby lose the executor's EOF cleanup channel.
++    spawn_context_thread(_reap, name="browser-executor-reap",
++                         args=(proc, release_process_group_once_empty, owned_supervisors)).start()
 +
 +
 +def _detach_task_supervisors(owners):
@@ -23875,7 +24810,8 @@ index 0000000000..b7fc0dfb4d
 +        raise
 +
 +
-+def _validated_endpoint(key, env, info, expected=None):
++def _validated_endpoint(key, env, info, expected=None, *, check_dispatch=None):
++    from browser import session as browser_session  # health: allow PLC0415 -- browser sessions load the executor lazily on dispatch
 +    from bots.desktop import runtime, sandbox_host  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
 +    from terminal_backends import streams  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
 +    from browser.session_lifecycle import cleanup_single_session  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
@@ -23896,6 +24832,11 @@ index 0000000000..b7fc0dfb4d
 +        endpoint = f'ws://127.0.0.1:{port}{path}'
 +        forwarded = streams.forward_port(env, port, user=user)
 +        if (expected is None or endpoint == expected) and info.get('cdp_url') == f'ws://127.0.0.1:{forwarded}{path}':
++            if check_dispatch is not None:
++                check_dispatch()
++            with browser_session._cleanup_lock:
++                if browser_session._active_sessions.get(key or "default") is not info:
++                    raise RuntimeError("The browser session retired before dispatch")
 +            return endpoint
 +    cleanup_single_session(key, expected=info)
 +    raise RuntimeError('Executor Chromium changed during setup; retry the command')
@@ -23911,12 +24852,12 @@ index 0000000000..b7fc0dfb4d
 +    from hermes_cli.process_identity import own_process_groups  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
 +    from bots.desktop import sandbox_host  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
 +    from terminal_backends import streams  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
-+    from browser.session import get_session_info  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
++    from browser import session as browser_session  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
 +    from browser.session_cloud import browser_section  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
 +    from browser.session_sandbox import _sandbox  # health: allow PLC0415 -- executor runner loads desktop and browser modules lazily on demand
 +
 +    with _key_lock(key):
-+        info = get_session_info(key)
++        info = browser_session.get_session_info(key)
 +        if not (info.get('features') or {}).get('sandbox'):
 +            raise RuntimeError('The selected browser no longer belongs to a terminal sandbox')
 +        env, published = _sandbox()
@@ -23959,9 +24900,13 @@ index 0000000000..b7fc0dfb4d
 +        own_process_groups([proc.pid])
 +        current = Session(env, proc, hermes_home_key(), workspace_root, endpoint, info)
 +        spawn_context_thread(_receive, name="browser-executor-output", args=(current,)).start()
-+        with _lock:
-+            _sessions[key] = current
-+        return current
++        # Cleanup can retire the browser while the executor starts the runner.
++        with browser_session._cleanup_lock, _lock:
++            if browser_session._active_sessions.get(key or "default") is info:
++                _sessions[key] = current
++                return current
++        _stop_runner(current, [])
++        raise RuntimeError("The browser session retired during startup")
 +
 +
 +def _executor_python():
@@ -24061,12 +25006,11 @@ index 0000000000..b7fc0dfb4d
 +                    check_dispatch()
 +                    supervisor = command.enter_context(
 +                        _attach_task_supervisor(current, key, cdp_url, task_id, check_dispatch))
-+                _validated_endpoint(key, current.env, current.browser, current.endpoint)
-+                check_dispatch()
++                payload = (json.dumps({'code': code, 'setup': native._OWN_TAB_PREAMBLE if session else '',
++                                       'workspace': workspace, 'timeout': native._clamp_timeout(timeout_s)}) + '\n').encode()
++                _validated_endpoint(key, current.env, current.browser, current.endpoint, check_dispatch=check_dispatch)
 +                try:
-+                    proc.stdin.write((json.dumps({'code': code, 'setup': native._OWN_TAB_PREAMBLE if session else '',
-+                                                  'workspace': workspace,
-+                                                  'timeout': native._clamp_timeout(timeout_s)}) + '\n').encode())
++                    proc.stdin.write(payload)
 +                    proc.stdin.flush()
 +                    if supervisor is not None:
 +                        supervisor.set_driven_target(None)
@@ -25808,10 +26752,19 @@ index 38fae1e362..d9f3f4039a 100644
      if not result.ok:
          return result
 diff --git a/tools/calls.py b/tools/calls.py
-index c776d913a7..3f1f74f980 100644
+index c776d913a7..6ab148fd97 100644
 --- a/tools/calls.py
 +++ b/tools/calls.py
-@@ -173,7 +173,7 @@ def _resolve_parked_bridge_call(
+@@ -77,6 +77,8 @@ _READ_SEARCH_TOOLS = {"read_file", "search_files"}
+ 
+ def _tool_result_observer_fields(tool_name: str, result: Any) -> tuple[str, Optional[str], Optional[str]]:
+     """Derive (status, error_type, error_message) from a tool result for observer hooks."""
++    if getattr(result, "_mcp_is_ok", False):
++        return "ok", None, None
+     try:
+         parsed_result = json.loads(result) if isinstance(result, str) else result
+         if isinstance(parsed_result, dict) and parsed_result.get("error"):
+@@ -173,7 +175,7 @@ def _resolve_parked_bridge_call(
      server_name = lookup_parked_mcp_tool(name)
      if server_name is None:
          return None
@@ -25820,7 +26773,7 @@ index c776d913a7..3f1f74f980 100644
          return tool_error(refusal), None
      if not is_parked_mcp_tool_selected(name, server_name, enabled_toolsets, disabled_toolsets):
          return tool_error(ts.scope_block_reason(name)), None
-@@ -268,8 +268,11 @@ def _pre_dispatch_guards(function_name: str, function_args: dict[str, Any], skip
+@@ -268,8 +270,11 @@ def _pre_dispatch_guards(function_name: str, function_args: dict[str, Any], skip
              )
              if modified_args is not None:
                  function_args = modified_args
@@ -25834,7 +26787,7 @@ index c776d913a7..3f1f74f980 100644
          if block_message is not None:
              return function_args, (tool_error(block_message), "plugin_block", block_message)
  
-@@ -409,7 +412,7 @@ def handle_function_call(
+@@ -409,7 +414,7 @@ def handle_function_call(
      function_name = _LEGACY_TOOL_ALIASES.get(function_name, function_name)
      ids = CallIds(task_id, session_id, tool_call_id, turn_id, api_request_id, conversation_id)
      start = time.monotonic()
@@ -26786,7 +27739,7 @@ index 55a09aa3b0..ad8d036a54 100644
      try:
          if connector_describe is None:
 diff --git a/tools/context.py b/tools/context.py
-index c2dc13f0a1..154a735c2a 100644
+index c2dc13f0a1..93287b80d1 100644
 --- a/tools/context.py
 +++ b/tools/context.py
 @@ -10,7 +10,7 @@ agent may read or write state this host keeps for its profile. Two decisions enf
@@ -26818,7 +27771,15 @@ index c2dc13f0a1..154a735c2a 100644
  
  **Worker threads.** A bare ``threading.Thread`` / ``ThreadPoolExecutor`` worker starts with an empty
  ``contextvars.Context`` and no thread-local approval/sudo callbacks, so tool dispatch inside it
-@@ -186,6 +187,13 @@ def clear_current_thread_interrupt() -> None:
+@@ -65,6 +66,7 @@ from collections.abc import Callable, Generator
+ from dataclasses import dataclass
+ from typing import Optional, TypedDict
+ 
++from tools.connectors import is_connector_name
+ from utils import env_var_enabled
+ 
+ logger = logging.getLogger(__name__)
+@@ -186,6 +188,13 @@ def clear_current_thread_interrupt() -> None:
  
  # --- Hosted scope ---
  
@@ -26832,7 +27793,7 @@ index c2dc13f0a1..154a735c2a 100644
  # Tools whose every effect goes through the agent's ScopedEnvironment and nothing on this host:
  #   terminal        commands run by env.execute in the sandbox; background spawns via spawn_via_env,
  #                   their records stamped with the sandbox key.
-@@ -253,6 +261,59 @@ def hosted_tool_refusal(tool_name: str) -> Optional[str]:
+@@ -253,6 +262,62 @@ def hosted_tool_refusal(tool_name: str) -> Optional[str]:
      return _message(tool_name, "only tools that act solely through the agent's sandbox are enabled")
  
  
@@ -26864,6 +27825,9 @@ index c2dc13f0a1..154a735c2a 100644
 +        return _message(tool_name, "only tools that act solely through the agent's sandbox are enabled")
 +    if disabled is None:
 +        return f"Tool execution is unavailable. {MANAGED_TOOL_POLICY_ERROR}"
++    if "manage_connections" in disabled:
++        if tool_name == "setup_mcp" or is_connector_name(tool_name):
++            tool_name = "manage_connections"
 +    if tool_name in disabled:
 +        return "This tool is disabled by managed deployment policy."
 +    return None
@@ -29410,10 +30374,10 @@ index cef23c6fa7..6e5ef78071 100644
  
  
 diff --git a/tools/mcp/manager.py b/tools/mcp/manager.py
-index 858ad24bec..4c193fa1b0 100644
+index 858ad24bec..2795db16b9 100644
 --- a/tools/mcp/manager.py
 +++ b/tools/mcp/manager.py
-@@ -1052,6 +1052,33 @@ def get_registered_mcp_server_names() -> set:
+@@ -1052,6 +1052,37 @@ def get_registered_mcp_server_names() -> set:
          return set(_store.tool_server_names.values())
  
  
@@ -29426,18 +30390,22 @@ index 858ad24bec..4c193fa1b0 100644
 +        return []
 +    if scope is None:
 +        scope = _models._mcp_registry_scope()
++    from tools.registry import registry  # health: allow PLC0415 -- avoid registry and MCP import cycle
++
++    # Tool names can belong to different connections in different profiles.
++    server_names = {
++        entry.toolset.removeprefix("mcp-")
++        for name in tool_names
++        if name.startswith("mcp_") and (entry := registry.snapshot_registration(name, scope=scope))
++        and entry.toolset.startswith("mcp-")
++    }
 +    with _store.lock:
-+        server_names = {
-+            _store.tool_server_names[name]
-+            for name in tool_names
-+            if name in _store.tool_server_names
-+        }
-+        if not server_names:
-+            return []
 +        results: list[tuple[str, str]] = []
 +        for server_name in sorted(server_names):
 +            key = _resolve_server_key(server_name, scope, current=False)
 +            server = _store.servers.get(key)
++            if server is None or server.session is None:
++                continue
 +            raw = getattr(getattr(server, "initialize_result", None), "instructions", None)
 +            if isinstance(raw, str) and raw.strip():
 +                results.append((server_name, raw))
@@ -29608,7 +30576,7 @@ index 234f8823b7..20c0ed616b 100644
              valid.add(MESSAGE_AGENT_TOOL_NAME)
          return True
 diff --git a/tools/registry.py b/tools/registry.py
-index 0f4fceeadc..71106699b8 100644
+index 0f4fceeadc..6735668f8a 100644
 --- a/tools/registry.py
 +++ b/tools/registry.py
 @@ -19,7 +19,7 @@ from pathlib import Path
@@ -29620,7 +30588,16 @@ index 0f4fceeadc..71106699b8 100644
  
  logger = logging.getLogger(__name__)
  
-@@ -585,9 +585,10 @@ class ToolRegistry:
+@@ -67,6 +67,8 @@ def _bound_json_error_result(result: str) -> str:
+     """Trim an oversized ``error`` field in a JSON string result: handlers that
+     ``json.dumps({"error": str(exc)})`` directly bypass ``tool_error``'s cap, so this runs
+     at the dispatch boundary to stop unbounded errors stacking across retries."""
++    if getattr(result, "_mcp_is_ok", False):
++        return result
+     if len(result) <= _MAX_TOOL_ERROR_CHARS or '"error"' not in result:
+         return result
+     try:
+@@ -585,9 +587,10 @@ class ToolRegistry:
      def _toolset_entries(self, toolset: str, scope: Optional[str]) -> list[ToolEntry]:
          return self._grouped(list(self._merged_tools(scope).values())).get(toolset, [])
  
@@ -29633,7 +30610,7 @@ index 0f4fceeadc..71106699b8 100644
  
      def _toolset_has_exposable_tools(self, toolset: str, entries: list[ToolEntry]) -> bool:
          """True when at least one tool in *toolset* would be exposed. Mirrors
-@@ -1018,7 +1019,7 @@ class ToolRegistry:
+@@ -1018,7 +1021,7 @@ class ToolRegistry:
          self, name: str, args: dict, *, scope: Optional[str] = None, **kwargs) -> str | dict:
          """Execute a tool handler by name: async handlers bridged via ``run_async()``,
          results normalized, every exception returned as ``{"error": ...}``."""
@@ -29642,7 +30619,7 @@ index 0f4fceeadc..71106699b8 100644
              return tool_error(refusal)
          entry = self.get_entry(name, scope=scope)
          if not entry:
-@@ -1099,15 +1100,15 @@ class ToolRegistry:
+@@ -1099,15 +1102,15 @@ class ToolRegistry:
          return self._toolset_has_exposable_tools(toolset, self._snapshot_entries())
  
  
@@ -29662,7 +30639,7 @@ index 0f4fceeadc..71106699b8 100644
          toolsets: dict[str, dict] = {}
          for toolset, members in self._grouped(entries).items():
              toolsets[toolset] = {
-@@ -1131,10 +1132,10 @@ class ToolRegistry:
+@@ -1131,10 +1134,10 @@ class ToolRegistry:
                  "tools": [entry.name for entry in members]}
          return result
  
