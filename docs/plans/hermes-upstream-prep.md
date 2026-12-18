@@ -11,10 +11,13 @@ upgrades.
 
 - **Plan path:** `docs/plans/hermes-upstream-prep.md`
 - **Wrapper branch and starting commit:** `hermes_v1.0.6` at `984f06a`
-- **Stage 1** pauses before image and cross-engine
-  qualification. The local replay on `v1.0.6` includes all 17 wave heads.
-  Independent reviewers examined the candidate branches, merge resolutions,
-  and six downstream patches. See the [native test results](../development.md#local-upstream-candidate-qualification).
+- **Stage 1** is complete on `v1.0.6`. The local replay includes all 17 wave
+  heads, independent reviewers examined the candidate branches, merge
+  resolutions, and six downstream patches, and cross-engine qualification
+  passed on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux Docker,
+  and Debian 13 ARM64 rootless Podman. See the
+  [native test results](../development.md#local-upstream-candidate-qualification)
+  and [packaged qualification](../development.md#packaged-hermes-qualification).
   Prior heads are preserved under `backup/59e88db4b9/*`,
   `backup/v1.0.2/*`, `backup/0b92776a3d/*`, `backup/v1.0.0/*`,
   `backup/v0.23.5/*`, `backup/04be1bc06/*`, `backup/88a1c1f4b/*`,
@@ -108,20 +111,18 @@ Update this table in place as each phase and branch completes.
 | `W4-3` Messaging connectors | `feat/messaging-connectors` | `bfc3c81caa` | `69fbd0e4c5` | 25 checks and combined suites | `W4-3-messaging-connectors.md` | Reviewed | Merged locally |
 | `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `bfc3c81caa` | `eda0341607` | 25 checks and combined suites | `W4-4-voice-stt-tts.md` | Reviewed | Merged locally |
 | `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `bfc3c81caa` | `f59da8bc22` | 25 checks and combined suites | `W4-5-tool-call-approval-hardening.md` | Reviewed | Merged locally |
-| `W4-6` General bug fixes | `fix/general-bugfixes` | `bfc3c81caa` | `612c6c3388` | 25 checks and combined suites | `W4-6-general-bugfixes.md` | Reviewed | Merged locally |
-| Phase 2: Combined replay | `stack-patches/v1.0.6/combined` | `bfc3c81caa` | `6fd599133e` | 25 checks pass, see [native results](../development.md#local-upstream-candidate-qualification) | n/a | Reviewed | Merged locally |
-| Pause: Private Hermes v1.0.6 | Candidate export and downstream patches | `bfc3c81caa` | `0001`-`0004` and `0008`-`0010` | All seven patches apply | n/a | Reviewed | Awaiting engine qualification |
+| `W4-6` General bug fixes | `fix/general-bugfixes` | `bfc3c81caa` | `a46f34d6b9` | 25 checks and combined suites | `W4-6-general-bugfixes.md` | Reviewed | Merged locally |
+| Phase 2: Combined replay | `stack-patches/v1.0.6/combined` | `bfc3c81caa` | `cfdc4c6123` | 25 checks pass, see [native results](../development.md#local-upstream-candidate-qualification) | n/a | Reviewed | Merged locally |
+| Pause: Private Hermes v1.0.6 | Candidate export and downstream patches | `bfc3c81caa` | `0001`-`0004` and `0008`-`0010` | All seven patches apply; cross-engine qualification passed | n/a | Reviewed | Done |
 | Phase 3: Rebase for submission | `W1-1` through `W4-6` | `origin/main` | Pending | Pending | Refresh 17 drafts | Pending | On hold |
 
 #### Open findings and next action
 
-- Rebuild and qualify the reviewed patch series when the operator resumes
-  the stack upgrade. Follow the [Hermes update workflow](../update-workflow.md).
-  Check the current wrapper smoke tests against the upstream test ownership
-  rules before closing the upgrade.
-- Keep Stage 2, draft refresh, and publication on hold. Publication requires
-  explicit authorization. Keep fixes in their owning wave branches and
-  re-export the candidate patch after any change.
+- Stage 1 (`v1.0.6` upgrade, review, and cross-engine qualification) is
+  complete. Keep Stage 2 (`origin/main` hop), draft refresh, and publication on
+  hold until the operator confirms timing. Publication requires explicit
+  authorization. Keep any later candidate fixes in their owning wave branches
+  and re-export `0001-upstream-candidates.patch` after each change.
 
 ## 1. Branches to submit
 
@@ -256,21 +257,20 @@ cross-engine qualification and the operator confirms Stage 2 timing:
 
 ## 5. Packaged release provenance
 
-### v1.0.6 candidate provenance
+### v1.0.6 build provenance
 
-`stack-patches/v1.0.6/combined` (`6fd599133e16211a59bb709d4075ed6bb0cf0fea`)
+`stack-patches/v1.0.6/combined` (`cfdc4c6123cddfbd93776d92cdfddedc2e441bbe`)
 includes all 17 local wave branches on Hermes v1.0.6
 (`bfc3c81caa2837c53baa6930c3c9a458b1c0acc0`, image index
 `sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b`),
-rebuilt as a clean one-merge-per-branch replay after folding trailing fixups
-into their owning logical commits with exact tree parity against the verified
-pre-tidy combined tree (`9c4e9155af97faf6516311a325ff8882f3a9bbb3`).
-The [export rules](../update-workflow.md#rebuild-the-candidate-patch-for-a-new-release)
+including the live-qualification desktop `env` publication fix on `W4-6`
+(`a46f34d6b9`). The [export rules](../update-workflow.md#rebuild-the-candidate-patch-for-a-new-release)
 produce `components/hermes/patches/0001-upstream-candidates.patch`
 (370 paths, SHA-256
-`5eb53dcd789938813359dd01f86edc2ba99f092b0f79c7b3daf9fd0e007a8b2a`).
-All seven patches apply in order to the pinned source. Cross-engine live
-qualification remains pending.
+`993cfbba4150783cefa0714aad537725ec7c3487fa3a07256b52bcf97235e16f`).
+All seven patches apply in order to the pinned source, and cross-engine
+qualification is recorded in
+[Packaged Hermes qualification](../development.md#packaged-hermes-qualification).
 
 ### v1.0.2 build provenance
 

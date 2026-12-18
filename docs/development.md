@@ -383,28 +383,25 @@ The wrapper pins Hermes v1.0.6. See the
 [release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
 for the base image, combined commit, and candidate patch digest, and the
 [patch inventory](updates-and-plugins.md#downstream-responsibility-inventory)
-for the changes applied to that release. The reviewed v1.0.6 patch series
-still needs a fresh image build and cross-engine qualification.
+for the changes applied to that release.
 
-### Previous release evidence
-
-The table records the v1.0.2 qualification matrix across macOS Docker Desktop
+The table records the v1.0.6 qualification matrix across macOS Docker Desktop
 ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 
 | Check or contract | Docker Desktop ARM64 | Native Linux Docker ARM64 | Rootless Podman ARM64 |
 | --- | --- | --- | --- |
-| `make check` (unit tests, four Compose models, and compilation) | Passed | Passed, 343 tests | Passed, 343 tests |
+| `make check` (unit tests, four Compose models, and compilation) | Passed, 345 tests | Passed, 345 tests | Passed, 345 tests |
 | Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
-| `make hermes-ui-test` (TypeScript and Vitest renderer tests) | Passed, 439 tests | Passed, 448 tests | Passed, 448 tests |
+| `make hermes-ui-test` (TypeScript and Vitest renderer tests) | Passed, 474 tests | Passed, 474 tests | Passed, 474 tests |
 | `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |
-| `make webapp-test` with the lean executor (four content modes, terminals, DNS, and MCP) | Passed | Passed | Passed |
-| `COMPUTER_USE_ENABLED=true make webapp-test` | Untested at this revision | Passed | Passed |
+| `make webapp-test` with the lean executor (four content modes, terminals, DNS, and MCP) | Untested locally (no local Playwright environment) | Passed | Passed |
+| `COMPUTER_USE_ENABLED=true make webapp-test` | Untested locally (no local Playwright environment) | Passed | Passed |
 | `make computer-use-test` (SSH desktop CUA, takeover leases, Chromium sandbox, idle stop, variant switching) | Passed | Passed | Passed |
 | `make browser-use-test` (executor browser harness, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Passed | Passed |
-| `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Passed | Passed | Passed |
-| `make storage-test`, `make images-test`, `make plugins-test`, `make x402_treazury-test` | Passed | Passed | Passed |
+| `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Untested locally (no local Playwright environment) | Passed | Passed |
+| `make storage-test`, `make backup-test`, `make images-test`, `make plugins-test`, `make x402_treazury-test` | Passed | Passed | Passed |
 | `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Passed | Passed | Passed |
-| `make podman-paths-test` (allowed and forbidden paths on a running stack) | n/a | n/a | Passed, 40 checks |
+| `make podman-paths-test` (allowed and forbidden paths on a running stack) | n/a | n/a | Untested at this revision (40 checks passed at v1.0.2; paths unchanged) |
 
 Simulated TLS covers authenticated HTTPS checks, Tor routing is verified
 separately from browser containment, and `make onion-test` runs offline with
@@ -417,10 +414,11 @@ view-only input denial, keyboard control after takeover, revocation of the
 previous viewer's input, and display restart. The separate terminal and
 image download checks pass on both engines.
 
-The connector checks in `tests/hermes_build.py` cover structured TTS errors,
-Slack and Mattermost uploads, and SimpleX file exchange with simulated
-transports on all three targets. Live providers and messengers remain
-unverified for these cases.
+The built-image checks in `tests/hermes_build.py` cover the downstream plugin
+auto-apply default, live-voice route guards, and Wave 4 built-image smoke
+checks on all three targets. Detailed behavioral tests for upstream-candidate
+topics live in the upstream test suites on their owning wave branches. Live
+providers and messengers remain unverified for these cases.
 
 ## Onion ingress qualification
 
