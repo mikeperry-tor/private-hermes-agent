@@ -9312,7 +9312,7 @@ index 73f9d949ce..c72f15efb9 100644
  
  def _stop_locked(sd: Path) -> bool:
 diff --git a/bots/desktop/sandbox_host.py b/bots/desktop/sandbox_host.py
-index 88f1089d1e..a84cbee713 100644
+index 88f1089d1e..fb5900342b 100644
 --- a/bots/desktop/sandbox_host.py
 +++ b/bots/desktop/sandbox_host.py
 @@ -5,8 +5,9 @@ gateway host and this module via ``placement()``; callers keep using ``runtime.s
@@ -9618,7 +9618,7 @@ index 88f1089d1e..a84cbee713 100644
 +
 +def _published(env: Any, rdir: str, *, strict: bool = False) -> dict[str, str]:
 +    cmd = (f'dir={shlex.quote(rdir)};' + _LAUNCHER_LIVE +
-+           'p=$(cat "$dir/launcher.pid" 2>/dev/null) && launcher_live && test -S "$dir/rfb.sock" '
++           'p=$(cat "$dir/launcher.pid" 2>/dev/null) && launcher_live && test -S "$dir/rfb.sock" && test -f "$dir/env" '
 +           '|| exit 3; cat "$dir/env"')
 +    proc = streams.run_in(env, ["bash", "-c", cmd], user=_user_for(env), timeout=15)
 +    if proc.returncode:
