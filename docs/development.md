@@ -600,6 +600,15 @@ tracks local branch heads in `upstream_work/hermes-agent/`. The
 use disposable Linux ARM64 containers on Docker Desktop, isolated homes,
 read-only source mounts, and no network or engine socket.
 
+For `origin/main` (`35d95cbeab`), all 17 rebased wave branches (`W1-1` through
+`W4-6`) pass `git show --check`, `scripts/check --base` (25 checks, 0 blocking),
+and Section 3 focused Python suites in offline Linux ARM64 Docker (with
+container-specific permission, `sudo`, and Doctor failures reproduced
+identically on unmodified `35d95cbeab`). A temporary 17-branch combined merge
+passes `scripts/check --base 35d95cbeab` (25 checks, 0 blocking, 2 advisory),
+Desktop `tsc --noEmit` (0 errors), Desktop Vitest (247 `ui` + 32 `ui-node` +
+119 `electron` tests, 4 skipped), and `ui-tui` `tsc --noEmit` + Vitest (16/16).
+
 For v1.0.6 the review covers all 17 branches and the remaining downstream
 patches. The combined Desktop and Electron run passes 485 tests with four
 skips. The TUI passes 46 tests. Both TypeScript projects typecheck.

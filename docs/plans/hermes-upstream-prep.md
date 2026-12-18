@@ -11,14 +11,16 @@ upgrades.
 
 - **Plan path:** `docs/plans/hermes-upstream-prep.md`
 - **Wrapper branch and starting commit:** `hermes_v1.0.6` at `984f06a`
-- **Stage 1** is complete on `v1.0.6`. The local replay includes all 17 wave
-  heads, independent reviewers examined the candidate branches, merge
-  resolutions, and six downstream patches, and cross-engine qualification
-  passed on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux Docker,
-  and Debian 13 ARM64 rootless Podman. See the
+- **Stage 1 and Stage 2** are complete. Stage 1 replayed all 17 wave branches on
+  `v1.0.6` (`bfc3c81caa`), passed independent review, and passed cross-engine
+  qualification on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux
+  Docker, and Debian 13 ARM64 rootless Podman. Stage 2 saved `backup/v1.0.6/*`
+  for all 17 branches, rebased them onto `origin/main` (`35d95cbeab`), verified
+  each branch and a temporary combined merge in offline Docker, and refreshed
+  all 17 submission drafts under `upstream_work/submissions/`. See the
   [native test results](../development.md#local-upstream-candidate-qualification)
   and [packaged qualification](../development.md#packaged-hermes-qualification).
-  Prior heads are preserved under `backup/59e88db4b9/*`,
+  Prior heads are preserved under `backup/v1.0.6/*`, `backup/59e88db4b9/*`,
   `backup/v1.0.2/*`, `backup/0b92776a3d/*`, `backup/v1.0.0/*`,
   `backup/v0.23.5/*`, `backup/04be1bc06/*`, `backup/88a1c1f4b/*`,
   `backup/v0.23.4/*`, `stack-patches/v1.0.2/combined` (`a61a967fbe`),
@@ -94,35 +96,36 @@ Update this table in place as each phase and branch completes.
 
 | Phase or item | Target branch | Target base | Commit or ref | Validation (`scripts/check` and Docker tests) | Planned draft | Review | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Phase 0: Pre-flight, `backup/59e88db4b9/*`, image verification, overlap scan, and 4-wave rollup triage | `v1.0.6` (`bfc3c81caa`) | `v1.0.6` (`bfc3c81caa`) | `bfc3c81caa` (`750c82d8c6 -> 59e88db4b9 -> bfc3c81caa -> f19ebcf413`) | 17 `backup/59e88db4b9/*` refs saved; official `v1.0.6` digest (`sha256:31757ca295c4`), source commit (`bfc3c81caa`, `dirty: false`), and renderer `sourceHash` (`596c6c3b3954`) verified; `uv.lock` and `pnpm-lock.yaml` updated; `typescript` 6.0.3 unchanged | n/a | n/a | Done |
-| `W1-1` Managed config | `fix/managed-config` | `bfc3c81caa` | `54b627b087` | 25 checks and combined suites | `W1-1-managed-config.md` | Reviewed | Merged locally |
-| `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `bfc3c81caa` | `db60a6cefa` | 25 checks and combined suites | `W1-2-ssh-workspace-fixes.md` | Reviewed | Merged locally |
-| `W1-3` Desktop and browser fixes | `fix/executor-desktop-browser` | `bfc3c81caa` | `f04f408281` | 25 checks and combined suites | `W1-3-executor-desktop-browser-fixes.md` | Reviewed | Merged locally |
-| `W1-4` Literal SSH and OSC 7 `cwd` | `fix/terminal-ssh-cwd` | `bfc3c81caa` | `eb9c00f5b0` | 25 checks and combined suites | `W1-4-terminal-ssh-cwd.md` | Reviewed | Merged locally |
-| `W1-5` Speech output placement | `fix/tts-output-placement` | `bfc3c81caa` | `944edb7b7b` | 25 checks and combined suites | `W1-5-tts-output-placement.md` | Reviewed | Merged locally |
-| `W2-1` Explicit SSH client config | `feat/ssh-client-config` | `54b627b087` | `8ac29eee77` | 25 checks and combined suites | `W2-1-ssh-client-config.md` | Reviewed | Merged locally |
-| `W2-2` URL reference opt-out | `feat/url-reference-fetching` | `54b627b087` | `d4b978b5ff` | 25 checks and combined suites | `W2-2-url-reference-fetching.md` | Reviewed | Merged locally |
-| `W2-3` Managed tool denials | `feat/managed-tool-denials` | `54b627b087` | `9cdaec1acf` | 25 checks and combined suites | `W2-3-managed-tool-denials.md` | Reviewed | Merged locally |
-| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `4c732ef9b7` | `a5c22e395a` | 25 checks and combined suites | `W3-1-executor-desktop-placement.md` | Reviewed | Merged locally |
-| `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `75cb60b2cb` | `b3b185e79a` | 25 checks and combined suites | `W3-2-webapp-executor-terminals.md` | Reviewed | Merged locally |
-| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `25fa84b279` | `29440e9aaa` | 25 checks and combined suites | `W3-3-ssh-executor-isolation.md` | Reviewed | Merged locally |
-| `W4-1` MCP improvements | `feat/mcp-improvements` | `bfc3c81caa` | `79f5274844` | 25 checks and combined suites | `W4-1-mcp-improvements.md` | Reviewed | Merged locally |
-| `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `bfc3c81caa` | `5507c0d77f` | 25 checks and combined suites | `W4-2-webapp-technical-json-highlighting.md` | Reviewed | Merged locally |
-| `W4-3` Messaging connectors | `feat/messaging-connectors` | `bfc3c81caa` | `69fbd0e4c5` | 25 checks and combined suites | `W4-3-messaging-connectors.md` | Reviewed | Merged locally |
-| `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `bfc3c81caa` | `eda0341607` | 25 checks and combined suites | `W4-4-voice-stt-tts.md` | Reviewed | Merged locally |
-| `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `bfc3c81caa` | `f59da8bc22` | 25 checks and combined suites | `W4-5-tool-call-approval-hardening.md` | Reviewed | Merged locally |
-| `W4-6` General bug fixes | `fix/general-bugfixes` | `bfc3c81caa` | `a46f34d6b9` | 25 checks and combined suites | `W4-6-general-bugfixes.md` | Reviewed | Merged locally |
+| Phase 0: Pre-flight, `backup/59e88db4b9/*`, image verification, overlap scan, and 4-wave rollup triage | `v1.0.6` (`bfc3c81caa`) | `v1.0.6` (`bfc3c81caa`) | `bfc3c81caa` (`750c82d8c6 -> 59e88db4b9 -> bfc3c81caa -> 35d95cbeab`) | `backup/59e88db4b9/*` and `backup/v1.0.6/*` refs saved; official `v1.0.6` digest (`sha256:31757ca295c4`), source commit (`bfc3c81caa`, `dirty: false`), and renderer `sourceHash` (`596c6c3b3954`) verified; `typescript` 6.0.3 unchanged on `35d95cbeab` | n/a | n/a | Done |
+| `W1-1` Managed config | `fix/managed-config` | `35d95cbeab` | `e682ffd14f` | 25 checks and focused Python suites (`main/W1-1-python.log`) | `W1-1-managed-config.md` | Reviewed | Done |
+| `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `35d95cbeab` | `331b2a4ed7` | 25 checks, 59 Python tests, combined Desktop and TUI (`main/W1-2-python.log`) | `W1-2-ssh-workspace-fixes.md` | Reviewed | Done |
+| `W1-3` Desktop and browser fixes | `fix/executor-desktop-browser` | `35d95cbeab` | `cda4dc2501` | 25 checks, 956 Python tests (5 container baseline), combined Desktop (`main/W1-3-python.log`) | `W1-3-executor-desktop-browser-fixes.md` | Reviewed | Done |
+| `W1-4` Literal SSH and OSC 7 `cwd` | `fix/terminal-ssh-cwd` | `35d95cbeab` | `89ed7efa69` | 25 checks, 24 Python tests, combined Desktop and Electron (`main/W1-4-python.log`) | `W1-4-terminal-ssh-cwd.md` | Reviewed | Done |
+| `W1-5` Speech output placement | `fix/tts-output-placement` | `35d95cbeab` | `d6120ff380` | 25 checks, 21 Python tests (`main/W1-5-python.log`) | `W1-5-tts-output-placement.md` | Reviewed | Done |
+| `W2-1` Explicit SSH client config | `feat/ssh-client-config` | `e682ffd14f` | `9969f5a8e6` | 25 checks, 87 Doctor tests (16 container baseline) and SSH suites (`main/W2-1-python.log`) | `W2-1-ssh-client-config.md` | Reviewed | Done |
+| `W2-2` URL reference opt-out | `feat/url-reference-fetching` | `e682ffd14f` | `43eabbb1bb` | 25 checks, 72 Python tests (`main/W2-2-python.log`) | `W2-2-url-reference-fetching.md` | Reviewed | Done |
+| `W2-3` Managed tool denials | `feat/managed-tool-denials` | `e682ffd14f` | `44e47ef571` | 25 checks, 171 Python tests (`main/W2-3-python.log`) | `W2-3-managed-tool-denials.md` | Reviewed | Done |
+| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `2d868f10d8` | `b29f7d1b79` | 25 checks, 1,009 Python tests (5 container baseline) (`main/W3-1-python.log`) | `W3-1-executor-desktop-placement.md` | Reviewed | Done |
+| `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `15cd8ca858` | `b03dd8b0bd` | 25 checks, Python suites (79 relay proxy tests), combined Desktop and TUI (`main/W3-2-python.log`) | `W3-2-webapp-executor-terminals.md` | Reviewed | Done |
+| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `8e408142ac` | `0891191c45` | 25 checks, 119 Python tests, OpenRPC contracts, combined Desktop and TUI (`main/W3-3-python.log`) | `W3-3-ssh-executor-isolation.md` | Reviewed | Done |
+| `W4-1` MCP improvements | `feat/mcp-improvements` | `35d95cbeab` | `0c3f2137ee` | 25 checks, 175 Python tests (`main/W4-1-python.log`) | `W4-1-mcp-improvements.md` | Reviewed | Done |
+| `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `35d95cbeab` | `5bfecadc9c` | 25 checks, combined Desktop `ui-node` Vitest (`main/W4-2-python.log`) | `W4-2-webapp-technical-json-highlighting.md` | Reviewed | Done |
+| `W4-3` Messaging connectors | `feat/messaging-connectors` | `35d95cbeab` | `82464b0abb` | 25 checks, 508 Python tests (`main/W4-3-python.log`) | `W4-3-messaging-connectors.md` | Reviewed | Done |
+| `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `35d95cbeab` | `859f36c482` | 25 checks, 368 Python tests (`main/W4-4-python.log`) | `W4-4-voice-stt-tts.md` | Reviewed | Done |
+| `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `35d95cbeab` | `adec9096cc` | 25 checks, 2,264 cron tests (4 container baseline) (`main/W4-5-python.log`) | `W4-5-tool-call-approval-hardening.md` | Reviewed | Done |
+| `W4-6` General bug fixes | `fix/general-bugfixes` | `35d95cbeab` | `6c66430d6b` | 25 checks, 133 Python tests (`main/W4-6-python.log`) | `W4-6-general-bugfixes.md` | Reviewed | Done |
 | Phase 2: Combined replay | `stack-patches/v1.0.6/combined` | `bfc3c81caa` | `cfdc4c6123` | 25 checks pass, see [native results](../development.md#local-upstream-candidate-qualification) | n/a | Reviewed | Merged locally |
 | Pause: Private Hermes v1.0.6 | Candidate export and downstream patches | `bfc3c81caa` | `0001`-`0004` and `0008`-`0010` | All seven patches apply; cross-engine qualification passed | n/a | Reviewed | Done |
-| Phase 3: Rebase for submission | `W1-1` through `W4-6` | `origin/main` | Pending | Pending | Refresh 17 drafts | Pending | On hold |
+| Phase 3: Rebase for submission | `W1-1` through `W4-6` | `35d95cbeab` | 17 heads above | All 17 branches and temporary combined merge pass (`main/combined-*.log`) | 17 drafts refreshed | Reviewed | Done |
 
 #### Open findings and next action
 
-- Stage 1 (`v1.0.6` upgrade, review, and cross-engine qualification) is
-  complete. Keep Stage 2 (`origin/main` hop), draft refresh, and publication on
-  hold until the operator confirms timing. Publication requires explicit
-  authorization. Keep any later candidate fixes in their owning wave branches
-  and re-export `0001-upstream-candidates.patch` after each change.
+- Stage 1 (`v1.0.6` upgrade, review, and cross-engine qualification) and Stage 2
+  (`origin/main` `35d95cbeab` rebase, verification, and draft refresh) are
+  complete. Pushing to `fork` and opening upstream PRs require explicit operator
+  authorization. Keep any later fixes synced between the `origin/main` wave
+  branch and a narrow `00NN-*.patch` on `v1.0.6` per
+  [Maintaining candidate fixes between upgrades](../update-workflow.md#maintaining-candidate-fixes-between-upgrades).
 
 ## 1. Branches to submit
 
@@ -138,8 +141,9 @@ under `upstream_work/submissions/`.
 | **Wave 4** | Independent thematic multi-commit PRs (MCP, WebApp, messaging, voice, approval hardening, and general fixes) | `main` | `W4-1` through `W4-6` |
 
 The [checkpoint table](#execution-checkpoints) lists the local heads, bases,
-and intended draft names. The drafts still describe the previous release.
-See the [topic inventory](../updates-and-plugins.md#local-preparation-package-dispositions)
+and refreshed submission drafts (`upstream_work/submissions/W*.md`) on
+`origin/main` (`35d95cbeab`). See the
+[topic inventory](../updates-and-plugins.md#local-preparation-package-dispositions)
 for the scope of each branch. WebApp content privacy remains a deferred
 design in `deferred-webapp-content-privacy.md`.
 

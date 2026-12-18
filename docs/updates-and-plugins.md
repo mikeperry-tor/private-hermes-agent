@@ -331,10 +331,11 @@ engines after modifying patches or base pins.
 
 ### Local preparation package dispositions
 
-The submission drafts for the previous release and the
-deferred WebApp content-privacy design live under `upstream_work/submissions/`
-(`W*.md` and `deferred-webapp-content-privacy.md`) and use the local `fix/*`
-and `feat/*` submission branches in `upstream_work/hermes-agent/`. The fork
+The refreshed submission drafts (`W1-1` through `W4-6` on `origin/main`
+`35d95cbeab`) and the deferred WebApp content-privacy design live under
+`upstream_work/submissions/` (`W*.md` and `deferred-webapp-content-privacy.md`)
+and use the local `fix/*` and `feat/*` submission branches in
+`upstream_work/hermes-agent/`. The fork
 also carries release and qualification refs. Submissions target
 `NousResearch/hermes-agent` (`origin`) under author identity
 `Mike Perry <mikeperry-git@untrusted.systems>`. Follow the branch heads and
