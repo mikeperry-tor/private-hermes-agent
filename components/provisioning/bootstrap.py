@@ -1,4 +1,5 @@
 """Networkless, idempotent provisioning of separate SSH trust and data volumes."""
+import hmac
 import os
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 import hermes_yaml as yaml
 from private_files import publish_default
+from teep_auth import allowed_hosts, read_api_key, write_teep_config
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'network'))
 from addressing import Addresses, network_prefix, validate_network_prefix
@@ -49,9 +51,17 @@ def key(path):
             temporary.unlink(missing_ok=True)
 
 
-def initialize(data_root, home, defaults, auth, username):
+def initialize(data_root, home, defaults, auth, username, teep_key_path):
     addresses = Addresses(network_prefix(os.environ))
     teep_url = f'http://{addresses.teep_inference}:8337/v1'
+    teep_enabled = os.environ.get('TEEP_ENABLED', 'true') == 'true'
+    teep_api_key = None
+    if teep_enabled:
+        try:
+            teep_api_key = read_api_key(teep_key_path)
+            hosts = allowed_hosts(addresses.prefix, os.environ.get('TEEP_HOST_PORT', '8337'))
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
     agent = data_root / "ssh/agent"
     executor = data_root / "ssh/executor"
     key(agent / "id_ed25519")
@@ -71,12 +81,12 @@ def initialize(data_root, home, defaults, auth, username):
     if not config.exists():
         template = yaml.safe_load(defaults.read_bytes())
         template.setdefault('terminal', {})['ssh_host'] = addresses.executor_execution_control
-        teep_enabled = os.environ.get('TEEP_ENABLED', 'true') == 'true'
         install_model = os.environ.get('TEEP_INSTALL_MODEL', '').strip()
         if not teep_enabled:
             del template['providers']['teep']
         else:
             template['providers']['teep']['base_url'] = teep_url
+            template['providers']['teep']['api_key'] = teep_api_key
             if install_model:
                 template['model'] = {'provider': 'custom:teep', 'default': install_model}
                 template['providers']['teep']['models'].setdefault(install_model, {})
@@ -96,11 +106,28 @@ def initialize(data_root, home, defaults, auth, username):
         raise SystemExit(f'Invalid Hermes config.yaml{location}. Repair it with hermes-config before starting.') from None
     if not isinstance(document, dict):
         raise SystemExit('Hermes config.yaml must be a mapping. Repair it with hermes-config before starting.')
+    teep_key_changed = False
     providers = document.get('providers')
     if isinstance(providers, dict) and isinstance(providers.get('teep'), dict):
-        saved_url = providers['teep'].get('base_url')
-        if _is_managed_address(saved_url, _MANAGED_TEEP_URL) and saved_url != teep_url:
-            providers['teep']['base_url'] = teep_url
+        teep = providers['teep']
+        saved_url = teep.get('base_url')
+        if _is_managed_address(saved_url, _MANAGED_TEEP_URL):
+            # Hermes can prefer an alias over base_url when selecting the endpoint.
+            aliases = teep.keys() & {'api', 'url', 'baseUrl'}
+            if any(teep[name] not in (saved_url, teep_url) for name in aliases):
+                if teep_enabled:
+                    raise SystemExit('Conflicting addresses in providers.teep. Keep only the intended '
+                                     'base_url and remove api, url, and baseUrl before running make up.')
+            else:
+                for name in aliases | {'base_url'}:
+                    teep[name] = teep_url
+                if teep_enabled:
+                    previous = teep.get('api_key')
+                    teep_key_changed = not isinstance(previous, str) or not hmac.compare_digest(
+                        previous.encode(), teep_api_key.encode())
+                    teep['api_key'] = teep_api_key
+    if teep_enabled:
+        write_teep_config(data_root / 'teep-auth', teep_api_key, hosts)
     terminal = document.get('terminal')
     if isinstance(terminal, dict):
         saved_host = terminal.get('ssh_host')
@@ -117,4 +144,9 @@ def initialize(data_root, home, defaults, auth, username):
         os.replace(temporary, config)
     finally:
         temporary.unlink(missing_ok=True)
+    if teep_key_changed:
+        print('The default profile now uses a different local Teep key. Update host clients. '
+              'If Hermes refuses to resume a Teep chat because the key changed, start a new chat with /new.')
+        if any(path.is_file() for path in home.glob('profiles/*/config.yaml')):
+            print('Check named profiles that use Teep. Update their API key from config/teep/api_key.')
     print("Provisioned SSH identities and authenticated Hermes configuration.")

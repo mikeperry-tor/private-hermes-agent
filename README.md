@@ -130,20 +130,25 @@ and log in as `admin` with the password in `config/webapp/password`.
 
 With Teep enabled and `TEEP_INSTALL_MODEL` blank, choose **I'll choose a
 provider later** if prompted in the WebApp. Open **Settings -> Model**, select
-**Teep**, choose a model, and apply the selection. In `make chat`, choose
-**Teep** and a model in the provider setup prompt.
+**Teep**, choose a model, and apply the selection.
 
-The browser's Code terminal and `!command` in `make chat` run in the same SSH
-executor as the agent. For an administration shell, set
-`WEBAPP_TERMINAL_ENVIRONMENT=agent`, run `make up`, then reload the browser and
-reopen `make chat`. See
-[terminal operation](docs/webapp.md#terminal-environment).
+When Teep is enabled, host OpenAI-compatible clients can also reach Teep at
+`http://127.0.0.1:8337/v1` (or the configured `TEEP_HOST_PORT`) using the
+generated Bearer API key in `config/teep/api_key` (`0600`). See
+[host loopback port publication](docs/configuration.md#host-loopback-port-publication)
+for details.
 
 If you prefer terminal use, open the terminal client with:
 
 ```sh
 make chat
 ```
+
+The browser's Code terminal and `!command` in `make chat` run in the same SSH
+executor as the agent. For an administration shell, set
+`WEBAPP_TERMINAL_ENVIRONMENT=agent`, run `make up`, then reload the browser and
+reopen `make chat`. See
+[terminal operation](docs/webapp.md#terminal-environment).
 
 ## Sharing directories with Private Hermes agents
 
@@ -388,6 +393,10 @@ Keep the same checkout, container engine, Compose project, and `data/` tree.
 Before you start, review the [Bot Desktop and scheduled script instructions](docs/updates-and-plugins.md#apply-stack-updates).
 If you use LAN grants or internal MCP servers, check the
 [reserved network addresses](docs/configuration.md#reserved-network-addresses).
+If you are upgrading from a version without a local Teep key, review
+[Teep key changes](docs/configuration.md#changing-the-local-teep-key)
+before starting. Host clients and named profiles may need the new key, and
+some Teep chats may require a new session.
 
 1. Stop the stack with `make down`.
 2. Run `make backup`. Skip this step only if your checkout lacks the command.

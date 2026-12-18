@@ -32,9 +32,12 @@ def initialize_setup(command, *, workspace_acls=False):
     if not identifier:
         raise RuntimeError('Setup container was not created')
     code = int(subprocess.check_output([*engine_command(), 'wait', identifier], cwd=ROOT, text=True).strip())
+    # Detached setup also prints notices on successful upgrades and key changes.
+    logs = subprocess.run([*command, 'logs', '--tail', '40', 'setup'], cwd=ROOT, check=False)
     if code:
-        subprocess.run([*command, 'logs', '--tail', '40', 'setup'], cwd=ROOT, check=False)
         raise RuntimeError(f'Offline setup failed (exit {code}); application startup was not attempted.')
+    if logs.returncode:
+        print('Could not read offline setup notices. Check the setup logs.', file=sys.stderr)
 
 
 def _require_config_dir(directory, *, create=False):

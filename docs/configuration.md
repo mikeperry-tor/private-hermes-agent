@@ -29,7 +29,7 @@ Compose passes each setting only to the services that need it:
 | Inference provider API keys | `teep` |
 | `TEEP_ENABLED` (default `true`) | Managed startup (includes or omits Teep) |
 | `TEEP_INSTALL_MODEL` | Offline `setup` when creating a fresh Hermes profile with Teep enabled |
-| `TEEP_HOST_PORT` | Compose loopback port publication for `teep` |
+| `TEEP_HOST_PORT` | Compose loopback port publication for `teep` and offline `setup` (`allowed_hosts`) |
 | `TEEP_SERVE_ARGS` | Compose command arguments for `teep serve` |
 | `HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS`, `HERMES_INTEGRATIONS_LAN_ENDPOINTS` (default `none`) | Direct IPv4 TCP socket grants for Hermes |
 | `COMPUTER_USE_ENABLED` | Executor image and seccomp selection, and Hermes desktop and browser tool policy |
@@ -74,7 +74,7 @@ Offline maintenance jobs use minimal mounts and have no network access (except
 
 | Job | Purpose and mounts |
 | --- | --- |
-| `setup` | Full stack provisioning. Shares `<COMPOSE_PROJECT_NAME>-agent:local` with read-only root, no network, and `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Mounts persistent directories, `hermes-data`, `x402_treazury-data`, and the five internal service named volumes (`ssh-agent`, `ssh-executor`, `x402_treazury-auth`, `tor-data`, and `tailscale-data`) for ownership, lock checks, and legacy bind migration, without running the wallet CLI. |
+| `setup` | Full stack provisioning. Shares `<COMPOSE_PROJECT_NAME>-agent:local` with read-only root, no network, and `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Mounts persistent directories, `./config/webapp`, `./config/teep`, `hermes-data`, `x402_treazury-data`, the five internal service named volumes (`ssh-agent`, `ssh-executor`, `x402_treazury-auth`, `tor-data`, and `tailscale-data`), and the derived `teep-auth` volume for ownership, lock checks, Teep runtime config rendering, and legacy bind migration, without running the wallet CLI. |
 | `hermes-config` | Runs the Hermes configuration CLI as UID/GID 10000 with only `hermes-data` mounted and no startup validation. Repairs incompatible settings without touching webapp credentials, executor paths, or wallet state. |
 | `setup-storage` | Prepares storage outside the executor workspace, runs named-volume filesystem lock probes, and provides the offline container helper (with `FSETID` alongside `CHOWN`, `FOWNER`, and `DAC_OVERRIDE`) used by `make backup` and `make restore`. |
 | `mcp-config` | Publishes the MCP bearer token and Hermes registrations using `hermes-data` and `x402_treazury-auth` (no webapp credentials, wallet, or host `data/` mounts). Disconnection runs as UID 10000 via `hermes-config` so missing auth paths never block removal. |
@@ -101,8 +101,9 @@ as root.
    key is pinned.
 3. Creates a missing Hermes `config.yaml` from
    `components/hermes/config.example.yaml` via atomic temporary-file write,
-   applying `TEEP_INSTALL_MODEL` when Teep is enabled. Existing operator files
-   are never replaced.
+   applying `TEEP_INSTALL_MODEL` when Teep is enabled. On subsequent runs,
+   setup updates the managed addresses and local Teep key in the default
+   profile while preserving the model selection.
 4. Installs WebApp authentication into `hermes-data` and clears managed research
    MCP registrations before the gateway starts. Treasury activation reconnects
    MCP only after authenticated endpoint readiness succeeds.
@@ -517,9 +518,33 @@ unsupported for normal operation.
 ### Host loopback port publication
 
 Teep publishes port 8337 on `127.0.0.1:${TEEP_HOST_PORT:-8337}`, so host
-OpenAI-compatible clients can use `http://127.0.0.1:8337/v1`. Changing
-`TEEP_HOST_PORT` changes only the host port (apply by recreating Teep).
+OpenAI-compatible clients can use `http://127.0.0.1:8337/v1` (or the configured
+`TEEP_HOST_PORT`) with `Authorization: Bearer <key>` using the API key in
+`config/teep/api_key` (`0600`). Changing `TEEP_HOST_PORT` updates the published
+host port and Teep's `Host` allowlist on the next `make up`.
 
+- **Local API key:** With Teep enabled, `make init` and `make up` generate a
+  random ASCII key in `config/teep/api_key` (`0600`) if missing and preserve an
+  existing key. If the permissions differ, initialization resets them to
+  `0600` and reports the change. Use a private regular file. Rotate the key if
+  another user may have read it. Offline `setup` writes the key into Teep's
+  private runtime configuration (`teep-auth/teep.toml`, mode `0600`, UID
+  `10002`) and into Hermes's managed `providers.teep.api_key` entry. Before
+  replacing the key, see [Changing the local Teep key](#changing-the-local-teep-key).
+- **Endpoint selection:** Setup updates the key only when the default profile's
+  `providers.teep.base_url` points to a stack Teep address. Hermes can prefer
+  `api` or `url` over `base_url`. If setup reports conflicting addresses,
+  keep the intended endpoint in `base_url`, remove the `api`, `url`, and
+  `baseUrl` aliases, and run `make up` again. Give other services separate
+  provider names and credentials. Overriding the URL for `custom:teep`,
+  including in a fallback, can send the local key to that service.
+- **Host header allowlist:** Offline `setup` configures Teep's `allowed_hosts`
+  to accept `127.0.0.1:8337` (the container health check),
+  `<prefix>.83.3:8337` (Hermes), and `127.0.0.1`, `localhost`, and
+  `host.docker.internal` at `TEEP_HOST_PORT` (plus bare hostnames if
+  `TEEP_HOST_PORT` is `80`). Requests with unlisted `Host` headers receive HTTP
+  `403 Forbidden`, and inference `POST` requests without the matching Bearer
+  key receive HTTP `401 Unauthorized`.
 - **Port collisions:** If port 8337 is busy, set `TEEP_HOST_PORT` (for example,
   `18337`) before starting. Preflight checks `TEEP_HOST_PORT`, `WEBAPP_BIND`,
   and `WEBAPP_PORT` before startup and identifies the conflicting service or
@@ -527,13 +552,44 @@ OpenAI-compatible clients can use `http://127.0.0.1:8337/v1`. Changing
 - **Isolation:** Hermes still connects internally to `<prefix>.83.3:8337`
   (default `10.203.83.3:8337`). The executor cannot reach Teep, and neither
   isolated namespace gains host access through this port publication.
-- **Local trust:** Any process on the host can call `127.0.0.1:${TEEP_HOST_PORT}`
-  using Teep's provider keys; the endpoint has no client login and is never
-  published through Funnel.
+- **Local trust:** Host processes that can read `config/teep/api_key` can call
+  `127.0.0.1:${TEEP_HOST_PORT}` using Teep's provider keys; metadata and health
+  routes (`/health`, `/v1/models`) stay readable on allowed hosts without the
+  key, and Teep is never published through Funnel.
 
 The stack requires Docker Engine 28+, which implements loopback-only port
 publishing as documented in
 [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/).
+
+### Changing the local Teep key
+
+Any change to the contents of `config/teep/api_key` can interrupt Teep chats.
+This includes the first upgrade from a version that used `api_key: unused`,
+manual rotation, and regeneration after deleting the file. Follow the
+[upgrade and backup procedure](../README.md#updates-and-backups) before
+upgrading. If you lose the file and want to keep the same key, restore it
+from a trusted backup before running `make init` or `make up`.
+
+To rotate the key, replace its contents with a non-empty string of printable
+ASCII characters without whitespace, keep mode `0600`, and run `make up`.
+Use a long random key. Hermes can ignore keys shorter than four characters
+or values it recognizes as placeholders, even if Teep accepts them.
+Avoid expressions such as `${HOME}` or `${env:NAME}` in custom keys. Hermes
+can expand them or include unresolved references in warnings, while Teep
+reads the literal text. Generated keys use only letters, digits, `-`, and
+`_`, so they cannot contain these expressions.
+
+Setup updates the managed provider in the default profile. When it changes
+that key, it also checks for named profile configuration files to tailor
+the startup notice. It leaves those files untouched.
+
+- Update host clients and any named profiles or manually configured providers
+  that use this Teep instance. Use the new local key, including in profiles
+  that still have `api_key: unused`.
+- If Hermes refuses to resume a chat because its saved Teep credential
+  changed, start a new chat with `/new`. Retrying the turn cannot update a
+  credential fixed at session creation. Chats that follow the profile's
+  current provider settings can use the updated key.
 
 ## Reserved network addresses
 
@@ -624,11 +680,12 @@ mcp_servers:
   transfers.
 - **Toggling Teep:** Keep `TEEP_ENABLED=true` to switch between Teep and a local
   provider at runtime. Setting `TEEP_ENABLED=false` skips Teep's image build,
-  container, uplink network, published port, and API key check; fresh profiles
-  start without a default provider. Existing profiles retain their saved model.
+  container, uplink network, published port, local key setup, and provider API
+  key check. Fresh profiles start without a default provider. Existing
+  profiles retain their saved model.
   To add Teep to a profile created with Teep off, re-enable Teep and add an
   OpenAI-compatible provider with base URL `http://<prefix>.83.3:8337/v1`
-  (default `http://10.203.83.3:8337/v1`).
+  (default `http://10.203.83.3:8337/v1`) and the key in `config/teep/api_key`.
 
 Apply changes to `TEEP_ENABLED` or either allowlist with `make down` followed by
 `make up`. Once the stack is running, local grants continue working during a Tor
@@ -870,8 +927,10 @@ identity, recover the correct one before restarting.
   `setup-storage` mount the whole `data/` parent; runtime containers mount only
   their own directories or named volumes. The executor never mounts Hermes
   state, wallet files, the MCP token, or the agent SSH key.
-- The Tor SOCKS Unix socket directory is a runtime IPC named volume and does not
-  need backup. `/tmp` is ephemeral; `/workspace` is durable.
+- The Tor SOCKS Unix socket directory (`tor-x402_treazury`) and Teep's derived
+  runtime config volume (`teep-auth`, regenerated on `make up` from
+  `config/teep/api_key` and `TEEP_HOST_PORT`) do not need backup. `/tmp` is
+  ephemeral; `/workspace` is durable.
 - `.env`, `config/`, and `data/` are Git-ignored and excluded from container
   build contexts (builds receive only `components/`).
 
@@ -932,7 +991,7 @@ make backup BACKUP_FILE=/path/to/private-hermes-backup.tar.gz
 `0600` timestamped archive (`backups/<COMPOSE_PROJECT_NAME>-<UTC>.tar.gz`)
 containing:
 
-1. Root `.env` and `config/` (including `config/webapp/` and
+1. Root `.env` and `config/` (including `config/webapp/`, `config/teep/`, and
    `config/x402_treazury/`).
 2. The `data/executor/home/` and `data/executor/workspace/` directories (with
    numeric ownership and Linux POSIX ACLs preserved).
@@ -999,8 +1058,9 @@ includes that key).
   volumes (`<COMPOSE_PROJECT_NAME>_<volume>`); changing `COMPOSE_PROJECT_NAME`
   on an initialized instance detaches it from its existing volumes and creates a
   separate volume set.
-- **Runtime files:** `make backup` excludes the Tor socket volume and the
-  project lock file (`.operation.lock`).
+- **Runtime files:** `make backup` excludes the Tor socket volume
+  (`tor-x402_treazury`), the derived `teep-auth` volume, and the project lock
+  file (`.operation.lock`).
 - **Onion identity recovery:** Restore `onion-service/` in the `tor-data` named
   volume with UID 101 / GID 102 and its private permissions. After `make down`,
   `make onion-address` can rebuild a missing `hostname` and public key from an
@@ -1441,11 +1501,13 @@ Private Hermes applies these deployment rules and limits across named profiles:
   variables. A named profile cannot override `terminal.backend` back to
   `local`.
 - **Default-profile-only provisioning:** Offline setup writes and updates
-  `providers.teep.base_url` (`http://<NETWORK_PREFIX>.83.3:8337/v1`) only in
-  the default profile (`/opt/data/config.yaml`). Copy the `providers.teep`
-  block into a named profile's `config.yaml` if it was not inherited at
-  creation time and the profile uses Teep, and update that address manually if
-  you later change `NETWORK_PREFIX`.
+  `providers.teep.base_url` (`http://<NETWORK_PREFIX>.83.3:8337/v1`) and
+  `providers.teep.api_key` (from `config/teep/api_key`) only in the default
+  profile (`/opt/data/config.yaml`). Copy the `providers.teep` block into a
+  named profile's `config.yaml` if it was not inherited at creation time and
+  the profile uses Teep. Update the address manually if you change
+  `NETWORK_PREFIX`. See [Changing the local Teep key](#changing-the-local-teep-key)
+  for upgrades and rotation.
 - **`x402_treazury` stays on the default profile:** Offline setup writes
   `x402_treazury` MCP server entries and `X402_TREAZURY_MCP_TOKEN` only to the
   default profile. Creating a named profile without `--clone` omits the

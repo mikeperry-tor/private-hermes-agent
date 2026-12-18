@@ -7,11 +7,18 @@ services:
         bind: {create_host_path: false}
   setup:
     environment:
+      TEEP_ENABLED: "true"
+      TEEP_HOST_PORT: ${TEEP_HOST_PORT:-8337}
       TEEP_INSTALL_MODEL: ""
     volumes:
       - type: bind
         source: ./tests/fixtures/webapp
         target: /run/webapp
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${TEST_DATA_DIR:?disposable test data required}/config/teep
+        target: /run/teep
         read_only: true
         bind: {create_host_path: false}
       - type: bind
@@ -43,10 +50,10 @@ services:
         bind: {create_host_path: false}
   teep:
     command: [serve]
-    # Publish only on loopback, using a disposable port rather than the
+    # Publish only on loopback, using the disposable test port rather than the
     # operator's configured inference port.
     ports: !override
-      - "127.0.0.1::8337"
+      - "127.0.0.1:${TEEP_HOST_PORT:-8337}:8337"
     environment:
       VENICE_API_KEY: integration-placeholder-not-a-real-key
       NEARAI_API_KEY: ""

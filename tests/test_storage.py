@@ -248,7 +248,7 @@ class PersistentStorageTests(unittest.TestCase):
         self.assertEqual(
             set(config['volumes']),
             {'tor-x402_treazury', 'hermes-data', 'x402_treazury-data',
-             'ssh-agent', 'ssh-executor', 'x402_treazury-auth', 'tor-data', 'tailscale-data'},
+             'ssh-agent', 'ssh-executor', 'x402_treazury-auth', 'teep-auth', 'tor-data', 'tailscale-data'},
         )
         # Verify least-privilege volume mounts on mcp-config, hermes, executor, tor, onion-*, tailscale.
         mcp_volumes = {m['source'] for m in config['services']['mcp-config']['volumes'] if m['type'] == 'volume'}
@@ -272,6 +272,14 @@ class PersistentStorageTests(unittest.TestCase):
         self.assertEqual(
             {(m['source'], bool(m.get('read_only'))) for m in config['services']['x402_treazury']['volumes'] if m['type'] == 'volume'},
             {('tor-x402_treazury', True), ('x402_treazury-auth', True), ('x402_treazury-data', False)},
+        )
+        self.assertEqual(
+            {(m['source'], bool(m.get('read_only'))) for m in config['services']['teep']['volumes'] if m['type'] == 'volume'},
+            {('teep-auth', True)},
+        )
+        self.assertNotIn(
+            'teep-auth',
+            {m['source'] for m in config['services']['setup-storage']['volumes'] if m['type'] == 'volume'},
         )
         self.assertEqual(
             {m['source'] for m in config['services']['tailscale']['volumes'] if m['type'] == 'volume'},

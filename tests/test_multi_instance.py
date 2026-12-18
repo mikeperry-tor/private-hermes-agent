@@ -554,6 +554,9 @@ class RuntimeConfigAndProvisioningTests(unittest.TestCase):
                 'secret': 'a' * 64,
             }))
             defaults = root / 'config.example.json'
+            teep_key = root / 'api_key'
+            teep_key.write_text('local-test-key\n')
+            teep_key.chmod(0o600)
             defaults.write_text(json.dumps({
                 'providers': {'teep': {'name': 'Teep', 'base_url': 'http://10.203.83.3:8337/v1', 'models': {}}},
                 'terminal': {'backend': 'ssh', 'ssh_host': '10.203.82.3', 'ssh_port': 2222},
@@ -568,7 +571,7 @@ class RuntimeConfigAndProvisioningTests(unittest.TestCase):
                     patch.object(bootstrap.os, 'chown'), \
                     patch.object(os, 'fchown'):
                 with patch.dict(os.environ, {'NETWORK_PREFIX': '10.205', 'TEEP_ENABLED': 'true', 'TEEP_INSTALL_MODEL': ''}):
-                    bootstrap.initialize(data_root, home, defaults, auth_path, 'admin')
+                    bootstrap.initialize(data_root, home, defaults, auth_path, 'admin', teep_key)
                 known = (data_root / 'ssh/agent/known_hosts').read_text()
                 self.assertTrue(known.startswith('[10.205.82.3]:2222 '))
                 config_text = (home / 'config.yaml').read_text()
@@ -577,9 +580,29 @@ class RuntimeConfigAndProvisioningTests(unittest.TestCase):
                 self.assertIn('10.205.85.3', config_text)
 
                 # Changing NETWORK_PREFIX updates managed Teep URL, ssh_host, and trusted_proxies.
+                config = home / 'config.yaml'
+                saved = json.loads(config_text)
+                provider = saved['providers']['teep']
+                for alias in ('api', 'url', 'baseUrl'):
+                    with self.subTest(alias=alias), patch.dict(os.environ, TEEP_ENABLED='true',
+                                                              NETWORK_PREFIX='10.206'):
+                        provider[alias] = 'https://other.example/v1'
+                        provider['api_key'] = 'other-credential'
+                        config.write_text(json.dumps(saved))
+                        with self.assertRaisesRegex(SystemExit, 'providers.teep') as error:
+                            bootstrap.initialize(data_root, home, defaults, auth_path, 'admin', teep_key)
+                        self.assertNotIn('other-credential', str(error.exception))
+                        self.assertEqual(json.loads(config.read_text()), saved)
+                        del provider[alias]
+                provider['url'] = provider['base_url']
+                provider['api_key'] = 'unused'
+                config.write_text(json.dumps(saved))
                 with patch.dict(os.environ, {'NETWORK_PREFIX': '10.206', 'TEEP_ENABLED': 'true', 'TEEP_INSTALL_MODEL': ''}):
-                    bootstrap.initialize(data_root, home, defaults, auth_path, 'admin')
+                    bootstrap.initialize(data_root, home, defaults, auth_path, 'admin', teep_key)
                 updated_text = (home / 'config.yaml').read_text()
+                updated = json.loads(updated_text)['providers']['teep']
+                self.assertEqual(updated['url'], updated['base_url'])
+                self.assertEqual(updated['api_key'], 'local-test-key')
                 self.assertIn('http://10.206.83.3:8337/v1', updated_text)
                 self.assertIn('10.206.82.3', updated_text)
                 self.assertIn('10.206.85.3', updated_text)
@@ -588,10 +611,11 @@ class RuntimeConfigAndProvisioningTests(unittest.TestCase):
                 # Operator-customized base_url and ssh_host (including non-RFC1918 and GRE 10.204) are preserved.
                 custom_text = updated_text.replace('http://10.206.83.3:8337/v1', 'http://203.0.83.3:8337/v1')
                 custom_text = custom_text.replace('10.206.82.3', '203.0.82.3')
-                (home / 'config.yaml').write_text(custom_text)
+                (home / 'config.yaml').write_text(custom_text.replace('local-test-key', 'operator-key'))
                 with patch.dict(os.environ, {'NETWORK_PREFIX': '10.207', 'TEEP_ENABLED': 'true', 'TEEP_INSTALL_MODEL': ''}):
-                    bootstrap.initialize(data_root, home, defaults, auth_path, 'admin')
+                    bootstrap.initialize(data_root, home, defaults, auth_path, 'admin', teep_key)
                 preserved_text = (home / 'config.yaml').read_text()
+                self.assertEqual(json.loads(preserved_text)['providers']['teep']['api_key'], 'operator-key')
                 self.assertIn('http://203.0.83.3:8337/v1', preserved_text)
                 self.assertIn('203.0.82.3', preserved_text)
                 self.assertIn('10.207.85.3', preserved_text)

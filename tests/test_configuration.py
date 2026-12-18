@@ -1,11 +1,15 @@
 """Verify operator config preservation and Compose credential separation."""
 import importlib.util
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from deployment import compose_base  # noqa: E402
@@ -136,6 +140,40 @@ class OperatorConfigurationTests(unittest.TestCase):
                                          n=int(n), r=int(r), p=int(p), dklen=32)
             self.assertEqual(calculated, base64.b64decode(digest))
 
+    def test_host_preparation_and_disabled_init_skip_the_teep_key(self):
+        import deployment
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.seed(root)
+            key = root / 'config/teep/api_key'
+            with patch.object(deployment, 'settings') as settings, patch.object(deployment, 'render'):
+                config = SimpleNamespace(teep=False, onion=False)
+                settings.return_value = (config, [])
+                with patch.object(sys, 'argv', ['init-config.py']):
+                    init_config.main(root)
+                    self.assertTrue(key.parent.is_dir())
+                    self.assertFalse(key.exists())
+                    key.write_bytes(b'')
+                    key.chmod(0o600)
+                    init_config.main(root)
+                with patch.object(sys, 'argv', ['init-config.py', '--host-only']):
+                    init_config.main(root)
+                self.assertEqual(key.read_bytes(), b'')
+                config.teep = True
+                with patch.object(sys, 'argv', ['init-config.py']):
+                    with self.assertRaisesRegex(ValueError, 'must not be empty'):
+                        init_config.main(root)
+                    key.unlink()
+                    output = io.StringIO()
+                    with redirect_stdout(output):
+                        init_config.main(root)
+                    self.assertTrue(key.read_bytes().strip())
+                    lines = output.getvalue().splitlines()
+                    self.assertLess(
+                        lines.index('Webapp password: config/webapp/password (0600); credentials were not printed.'),
+                        lines.index('Teep API key: config/teep/api_key (0600); credentials were not printed.'),
+                    )
+
     def test_wallet_initialization_ignores_invalid_webapp_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -147,6 +185,7 @@ class OperatorConfigurationTests(unittest.TestCase):
             self.assertEqual(auth.read_text(), 'invalid webapp auth')
             self.assertFalse((auth.parent / 'password').exists())
             self.assertFalse((auth.parent / 'proxy.cfg').exists())
+            self.assertFalse((root / 'config/teep/api_key').exists())
 
     def test_compose_passes_credentials_only_to_their_intended_services(self):
         provider_keys = ('VENICE_API_KEY', 'NEARAI_API_KEY', 'CHUTES_API_KEY',
@@ -161,8 +200,10 @@ class OperatorConfigurationTests(unittest.TestCase):
         services = json.loads(result.stdout)['services']
         self.assertEqual(services['teep']['command'], ['serve', '--log-level', 'debug'])
         self.assertEqual(services['teep']['environment']['TEEP_LISTEN_ADDR'], '0.0.0.0:8337')
+        self.assertEqual(services['teep']['environment']['TEEP_CONFIG'], '/run/teep-auth/teep.toml')
         self.assertEqual(services['setup']['environment']['TEEP_INSTALL_MODEL'],
                          environment['TEEP_INSTALL_MODEL'])
+        self.assertEqual(services['setup']['environment']['TEEP_HOST_PORT'], '18337')
         for name, service in services.items():
             if name != 'setup':
                 self.assertNotIn('TEEP_INSTALL_MODEL', service.get('environment', {}), name)
@@ -183,6 +224,10 @@ class OperatorConfigurationTests(unittest.TestCase):
                            if any(mount.get('target') == '/run/webapp'
                                   for mount in service.get('volumes', []))]
         self.assertEqual(auth_recipients, ['setup'])
+        teep_key_recipients = [name for name, service in services.items()
+                               if any(mount.get('target') == '/run/teep'
+                                      for mount in service.get('volumes', []))]
+        self.assertEqual(teep_key_recipients, ['setup'])
         self.assertTrue({'storage-init', 'bootstrap', 'configure', 'x402_treazury-config'}.isdisjoint(services))
         self.assertEqual(services['setup']['build'], services['hermes']['build'])
         self.assertEqual(services['setup']['network_mode'], 'none')

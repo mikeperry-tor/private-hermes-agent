@@ -12,12 +12,15 @@ from contextlib import contextmanager
 from pathlib import Path
 import secrets
 import shutil
+import socket
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'components/provisioning'))
 from storage import initialize as initialize_storage
+from teep_auth import initialize_api_key, read_api_key
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from provisioning import initialize_setup, ensure_research_config_dir
@@ -98,7 +101,7 @@ def require_empty_project(project):
     volumes = subprocess.check_output([*engine_command(), 'volume', 'ls', '-q'], text=True)
     containers = subprocess.check_output(
         [*engine_command(), 'ps', '-aq', '--filter', f'label=com.docker.compose.project={project}'], text=True)
-    targets = {f'{project}_{name}' for name in (*VOLUMES, 'tor-x402_treazury')}
+    targets = {f'{project}_{name}' for name in (*VOLUMES, 'tor-x402_treazury', 'teep-auth')}
     if containers.strip() or targets.intersection(volumes.splitlines()):
         raise RuntimeError(f'Refusing to reuse test project {project!r} with existing containers or volumes.')
 
@@ -112,6 +115,7 @@ def storage_fixture(root=None, *, project=None):
         root = Path(root)
         root.mkdir(parents=True)
     initialize_storage(root)
+    initialize_api_key(root)
     allowlist = root / 'mcp-allowlist.json'
     allowlist.write_text(json.dumps([
         {'ip': f'{NETWORK_PREFIX}.84.10', 'port': 8000},
@@ -125,9 +129,13 @@ def storage_fixture(root=None, *, project=None):
     marker = secrets.token_hex(16)
     (root / '.test-storage').write_text(marker)
     previous = os.environ.get('TEST_DATA_DIR')
+    previous_teep_port = os.environ.get('TEEP_HOST_PORT')
     os.environ['TEST_DATA_DIR'] = str(root)
     retain = False
     try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(('127.0.0.1', 0))
+            os.environ['TEEP_HOST_PORT'] = str(probe.getsockname()[1])
         ensure_research_config_dir(root)
         yield root
     except BaseException:
@@ -144,6 +152,10 @@ def storage_fixture(root=None, *, project=None):
                 os.environ.pop('TEST_DATA_DIR', None)
             else:
                 os.environ['TEST_DATA_DIR'] = previous
+            if previous_teep_port is None:
+                os.environ.pop('TEEP_HOST_PORT', None)
+            else:
+                os.environ['TEEP_HOST_PORT'] = previous_teep_port
 
 
 # Podman counterparts of the Docker host and VM addresses: pasta's address for the
@@ -266,6 +278,57 @@ def run_suite():
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(f'http://{published}/health', timeout=5) as response:
             assert json.load(response)['status'] == 'ok'
+        for allowed_host in (f'localhost:{host_port}', f'host.docker.internal:{host_port}'):
+            req = urllib.request.Request(f'http://{published}/health', headers={'Host': allowed_host})
+            with opener.open(req, timeout=5) as response:
+                assert json.load(response)['status'] == 'ok', allowed_host
+        try:
+            opener.open(urllib.request.Request(
+                f'http://{published}/health', headers={'Host': f'evil.example:{host_port}'}), timeout=5)
+        except urllib.error.HTTPError as error:
+            assert error.code == 403, error.code
+        else:
+            raise AssertionError('Teep accepted a disallowed Host header')
+        teep_key = read_api_key(Path(os.environ['TEST_DATA_DIR']) / 'config/teep/api_key')
+        # Resolve the named provider inside Hermes, including profile expansion
+        # and credential selection. An empty body fails before paid inference.
+        python('hermes', f"""
+import http.client
+from hermes_cli.runtime_provider import resolve_runtime_provider
+provider = resolve_runtime_provider(requested='custom:teep')
+assert provider['base_url'] == 'http://{NETWORK_PREFIX}.83.3:8337/v1'
+connection = http.client.HTTPConnection('{NETWORK_PREFIX}.83.3', 8337, timeout=5)
+connection.request('POST', '/v1/chat/completions', body=b'{{}}', headers={{
+    'Content-Type': 'application/json', 'Authorization': 'Bearer ' + provider['api_key']}})
+response = connection.getresponse()
+assert response.status == 400, response.status
+connection.close()
+""")
+        for auth_header in (None, 'Bearer wrong-key'):
+            headers = {'Content-Type': 'application/json'}
+            if auth_header is not None:
+                headers['Authorization'] = auth_header
+            try:
+                opener.open(urllib.request.Request(
+                    f'http://{published}/v1/chat/completions', data=b'{}', headers=headers), timeout=5)
+            except urllib.error.HTTPError as error:
+                assert error.code == 401, (auth_header, error.code)
+                assert error.headers.get('WWW-Authenticate') == 'Bearer', error.headers
+            else:
+                raise AssertionError(('Teep accepted unauthenticated inference request', auth_header))
+        try:
+            opener.open(urllib.request.Request(
+                f'http://{published}/v1/chat/completions', data=b'{}',
+                headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {teep_key}'}), timeout=5)
+        except urllib.error.HTTPError as error:
+            assert error.code == 400, error.code
+        else:
+            raise AssertionError('Expected 400 on empty inference payload after passing auth')
+        teep_logs = compose('logs', 'teep').stdout
+        assert 'insecure permissions' not in teep_logs, teep_logs
+        assert 'listen address is not loopback' not in teep_logs, teep_logs
+        assert 'no local access controls' not in teep_logs, teep_logs
+        print('PASS: teep enforces allowed_hosts and Bearer api_key from config/teep/api_key', flush=True)
         # Publishing must not create a new host/VM route for either isolated
         # namespace, or make the executor able to use inference indirectly.
         for service in ('hermes', 'executor', 'sidecar-fixture'):

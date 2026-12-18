@@ -72,6 +72,7 @@ services:
       WEBAPP_USERNAME: ${WEBAPP_USERNAME:-admin}
       TEEP_INSTALL_MODEL: ${TEEP_INSTALL_MODEL:-}
       TEEP_ENABLED: ${TEEP_ENABLED-true}
+      TEEP_HOST_PORT: ${PRIVATE_HERMES_TEEP_PORT_OVERRIDE:-${TEEP_HOST_PORT:-8337}}
       WEBAPP_EXTERNAL_CONTENT: ${WEBAPP_EXTERNAL_CONTENT-tor_proxied}
       PRIVATE_HERMES_WORKSPACE_ACLS: ${PRIVATE_HERMES_WORKSPACE_ACLS:-0}
       HERMES_HOME: /opt/data
@@ -83,6 +84,7 @@ services:
       - ssh-agent:/var/lib/private-hermes/ssh/agent
       - ssh-executor:/var/lib/private-hermes/ssh/executor
       - x402_treazury-auth:/var/lib/private-hermes/x402_treazury-auth
+      - teep-auth:/var/lib/private-hermes/teep-auth
       - tor-data:/var/lib/private-hermes/tor
       - tailscale-data:/var/lib/private-hermes/tailscale
       # Only the trusted, networkless setup service sees the parent.
@@ -98,6 +100,11 @@ services:
       - type: bind
         source: ./config/webapp
         target: /run/webapp
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./config/teep
+        target: /run/teep
         read_only: true
         bind: {create_host_path: false}
 
@@ -315,10 +322,13 @@ services:
     build:
       context: .
       dockerfile: components/teep/Dockerfile
+    depends_on:
+      setup: {condition: service_completed_successfully}
     ports:
       - "127.0.0.1:${PRIVATE_HERMES_TEEP_PORT_OVERRIDE:-${TEEP_HOST_PORT:-8337}}:8337"
     environment:
       TEEP_LISTEN_ADDR: 0.0.0.0:8337
+      TEEP_CONFIG: /run/teep-auth/teep.toml
       VENICE_API_KEY: ${VENICE_API_KEY:-}
       NEARAI_API_KEY: ${NEARAI_API_KEY:-}
       CHUTES_API_KEY: ${CHUTES_API_KEY:-}
@@ -342,6 +352,8 @@ services:
     security_opt: [no-new-privileges:true]
     read_only: true
     tmpfs: [/tmp:mode=1777]
+    volumes:
+      - teep-auth:/run/teep-auth:ro
     restart: unless-stopped
 
   x402_treazury:
@@ -611,6 +623,7 @@ volumes:
   ssh-agent: {}
   ssh-executor: {}
   x402_treazury-auth: {}
+  teep-auth: {}
   tor-data: {}
   tailscale-data: {}
   tor-x402_treazury: {}

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Live end-to-end backup and restore qualification in an isolated checkout."""
+import hmac
 import json
 import os
 from pathlib import Path
@@ -69,6 +70,8 @@ def main():
         acls = shared_permissions.enabled()
         try:
             _run_checkout(source_checkout, [sys.executable, 'scripts/init-config.py', '--host-only'], env=env)
+            smoke.initialize_api_key(source_checkout)
+            teep_key = (source_checkout / 'config/teep/api_key').read_bytes()
             # Run offline setup and seed representative state across all 7 named
             # volumes and executor bind directories.
             compose = [
@@ -183,6 +186,9 @@ if {acls!r}:
             )
             assert f'COMPOSE_PROJECT_NAME={PROJECT}' in (fresh_checkout / '.env').read_text()
             assert (fresh_checkout / 'config/webapp/auth.json').is_file()
+            restored_key = fresh_checkout / 'config/teep/api_key'
+            assert stat.S_IMODE(restored_key.lstat().st_mode) == 0o600
+            assert hmac.compare_digest(restored_key.read_bytes(), teep_key)
 
             verify_script = f"""
 import hashlib, os, sqlite3, stat

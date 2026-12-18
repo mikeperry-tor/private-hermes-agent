@@ -41,7 +41,8 @@ def main():
             host_workspace=os.environ.get('PRIVATE_HERMES_WORKSPACE_ACLS') == '1')
     if args.action == 'init':
         initialize(INTERNAL, HERMES, COMPONENTS / 'hermes/config.example.yaml',
-                   Path('/run/webapp/auth.json'), os.environ['WEBAPP_USERNAME'])
+                   Path('/run/webapp/auth.json'), os.environ['WEBAPP_USERNAME'],
+                   teep_key_path=Path('/run/teep/api_key'))
         configure('disconnect', HERMES, INTERNAL / 'x402_treazury-auth')
         print('Offline setup complete; wallet creation and preparation remain explicit.')
 

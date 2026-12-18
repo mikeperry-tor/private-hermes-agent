@@ -145,8 +145,8 @@ class OnionTests(unittest.TestCase):
         init_config = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(init_config)
         host = 'b' * 56 + '.onion'
-        enabled_cfg = Settings.read(values(onion_enabled='true'))
-        disabled_cfg = Settings.read(values(onion_enabled='false'))
+        enabled_cfg = Settings.read(values(onion_enabled='true', teep_enabled='false'))
+        disabled_cfg = Settings.read(values(onion_enabled='false', teep_enabled='false'))
 
         # Enabled: calls ensure_address(build_missing=True), passes onion_host to render, prints URL.
         stdout = io.StringIO()

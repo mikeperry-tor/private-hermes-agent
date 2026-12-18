@@ -340,11 +340,14 @@ on a non-isolated network.
   verification in `components/hermes/`. Runtime and offline maintenance share
   this image; see
   [derived Hermes build and patch maintenance](updates-and-plugins.md#derived-hermes-build-and-patch-maintenance).
-- **Teep:** built from commit `daac6ae1dcb2008a8d9bf0451602ae02c6c8e4a0` with
+- **Teep:** built from commit `a823382317003f483fa2c80fb65715e4bbf83bbc` with
   Go 1.26. It runs as UID 10002 with a read-only root filesystem (except
-  temporary files) and without `--offline`, `--force`, or debug tags. Upstream's
-  default attestation policy (including its allowed failures) is preserved. A
-  passing health check does not prove attestation succeeded.
+  temporary files) and without `--offline`, `--force`, or debug tags. Offline
+  `setup` renders `teep-auth/teep.toml` (`0600`, UID `10002`) from
+  `config/teep/api_key` and `TEEP_HOST_PORT` so Teep enforces Bearer API key
+  authentication on inference routes and an exact `Host` allowlist across all
+  routes. Upstream's default attestation policy (including its allowed failures)
+  is preserved. A passing health check does not prove attestation succeeded.
 - **Executor:** a lean Alpine image by default, or a pinned Debian desktop image
   when `COMPUTER_USE_ENABLED=true`. Both include Python, Node, Git, SSH, and
   `curl`, with a read-only root filesystem and writable `/home/runner` and

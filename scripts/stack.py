@@ -13,6 +13,10 @@ from deployment import (ROOT, check_bind_sources, check_engine, compose, compose
                         subprocess_exit)
 from addressing import DEFAULT_NETWORK_PREFIX, validate_network_prefix
 from auth import validate
+sys.path.insert(0, str(ROOT / 'components/provisioning'))
+# Keep the host shared_permissions helper ahead of the container script.
+sys.path.insert(0, str(ROOT / 'scripts'))
+from teep_auth import initialize_api_key
 from x402_treazury import Controller, operation_lock
 from provisioning import initialize_setup, ensure_research_config_dir
 import shared_permissions
@@ -47,7 +51,8 @@ def require_inference_key(command):
     # Teep exits at once without a provider key. Rootless Podman restarts it
     # without backoff and `up --wait` would wait without end, so stop here.
     environment = json.loads(capture(command + ['config', '--format', 'json']))['services']['teep']['environment']
-    if not any(value for name, value in environment.items() if name.endswith('_API_KEY')):
+    if not any(value for name, value in environment.items()
+               if name.endswith('_API_KEY') and name != 'TEEP_API_KEY'):
         raise RuntimeError('Set at least one inference provider API key in .env, for example NEARAI_API_KEY. '
                            'Teep does not start without one.')
 
@@ -242,9 +247,9 @@ def start_stack(config, prefix, command, mounts, original_sources):
     inference = ['teep'] if config.teep else []
     funnel = ['tailscale'] if config.funnel else []
     network_endpoints = ['agent-net', 'executor-net', 'sidecar-egress-net']
-    infrastructure = ['tor', *network_endpoints, 'executor', *inference]
+    infrastructure = ['tor', *network_endpoints, 'executor']
     application = ['webapp-proxy', 'hermes']
-    selected = [*infrastructure, *application, *funnel]
+    selected = [*infrastructure, *inference, *application, *funnel]
     run_preflight([*prefix, sys.executable, 'scripts/preflight.py', *(['--funnel'] if funnel else []),
                    '--services', *selected])
     path = ROOT / 'config/webapp/auth.json'
@@ -252,6 +257,8 @@ def start_stack(config, prefix, command, mounts, original_sources):
         raise RuntimeError('Run make init before starting the stack.')
     validate(json.loads(path.read_text()))
     if inference:
+        if initialize_api_key(ROOT):
+            print('Created config/teep/api_key with mode 0600.')
         require_inference_key(command)
     # Build shared images before setup consumes them or services are changed.
     # Include treasury even before preparation: startup inspection and opt-in
@@ -280,6 +287,10 @@ def start_stack(config, prefix, command, mounts, original_sources):
             raise ValueError(f'{SETTING} source changed before creation.')
     prepare_launch(command, model)
     run(command + ['up', '-d', '--wait', '--no-deps', *infrastructure])
+    if inference:
+        # Force-recreate Teep so changes to config/teep/api_key or TEEP_HOST_PORT
+        # written into teep-auth/teep.toml by setup always take effect.
+        run(command + ['up', '-d', '--wait', '--no-deps', '--force-recreate', *inference])
     executor = running_service(command, 'executor')
     attached = attached_project_mounts(executor)
     if attached != {str(target): str(source) for target, source in mounts.items()}:

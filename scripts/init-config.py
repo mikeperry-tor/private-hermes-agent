@@ -10,6 +10,7 @@ from auth import initialize_credentials
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'components/provisioning'))
 from storage import initialize as initialize_storage
 from private_files import publish_default
+from teep_auth import initialize_api_key
 from provisioning import ensure_research_config_dir
 
 
@@ -30,6 +31,8 @@ def initialize(root, wallet_only=False):
     if not wallet_only:
         initialize_storage(root / 'data', host_workspace=sys.platform == 'linux')
         initialize_credentials(root)
+        # Offline setup mounts this directory even for local-only deployments.
+        (root / 'config/teep').mkdir(parents=True, exist_ok=True)
 
 
 def main(root=None):
@@ -37,11 +40,16 @@ def main(root=None):
     parser.add_argument('--wallet', action='store_true', help='Prepare new-wallet Tor/network inputs without unrelated host paths')
     parser.add_argument('--host-only', action='store_true', help='Prepare host files without rendering ingress configuration')
     args = parser.parse_args()
-    initialize(Path(__file__).resolve().parents[1] if root is None else Path(root), wallet_only=args.wallet)
+    root = Path(__file__).resolve().parents[1] if root is None else Path(root)
+    initialize(root, wallet_only=args.wallet)
     onion_host = None
+    teep_key_initialized = False
     if not args.wallet and not args.host_only:
         from deployment import render, settings
         config, _ = settings(allow_unused_teep=True)
+        if config.teep:
+            initialize_api_key(root)
+            teep_key_initialized = True
         if config.onion:
             from onion_address import ensure_address
             onion_host = ensure_address(build_missing=True)
@@ -49,6 +57,8 @@ def main(root=None):
     print('Initialized local configuration; existing settings and application volumes preserved.')
     if not args.wallet:
         print('Webapp password: config/webapp/password (0600); credentials were not printed.')
+    if teep_key_initialized:
+        print('Teep API key: config/teep/api_key (0600); credentials were not printed.')
     if onion_host:
         print('Onion address: http://' + onion_host)
 

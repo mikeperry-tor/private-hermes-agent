@@ -121,6 +121,12 @@ class SelectorTests(unittest.TestCase):
 
 
 class EngineCommandTests(unittest.TestCase):
+    def test_stack_can_prepare_workspace_permissions_in_a_fresh_process(self):
+        # Other tests may already have cached the host helper in sys.modules.
+        subprocess.run([sys.executable, '-E', '-c',
+                        'import stack; from shared_permissions import enabled, prepare'],
+                       cwd=ROOT / 'scripts', check=True)
+
     def test_renderer_build_and_checks_use_the_selected_engine(self):
         spec = importlib.util.spec_from_file_location('renderer_qualification', ROOT / 'tests/hermes_ui.py')
         renderer = importlib.util.module_from_spec(spec)
@@ -417,6 +423,15 @@ class PassthroughTests(unittest.TestCase):
 
 
 class ComposeModelTests(unittest.TestCase):
+    def test_teep_fixture_always_provisions_its_published_port(self):
+        for overlay in ([], ['compose.podman.yaml']):
+            with self.subTest(overlay=overlay), patch.dict(os.environ, TEST_DATA_DIR='/tmp/hermes-model-data',
+                                                         TEEP_ENABLED='false', TEEP_HOST_PORT='18080'):
+                services = model('compose.yaml', 'tests/compose.yaml', *overlay)['services']
+                setup = services['setup']['environment']
+                self.assertEqual(setup['TEEP_ENABLED'], 'true')
+                self.assertEqual(setup['TEEP_HOST_PORT'], services['teep']['ports'][0]['published'])
+
     def test_native_webapp_fixture_preserves_production_hermes_privileges(self):
         environment = dict(TEST_DATA_DIR='/tmp/hermes-model-data',
                            WEBAPP_TEST_CONFIG='/tmp/hermes-model-auth',

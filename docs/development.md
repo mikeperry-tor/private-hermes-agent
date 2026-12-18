@@ -143,11 +143,16 @@ project. Inspect any retained project before removing its resources.
   (unfunded fixture wallet). Covers SSH terminal and Python execution, secret
   separation in the executor, Tor vs. Teep egress, blocked host, VM, RPC, and
   private targets, Streamable HTTP MCP with SSE, and Tor outage and recovery.
+  The fixture enables Teep on a disposable loopback port even when the
+  operator disables it. It checks the Host allowlist and Bearer authentication
+  from the host and verifies the credential Hermes resolves internally with
+  an empty request that cannot start inference.
   The suite verifies that internal TCP listeners accept permitted connections
   before checking which ports Hermes, the executor, and sidecars cannot reach.
 - **`make backup-test`:** Checks an offline restore into a fresh checkout with
   empty volumes, including interpreter symlinks and Linux access and default
-  ACLs on both executor directories.
+  ACLs on both executor directories. It checks the restored local Teep key
+  and its permissions before setup runs again.
 - **`python3 tests/backup_lifecycle.py prior.tar`:** Use
   `git archive 726d156 -o prior.tar` to supply the previous bind layout. The
   test starts that revision, upgrades the stopped checkout, and starts a fresh

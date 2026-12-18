@@ -420,6 +420,16 @@ class ProvisioningTests(unittest.TestCase):
                 provisioning.reset_research_config([], root)
             self.assertEqual(path.read_text(), 'cap = 2\n')
 
+    def test_successful_setup_shows_operator_notices(self):
+        with patch.object(provisioning, 'check_bind_sources'), \
+                patch.object(provisioning.subprocess, 'run') as run, \
+                patch.object(provisioning.subprocess, 'check_output', side_effect=['setup-id\n', '0\n']):
+            run.return_value.returncode = 0
+            provisioning.initialize_setup(['docker', 'compose'])
+        self.assertIn('logs', run.call_args.args[0])
+        self.assertIsNone(run.call_args.kwargs.get('stdout'))
+        self.assertFalse(run.call_args.kwargs.get('capture_output'))
+
     def test_failed_canonical_setup_reports_logs_and_exit_code(self):
         with patch.object(provisioning, 'check_bind_sources') as binds, patch.object(provisioning.subprocess, 'run') as run, \
                 patch.object(provisioning.subprocess, 'check_output', side_effect=['setup-id\n', '7\n']):

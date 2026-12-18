@@ -168,6 +168,7 @@ class ShutdownTests(unittest.TestCase):
             auth_path.parent.mkdir(parents=True)
             credentials = {'password_hash':hash_password('test-only-password'),'secret':'s'*64}
             auth_path.write_text(json.dumps(credentials))
+            teep_key_path = root / 'config/teep/api_key'
             # Ordering tests isolate host bind validation, covered separately in
             # test_bind_sources.py; a clean checkout has no operator state.
             with patch.object(sys,'argv',['stack.py','up']), patch.object(stack,'ROOT',root), patch.object(stack,'settings',return_value=(Settings.read(values()), [])) as settings, patch.object(stack,'render') as render, patch.object(stack,'stop_funnel') as disable, patch.object(stack,'run') as run, patch.object(stack,'Controller'), patch.object(stack,'initialize_setup') as provision, patch.object(stack, 'ensure_research_config_dir') as seed, patch.object(stack, 'require_inference_key') as key, patch.object(stack, 'prepare_launch'), patch.object(stack, 'check_engine'), patch.object(stack, 'check_bind_sources'), patch.object(sys.modules['deployment'], 'engine', return_value='docker'), patch.dict('os.environ'):
@@ -179,6 +180,7 @@ class ShutdownTests(unittest.TestCase):
                         patch.object(stack.shared_permissions, 'enabled', return_value=False):
                     stack.main()
                 commands = [call.args[0] for call in run.call_args_list]
+                self.assertTrue(teep_key_path.read_bytes().strip())
                 provision.assert_called_once()
                 build = next(c for c in commands if 'build' in c)
                 self.assertTrue({'hermes', 'tor', 'executor', 'teep', 'x402_treazury', 'webapp-proxy'} <= set(build))
@@ -190,6 +192,7 @@ class ShutdownTests(unittest.TestCase):
                 self.assertEqual(json.loads(run.call_args_list[gateway].kwargs['env'][stack.EXECUTOR_ROOTS]), ['/workspace'])
                 self.assertLess(events.index(['offline-setup']), events.index(commands[gateway]))
                 self.assertTrue(any('--force-recreate' in c and 'webapp-proxy' in c for c in commands))
+                self.assertTrue(any('--force-recreate' in c and '--wait' in c and c[-1] == 'teep' for c in commands))
                 warning_read = next(i for i, c in enumerate(commands) if c[-1] == '/tmp/local-grant-warnings')
                 ready = next(i for i, c in enumerate(commands) if '--wait' in c and 'tor' in c)
                 self.assertLess(ready, warning_read)
@@ -221,6 +224,7 @@ class ShutdownTests(unittest.TestCase):
                 key.reset_mock()
                 prefix = ['env', 'TEEP_HOST_PORT=8337', 'TEEP_SERVE_ARGS=']
                 settings.return_value = (Settings.read(values(teep_enabled='false')), prefix)
+                teep_key_path.write_bytes(b'')
                 with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}), \
                         patch.object(stack.shared_permissions, 'prepare'):
                     stack.main()
@@ -233,6 +237,7 @@ class ShutdownTests(unittest.TestCase):
                            if not service.startswith('--')}
                 self.assertEqual(checked, started)
                 key.assert_not_called()
+                self.assertEqual(teep_key_path.read_bytes(), b'')
 
     def test_funnel_startup_does_not_restart_setup_dependencies(self):
         sys.path.insert(0, str(ROOT / 'scripts'))
@@ -243,6 +248,10 @@ class ShutdownTests(unittest.TestCase):
             auth = root / 'config/webapp/auth.json'
             auth.parent.mkdir(parents=True)
             auth.write_text(json.dumps({'password_hash': hash_password('test-password'), 'secret': 's'*64}))
+            teep_key = root / 'config/teep/api_key'
+            teep_key.parent.mkdir(parents=True)
+            teep_key.write_text('test-only-teep-key\n')
+            teep_key.chmod(0o600)
             selected = Settings.read(values(funnel_enabled='true', funnel_host='node.example.ts.net'))
             with patch.object(sys, 'argv', ['stack.py', 'up']), patch.object(stack, 'ROOT', root), \
                     patch.object(stack, 'settings', return_value=(selected, [])), patch.object(stack, 'render'), \

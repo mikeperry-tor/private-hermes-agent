@@ -1,6 +1,8 @@
 """A failed disposable teardown cannot be reported as successful qualification."""
 from contextlib import redirect_stdout
 import io
+import os
+import socket
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -8,6 +10,15 @@ import smoke
 
 
 class FixtureCleanupTests(unittest.TestCase):
+    def test_fixture_uses_a_disposable_teep_port_and_restores_the_environment(self):
+        with socket.socket() as occupied, patch.object(smoke, 'require_empty_project'):
+            occupied.bind(('127.0.0.1', 0))
+            port = str(occupied.getsockname()[1])
+            with patch.dict(os.environ, TEEP_HOST_PORT=port):
+                with smoke.storage_fixture(project='project'):
+                    self.assertNotEqual(os.environ['TEEP_HOST_PORT'], port)
+                self.assertEqual(os.environ['TEEP_HOST_PORT'], port)
+
     def test_existing_project_is_refused_before_creating_or_cleaning_a_fixture(self):
         for volumes, containers in [('project_ssh-agent\n', ''), ('', 'existing\n')]:
             with self.subTest(volumes=volumes), \
