@@ -76,20 +76,41 @@ class LocalIntegrationPolicyTests(unittest.TestCase):
 
     def test_exact_host_ports_and_literal_lan_endpoints(self):
         self.assertEqual(policy.grants({}), ([], []))
+        self.assertEqual(policy.sidecar_grants({}), ([], []))
         self.assertEqual(policy.grants({
             'HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS': '11434, 443, 443',
             'HERMES_INTEGRATIONS_LAN_ENDPOINTS': '192.168.1.10:8000, 10.8.9.10:443',
         }), ([443, 11434], [('10.8.9.10', 443), ('192.168.1.10', 8000)]))
+        self.assertEqual(policy.sidecar_grants({
+            'SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS': '8081, 8337, 8081',
+            'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS': '192.168.1.20:8080, 10.8.9.20:443',
+        }), ([8081, 8337], [('10.8.9.20', 443), ('192.168.1.20', 8080)]))
 
     def test_invalid_and_reserved_targets_are_rejected(self):
         for value in ('', 'all', '0', '65536', '80-90', '80,', 'none,443'):
-            with self.subTest(value=value), self.assertRaises(ValueError):
+            with self.subTest(role='agent', value=value), self.assertRaises(ValueError):
                 policy.grants({'HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS': value})
+            with self.subTest(role='sidecar', value=value), self.assertRaises(ValueError):
+                policy.sidecar_grants({'SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS': value})
         for value in ('lan.example:80', '192.168.1.0/24:80', '169.254.169.254:80', '[::1]:80',
                       '100.64.0.1:80', '10.203.87.10:443', '10.203.89.2:80', '10.203.90.3:80',
                       '10.203.91.2:80', '10.203.92.2:80', '10.204.81.2:80', '10.204.82.2:80', '192.168.1.2:8000/udp'):
-            with self.subTest(value=value), self.assertRaises(ValueError):
+            with self.subTest(role='agent', value=value), self.assertRaises(ValueError):
                 policy.grants({'HERMES_INTEGRATIONS_LAN_ENDPOINTS': value})
+            with self.subTest(role='sidecar', value=value), self.assertRaises(ValueError):
+                policy.sidecar_grants({'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS': value})
+
+    def test_local_forwarding_binds_rules_to_the_selected_gre_interface(self):
+        raw, nat, forwarding = policy.local_forwarding(
+            '10.204.82.2', 'eth0',
+            [('198.18.255.254', '192.168.65.254', 8081)], '10.203.88.2',
+            iface='client-2',
+        )
+        self.assertEqual(raw, ['-A PREROUTING -i client-2 -s 10.204.82.2/32 -p tcp -d 198.18.255.254/32 --dport 8081 -j ACCEPT'])
+        self.assertTrue(any('-i client-2 -s 10.204.82.2/32' in rule and '--to-destination 192.168.65.254' in rule for rule in nat))
+        self.assertTrue(any('-i client-2 -s 10.204.82.2/32' in rule and '-o eth0' in rule for rule in forwarding))
+        self.assertTrue(any('-o client-2' in rule and '-d 10.204.82.2/32' in rule for rule in forwarding))
+        self.assertFalse(any('client-0' in rule for rule in (*raw, *nat, *forwarding)))
 
 
 if __name__ == '__main__':

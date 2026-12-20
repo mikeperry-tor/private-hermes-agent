@@ -158,6 +158,15 @@ class ComponentPrefixTests(unittest.TestCase):
         self.assertEqual(grants(env_other), ([], [('10.206.85.2', 9120)]))
         with self.assertRaises(ValueError):
             grants(env_other, connected=('10.206.85.0/24',))
+        sidecar_env = {'NETWORK_PREFIX': '10.205', 'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS': '10.205.85.2:9120'}
+        with self.assertRaises(ValueError):
+            grants(sidecar_env, host_var='SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS',
+                   lan_var='SIDECAR_INTEGRATIONS_LAN_ENDPOINTS')
+        sidecar_other = {'NETWORK_PREFIX': '10.205', 'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS': '10.206.85.2:9120'}
+        with self.assertRaises(ValueError):
+            grants(sidecar_other, connected=('10.206.85.0/24',),
+                   host_var='SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS',
+                   lan_var='SIDECAR_INTEGRATIONS_LAN_ENDPOINTS')
 
     def test_settings_and_proxy_config_use_network_prefix(self):
         cfg = Settings.read(webapp_values(

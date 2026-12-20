@@ -45,10 +45,14 @@ uplink.
   - The executor can reach only Tor DNS (`<prefix>.81.3:53`), public TCP through
     Tor, and replies to agent-initiated SSH connections.
   - `sidecar-egress-net` can reach only Tor DNS (`<prefix>.92.3:53`), public TCP
-    through Tor, and replies to agent-initiated connections on `<prefix>.84.3`
-    for ports listed in `config/network/mcp-allowlist.json`. It has no access to
-    Teep, the executor, WebApp, `x402_treazury`, or operator host and LAN
-    grants.
+    through Tor, replies to agent-initiated connections on `<prefix>.84.3` for
+    ports listed in `config/network/mcp-allowlist.json`, and any exact host TCP
+    ports or literal RFC1918 LAN endpoints explicitly granted through
+    `SIDECAR_INTEGRATIONS_*` (default `none`). It has no direct bridge access to
+    Teep's internal `inference` network, the executor, WebApp, `x402_treazury`,
+    or `HERMES_INTEGRATIONS_*` grants (on Docker Desktop, reaching a
+    host-loopback port such as Teep requires an explicit
+    `SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS` grant).
 - **Cross-instance isolation:** Each instance runs in its own Compose project
   with a distinct [network prefix](configuration.md#reserved-network-addresses).
   Default-deny firewalls block RFC1918 destinations and all
@@ -89,13 +93,17 @@ uplink, where the uplink route sets the MTU.
 The `tor` router starts with IPv4 forwarding disabled and installs a
 default-drop forwarding policy before enabling host or LAN exceptions:
 
-- Each forwarding rule matches the agent GRE tunnel, source address, granted
+- Each forwarding rule matches the granted GRE tunnel (`client-0` for
+  `agent-net` or `client-2` for `sidecar-egress-net`), source address, granted
   destination, backend address, and uplink in both directions.
 - IPv4 fragmentation-needed ICMP replies pass only when connection tracking ties
   them to a granted flow.
-- Hermes uses a reserved IPv4 alias across the tunnel so the router can
-  distinguish host-port grants from literal LAN grants. The container engine's
-  host mapping stays inside the gateway.
+- Hermes and Tor-routed sidecars use a reserved IPv4 alias (`198.18.255.254` for
+  `host.docker.internal`) across their respective tunnels so the router can
+  distinguish host-port grants from literal LAN grants. `HERMES_INTEGRATIONS_*`
+  and `SIDECAR_INTEGRATIONS_*` remain independent; neither grants access to the
+  other namespace or to `executor-net`. The container engine's host mapping
+  stays inside the gateway.
 - IPv6 forwarding remains closed. Public traffic terminates at Tor's `TransPort`
   and `DNSPort`, and Tor's own outbound connections cannot use host or LAN
   exceptions.

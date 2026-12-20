@@ -52,6 +52,10 @@ x-local-integrations: &local-integrations
   HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS: ${HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS-none}
   HERMES_INTEGRATIONS_LAN_ENDPOINTS: ${HERMES_INTEGRATIONS_LAN_ENDPOINTS-none}
 
+x-sidecar-integrations: &sidecar-integrations
+  SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS: ${SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS-none}
+  SIDECAR_INTEGRATIONS_LAN_ENDPOINTS: ${SIDECAR_INTEGRATIONS_LAN_ENDPOINTS-none}
+
 services:
   setup: &setup-job
     image: *hermes-image
@@ -165,7 +169,7 @@ services:
     depends_on:
       setup: {condition: service_completed_successfully}
     environment:
-      <<: *local-integrations
+      <<: [*local-integrations, *sidecar-integrations]
       NETWORK_PREFIX: ${NETWORK_PREFIX:-10.203}
       TOR_ONION_ENABLED: ${TOR_ONION_ENABLED:-false}
       PRIVATE_HERMES_X402_TREAZURY_SOCKS: "1"
@@ -256,7 +260,10 @@ services:
     depends_on:
       tor: {condition: service_healthy}
     environment:
+      <<: *sidecar-integrations
       NETWORK_PREFIX: ${NETWORK_PREFIX:-10.203}
+    extra_hosts:
+      host.docker.internal: 198.18.255.254
     volumes:
       - type: bind
         source: ./config/network/mcp-allowlist.json

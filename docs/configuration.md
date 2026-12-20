@@ -32,6 +32,7 @@ Compose passes each setting only to the services that need it:
 | `TEEP_HOST_PORT` | Compose loopback port publication for `teep` and offline `setup` (`allowed_hosts`) |
 | `TEEP_SERVE_ARGS` | Compose command arguments for `teep serve` |
 | `HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS`, `HERMES_INTEGRATIONS_LAN_ENDPOINTS` (default `none`) | Direct IPv4 TCP socket grants for Hermes |
+| `SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS`, `SIDECAR_INTEGRATIONS_LAN_ENDPOINTS` (default `none`) | Direct IPv4 TCP socket grants for `sidecar-egress-net` |
 | `COMPUTER_USE_ENABLED` | Executor image and seccomp selection, and Hermes desktop and browser tool policy |
 | `SIMPLEX_FILES_ENABLED` | Set to `true` to mount the [SimpleX transfer directory](#simplex-file-transfers) in Hermes. Defaults to `false`. |
 | `CODE_EXECUTOR_BIND_MOUNTS` | Extra read-write directory mounts for the executor during managed startup |
@@ -1245,12 +1246,23 @@ isolating sidecars from `hermes`, `teep`, `x402_treazury`, `webapp-proxy`,
 
 **Isolation boundaries and limits:**
 
-- **Tor egress and host or LAN blocking:** Public TCP and DNS route through
+- **Tor egress and host or LAN grants:** Public TCP and DNS route through
   Tor's transparent proxy (`TransPort` and `DNSPort`) with a separate GRE client
   address (`10.204.82.2`), giving Tor circuit separation from `agent-net` and
   `executor-net`. Private, host, link-local, connected-network, non-loopback
-  IPv6, and unsupported UDP targets remain dropped. Operator host and LAN grants
-  apply only to `agent-net` and never reach `sidecar-egress-net`.
+  IPv6, and unsupported UDP targets are dropped by default. `HERMES_INTEGRATIONS_*`
+  grants apply only to `agent-net` and never reach `sidecar-egress-net`. To
+  allow sidecars on `sidecar-egress-net` to reach exact host TCP ports (via
+  `host.docker.internal`) or literal RFC1918 LAN endpoints, set the separate
+  `SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS` and
+  `SIDECAR_INTEGRATIONS_LAN_ENDPOINTS` settings in `.env` (default `none`) and
+  recreate the stack with `make down` followed by `make up`. Sidecar grants
+  apply only to `sidecar-egress-net` (never `agent-net` or `executor-net`),
+  apply to all sidecars sharing `sidecar-egress-net`, and follow the same engine
+  rules as Hermes grants (on Docker Desktop, `host.docker.internal` reaches
+  host loopback including `TEEP_HOST_PORT`; on rootless Podman and native Linux
+  Docker, loopback-only host listeners are not reachable through the engine
+  host alias, and Linux Docker closes LAN grants outside Docker Desktop).
 - **Internal service isolation:** `sidecar-egress-net` has no network path to
   `teep`, `webapp-proxy`, `x402_treazury`, `executor`, or other containers on
   `mcp-access`, and cannot initiate outbound connections to `agent-net`. Only

@@ -17,7 +17,7 @@ from addressing import (Addresses, GRE_AGENT_INNER, GRE_AGENT_PEER,
                         GRE_SIDECAR_INNER, GRE_SIDECAR_PEER, HOST_ALIAS,
                         network_prefix)
 from onion import require_secret, read_address
-from integrations import RFC1918, grants
+from integrations import RFC1918, grants, sidecar_grants
 
 # Block non-public IPv4 destinations even when applications use literal IPs or
 # public DNS returns a private answer. Explicit service grants precede this list.
@@ -160,6 +160,14 @@ def endpoint(role):
     elif role == 'executor':
         incoming += [f'-A INPUT -s {addresses.agent_execution_control}/32 -d {addresses.executor_execution_control}/32 -p tcp --dport 2222 -j ACCEPT']
     elif role == 'sidecar':
+        host, lan = sidecar_grants(os.environ, connected())
+        destinations = [(HOST_ALIAS, port) for port in host] + lan
+        early_output += [
+            f'-A OUTPUT -o tor-route -d {address}/32 -p tcp --dport {port} -j ACCEPT'
+            for address, port in destinations
+        ]
+        # A preexisting connection cannot bypass the current tuple policy.
+        early_output += [f'-A OUTPUT -o tor-route -d {network} -j DROP' for network in DENIED]
         incoming += sidecar_mcp_grants(addresses)
     outgoing += deny('OUTPUT', (*DENIED, *connected()))
     outgoing += ['-A OUTPUT -p tcp -j ACCEPT']
@@ -202,10 +210,10 @@ def host_backend(podman, uplink, addresses=None):
     return None
 
 
-def local_forwarding(client, uplink, destinations, uplink_address):
+def local_forwarding(client, uplink, destinations, uplink_address, *, iface='client-0'):
     raw, nat, forwarding = [], [], []
     for original, backend, port in destinations:
-        ingress = f'-i client-0 -s {client}/32 -p tcp'
+        ingress = f'-i {iface} -s {client}/32 -p tcp'
         target = f'-d {original}/32 --dport {port}'
         connection = f'--ctorigsrc {client} --ctorigdst {original} --ctorigdstport {port}'
         actual = f'-d {backend}/32 --dport {port}'
@@ -223,22 +231,22 @@ def local_forwarding(client, uplink, destinations, uplink_address):
         forwarding += [
             f'-A FORWARD {ingress} -o {uplink} {actual} '
             f'-m conntrack --ctdir ORIGINAL --ctstate NEW,ESTABLISHED {connection} -j ACCEPT',
-            f'-A FORWARD -i {uplink} -o client-0 -s {backend}/32 -d {client}/32 -p tcp --sport {port} '
+            f'-A FORWARD -i {uplink} -o {iface} -s {backend}/32 -d {client}/32 -p tcp --sport {port} '
             f'-m conntrack --ctdir REPLY --ctstate ESTABLISHED {connection} -j ACCEPT',
             # Path MTU feedback can originate at an intermediate router.
-            f'-A FORWARD -i {uplink} -o client-0 -d {client}/32 -p icmp --icmp-type fragmentation-needed '
+            f'-A FORWARD -i {uplink} -o {iface} -d {client}/32 -p icmp --icmp-type fragmentation-needed '
             f'-m conntrack --ctdir REPLY --ctstate RELATED --ctproto tcp {connection} -j ACCEPT',
         ]
     return raw, nat, forwarding
 
 
-def repair_gre_reply_checksums(client, destinations):
+def repair_gre_reply_checksums(client, destinations, *, iface='client-0'):
     # Docker Desktop can deliver replies whose TCP checksum is incomplete.
-    # Recompute after reverse NAT and before the agent GRE encapsulation.
+    # Recompute after reverse NAT and before GRE encapsulation.
     # The firewall still controls which tuples can reach this interface.
-    run('tc', 'qdisc', 'replace', 'dev', 'client-0', 'clsact')
+    run('tc', 'qdisc', 'replace', 'dev', iface, 'clsact')
     for address in sorted({original for original, _, _ in destinations}):
-        run('tc', 'filter', 'replace', 'dev', 'client-0', 'egress', 'protocol', 'ip',
+        run('tc', 'filter', 'replace', 'dev', iface, 'egress', 'protocol', 'ip',
             'u32', 'match', 'ip', 'protocol', '6', '0xff',
             'match', 'ip', 'src', address + '/32', 'match', 'ip', 'dst', client + '/32',
             'action', 'csum', 'tcp')
@@ -271,35 +279,53 @@ def router():
     for index, (client, gateway, inner, peer) in enumerate(clients):
         tunnel(f'client-{index}', gateway, client, peer + '/30')
     routes = connected()
-    host, lan = grants(os.environ, routes)
+    agent_host, agent_lan = grants(os.environ, routes)
+    s_host, s_lan = sidecar_grants(os.environ, routes)
     networks = (*DENIED, *routes)
     raw, nat, incoming, forwarding = [], [], [], []
     warnings = []
-    if host or lan:
+    if agent_host or agent_lan or s_host or s_lan:
         interfaces = json.loads(run('ip', '-j', '-4', 'addr', 'show', capture_output=True).stdout)
         uplink, = [entry['ifname'] for entry in interfaces
                    if any(addr['local'] == addresses.tor_uplink for addr in entry['addr_info'])]
         platform = os.environ.get('PRIVATE_HERMES_NETWORK_PLATFORM', 'docker')
-        if lan and platform == 'docker':
+        if (agent_lan or s_lan) and platform == 'docker':
             warnings.append('Docker LAN grants require Docker Desktop. LAN grants closed.')
-            lan = []
-        destinations = [(address, address, port) for address, port in lan
-                        if uplink_route(address, uplink, addresses.tor_uplink)]
-        if len(destinations) != len(lan):
-            warnings.append('LAN grants lacking a tor-uplink route were closed.')
-        if host:
+            agent_lan, s_lan = [], []
+        backend = None
+        if agent_host or s_host:
             backend = host_backend(platform == 'podman', uplink, addresses)
-            if backend:
-                destinations += [(HOST_ALIAS, backend, port) for port in host]
-            else:
+            if not backend:
                 warnings.append('Native host IPv4 mapping unavailable or unreachable through tor-uplink. Host grants closed.')
-        if destinations and platform != 'podman':
-            try:
-                repair_gre_reply_checksums(clients[0][2], destinations)
-            except subprocess.CalledProcessError:
-                warnings.append('GRE TCP checksum repair unavailable. Local forwarding closed.')
-                destinations = []
-        raw, nat, forwarding = local_forwarding(clients[0][2], uplink, destinations, addresses.tor_uplink)
+        lan_dropped = False
+        checksum_failed = []
+        for label, iface, inner, c_host, c_lan in (
+            ('agent-net', 'client-0', clients[0][2], agent_host, agent_lan),
+            ('sidecar-egress-net', 'client-2', clients[2][2], s_host, s_lan),
+        ):
+            destinations = [(address, address, port) for address, port in c_lan
+                            if uplink_route(address, uplink, addresses.tor_uplink)]
+            if len(destinations) != len(c_lan):
+                lan_dropped = True
+            if c_host and backend:
+                destinations += [(HOST_ALIAS, backend, port) for port in c_host]
+            if not destinations:
+                continue
+            if platform != 'podman':
+                try:
+                    repair_gre_reply_checksums(inner, destinations, iface=iface)
+                except subprocess.CalledProcessError:
+                    checksum_failed.append(label)
+                    continue
+            c_raw, c_nat, c_forwarding = local_forwarding(inner, uplink, destinations, addresses.tor_uplink, iface=iface)
+            raw += c_raw
+            nat += c_nat
+            forwarding += c_forwarding
+        if lan_dropped:
+            warnings.append('LAN grants lacking a tor-uplink route were closed.')
+        if checksum_failed:
+            failed = ', '.join(checksum_failed)
+            warnings.append(f'GRE TCP checksum repair unavailable for {failed}. Local forwarding closed for {failed}.')
     for client, gateway, inner, peer in clients:
         # GRE carries the original public-destination packet inside an internal
         # IP packet. Docker's internal bridge drops public-destination Ethernet

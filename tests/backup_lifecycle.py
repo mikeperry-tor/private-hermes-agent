@@ -28,7 +28,8 @@ def qualify(prior, base):
     env = dict(os.environ, CONTAINER_ENGINE=backend, COMPOSE_ENV_FILES='', IMAGE_PREFIX=PROJECT,
                NETWORK_PREFIX=os.environ.get('NETWORK_PREFIX', '10.207'), TEEP_ENABLED='false',
                WEBAPP_BIND='127.0.0.1', WEBAPP_PORT=str(port), COMPUTER_USE_ENABLED='false',
-               TAILSCALE_FUNNEL_ENABLED='false', TOR_ONION_ENABLED='false', CODE_EXECUTOR_BIND_MOUNTS='')
+               TAILSCALE_FUNNEL_ENABLED='false', TOR_ONION_ENABLED='false', CODE_EXECUTOR_BIND_MOUNTS='',
+               SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS='none', SIDECAR_INTEGRATIONS_LAN_ENDPOINTS='none')
     env.pop('COMPOSE_PROJECT_NAME', None)
     (source / '.env').write_text(f'COMPOSE_PROJECT_NAME={PROJECT}\nCONTAINER_ENGINE={backend}\n'
                                  f'TEEP_ENABLED=false\nWEBAPP_PORT={port}\n')

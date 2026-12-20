@@ -1,4 +1,4 @@
-"""Exact IPv4 TCP exceptions shared by the agent and its trusted gateway."""
+"""Exact IPv4 TCP exceptions shared by the agent, sidecars, and their trusted gateway."""
 import ipaddress
 from pathlib import Path
 import re
@@ -9,6 +9,8 @@ from addressing import HOST_ALIAS, network_prefix, reserved_subnets
 
 HOST_PORTS = 'HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS'
 LAN_ENDPOINTS = 'HERMES_INTEGRATIONS_LAN_ENDPOINTS'
+SIDECAR_HOST_PORTS = 'SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS'
+SIDECAR_LAN_ENDPOINTS = 'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS'
 RFC1918 = tuple(map(ipaddress.IPv4Network, ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')))
 
 
@@ -23,17 +25,21 @@ def port(value, name):
     return int(value)
 
 
-def grants(environment, connected=()):
-    host = sorted({port(value, HOST_PORTS) for value in entries(environment, HOST_PORTS)})
+def grants(environment, connected=(), *, host_var=HOST_PORTS, lan_var=LAN_ENDPOINTS):
+    host = sorted({port(value, host_var) for value in entries(environment, host_var)})
     excluded = (*reserved_subnets(network_prefix(environment)), *map(ipaddress.IPv4Network, connected))
     lan = set()
-    for entry in entries(environment, LAN_ENDPOINTS):
+    for entry in entries(environment, lan_var):
         address, _, number = entry.partition(':')
         try:
             address = ipaddress.IPv4Address(address)
         except ValueError:
-            raise ValueError(f'{LAN_ENDPOINTS} must contain literal RFC1918 IPv4 address:port pairs, or none') from None
+            raise ValueError(f'{lan_var} must contain literal RFC1918 IPv4 address:port pairs, or none') from None
         if not any(address in network for network in RFC1918) or any(address in network for network in excluded):
-            raise ValueError(f'{LAN_ENDPOINTS} targets must be RFC1918 addresses outside container networks')
-        lan.add((str(address), port(number, LAN_ENDPOINTS)))
+            raise ValueError(f'{lan_var} targets must be RFC1918 addresses outside container networks')
+        lan.add((str(address), port(number, lan_var)))
     return host, sorted(lan)
+
+
+def sidecar_grants(environment, connected=()):
+    return grants(environment, connected, host_var=SIDECAR_HOST_PORTS, lan_var=SIDECAR_LAN_ENDPOINTS)

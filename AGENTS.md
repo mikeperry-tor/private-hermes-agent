@@ -61,9 +61,12 @@ invariants across all changes:
   through the transparent Tor gateway, denying direct Internet, unsupported UDP,
   non-loopback IPv6, unintended peers, and private destinations by default.
   Operator grants for exact host TCP ports and RFC1918 destinations apply only
-  to Hermes, never the executor. Keep internal grants exact for SSH, Teep, and
-  enabled MCP services; authorized Hermes tool RPC never widens executor network
-  access, and configuration flags alone do not prove these boundaries.
+  to their configured namespace (`HERMES_INTEGRATIONS_*` to Hermes on
+  `agent-net`, `SIDECAR_INTEGRATIONS_*` to Tor-routed sidecars on
+  `sidecar-egress-net`), never the executor. Keep internal grants exact for
+  SSH, Teep, and enabled MCP services; authorized Hermes tool RPC never widens
+  executor network access, and configuration flags alone do not prove these
+  boundaries.
 - **Teep and treasury separation:** Teep keeps provider keys on its own direct
   uplink and approved host-loopback port without direct-provider fallbacks (a
   health check does not prove attestation; provider choice stays in Hermes).

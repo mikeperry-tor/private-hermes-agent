@@ -622,6 +622,24 @@ class NetworkCreationTests(unittest.TestCase):
                 probe.assert_not_called()
                 inspect.assert_not_called()
 
+    def test_sidecar_grants_trigger_host_probe_and_procfs_option(self):
+        tor = {'image': 'network-fixture', 'environment': {'SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS': '8081'}}
+        with patch.dict(os.environ), patch.object(deployment, 'engine', return_value='docker'), \
+                patch.object(deployment, 'check_engine'), patch.object(deployment, 'ensure_networks'), \
+                patch.object(deployment, 'engine_host_address', return_value=ipaddress.IPv4Address('192.168.65.254')) as probe:
+            deployment.prepare_launch(['docker', 'compose'], {'services': {'tor': tor}})
+            probe.assert_called_once_with('network-fixture', 'none')
+            self.assertEqual(os.environ['PRIVATE_HERMES_ENGINE_HOST_ADDRESS'], '192.168.65.254')
+            self.assertEqual(os.environ['PRIVATE_HERMES_TOR_PROCFS_OPTION'], 'systempaths=unconfined')
+
+        tor_lan = {'environment': {'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS': '192.168.50.4:8081'}}
+        with patch.dict(os.environ), patch.object(deployment, 'engine', return_value='podman'), \
+                patch.object(deployment, 'check_engine'), patch.object(deployment, 'ensure_networks'), \
+                patch.object(deployment, 'engine_host_address') as probe:
+            deployment.prepare_launch(['podman', 'compose'], {'services': {'tor': tor_lan}})
+            probe.assert_not_called()
+            self.assertEqual(os.environ['PRIVATE_HERMES_TOR_PROCFS_OPTION'], 'unmask=/proc/sys')
+
     CONFIG = {'name': 'private-hermes', 'networks': {
         'inference': {'name': 'private-hermes_inference', 'internal': True,
                       'driver_opts': {'isolate': 'strict'}, 'ipam': {'config': [{'subnet': '10.203.83.0/24'}]}},

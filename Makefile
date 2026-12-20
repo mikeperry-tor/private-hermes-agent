@@ -147,7 +147,7 @@ test-build:
 
 test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml build tor teep hermes executor x402_treazury; fi
-	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 scripts/preflight.py private-hermes-test --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=none SIDECAR_INTEGRATIONS_LAN_ENDPOINTS=none python3 scripts/preflight.py private-hermes-test --skip-ports
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 -u tests/smoke.py
 
 webapp-test: $(TEST_CHECK)

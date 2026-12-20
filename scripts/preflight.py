@@ -12,7 +12,7 @@ import deployment
 from deployment import compose_base, compose_files, engine, engine_command
 sys.path.insert(0, str(deployment.ROOT / 'components/network'))
 from addressing import validate_network_prefix, validate_project_name
-from integrations import grants
+from integrations import grants, sidecar_grants
 
 ADDRESS_PLAN_HELP = ('Set a distinct NETWORK_PREFIX in .env (for example, NETWORK_PREFIX=10.205) '
                      'to move all pinned subnets in the networks: block of compose.yaml.',
@@ -363,9 +363,11 @@ def main():
     identifiers = output(*engine_command(), 'network', 'ls', '-q').split()
     existing = inspect_resources(('network',), identifiers)
     check_address_conflicts(project, config, existing)
+    tor_env = config.get('services', {}).get('tor', {}).get('environment') or {}
+    existing_v4 = tuple(str(network) for entry in existing for network in subnets(entry) if network.version == 4)
     try:
-        grants(config.get('services', {}).get('tor', {}).get('environment') or {},
-               (str(network) for entry in existing for network in subnets(entry) if network.version == 4))
+        grants(tor_env, existing_v4)
+        sidecar_grants(tor_env, existing_v4)
     except ValueError as error:
         fail((str(error),), ('No container was started.',))
     if not arguments.skip_ports:

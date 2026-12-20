@@ -34,6 +34,8 @@ def compose_command(project, funnel=False, extra=('tests/compose.yaml',), networ
     """Build a Compose command for a disposable test project without mutating os.environ."""
     prefix = network_prefix or NETWORK_PREFIX
     return ['env', f'COMPOSE_PROJECT_NAME={project}', f'NETWORK_PREFIX={prefix}',
+            'SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=none',
+            'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS=none',
             *compose_base(), '-p', project, *compose_files(funnel, extra=extra)]
 
 

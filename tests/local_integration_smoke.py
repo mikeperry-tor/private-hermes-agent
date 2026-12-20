@@ -209,7 +209,9 @@ def run_fixture(args):
         os.environ.update(COMPOSE_ENV_FILES='.env.example', NETWORK_PREFIX='10.203',
                           TOR_ONION_ENABLED='false',
                           HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS='none',
-                          HERMES_INTEGRATIONS_LAN_ENDPOINTS='none')
+                          HERMES_INTEGRATIONS_LAN_ENDPOINTS='none',
+                          SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS='none',
+                          SIDECAR_INTEGRATIONS_LAN_ENDPOINTS='none')
         project = 'private-hermes-local-proof-' + secrets.token_hex(4)
         command = [*compose_base(), '-p', project, *compose_files(False, (str(overlay),))]
 
@@ -293,7 +295,21 @@ def run_fixture(args):
             probe('agent-net', 10003, address, port, False)
         fetch('agent-net', 10000, local_host + '/health', tls=True)
         if args.expect_lan_closed:
-            print('PASS: exact TLS host grant works and native Linux Docker keeps literal LAN grants closed', flush=True)
+            os.environ.update(HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS='none',
+                              HERMES_INTEGRATIONS_LAN_ENDPOINTS='none',
+                              SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=str(host_port),
+                              SIDECAR_INTEGRATIONS_LAN_ENDPOINTS=f'{lan_address}:{lan_port}')
+            prepare_launch(command, check_bind_sources(command, ['up', '--no-deps', 'tor', 'sidecar-egress-net']))
+            compose('up', '-d', '--no-deps', '--wait', '--force-recreate', 'tor')
+            compose('up', '-d', '--no-deps', '--wait', '--force-recreate', 'sidecar-egress-net')
+            probe('agent-net', 10000, HOST_IP, host_port, False)
+            probe('executor-net', 10000, HOST_IP, host_port, False)
+            probe('sidecar-egress-net', 10006, HOST_IP, host_port, True)
+            probe('sidecar-egress-net', 10006, lan_address, lan_port, False)
+            fetch('sidecar-egress-net', 10006, local_host + '/health', tls=True)
+            warnings = compose(*warnings_command, capture_output=True).stdout
+            assert 'LAN grants closed.' in warnings
+            print('PASS: exact TLS host grant works and native Linux Docker keeps literal LAN grants closed (agent and sidecar)', flush=True)
             return
         fetch('agent-net', 10000, local_lan + '/health')
         print('PASS: independent reachable controls, exact TLS host and LAN paths, UID and executor denial', flush=True)
@@ -348,11 +364,33 @@ def run_fixture(args):
         assert not compose(*warnings_command, capture_output=True).stdout.strip()
         print('PASS: LAN-only grants start without host mapping and remain exact', flush=True)
 
-        os.environ['HERMES_INTEGRATIONS_LAN_ENDPOINTS'] = 'none'
+        os.environ.update(HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS='none',
+                          HERMES_INTEGRATIONS_LAN_ENDPOINTS='none',
+                          SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=str(host_port),
+                          SIDECAR_INTEGRATIONS_LAN_ENDPOINTS=f'{lan_address}:{lan_port}')
+        prepare_launch(command, check_bind_sources(command, ['up', '--no-deps', 'tor', 'sidecar-egress-net']))
+        compose('up', '-d', '--no-deps', '--wait', '--force-recreate', 'tor')
+        compose('up', '-d', '--no-deps', '--wait', '--force-recreate', 'sidecar-egress-net')
+        for owner in ('agent-net', 'executor-net'):
+            for address, port in sorted(tested):
+                probe(owner, 10000, address, port, False)
+        for address, port in sorted((tested | {(HOST_IP, lan_port), (str(lan_address), host_port)}) - allowed):
+            probe('sidecar-egress-net', 10006, address, port, False)
+        for address, port in sorted(allowed):
+            probe('sidecar-egress-net', 10006, address, port, True)
+        fetch('sidecar-egress-net', 10006, local_host + '/health', tls=True)
+        fetch('sidecar-egress-net', 10006, local_lan + '/health')
+        assert not compose(*warnings_command, capture_output=True).stdout.strip()
+        print('PASS: sidecar host/LAN grants work independently while agent-net and executor-net stay closed', flush=True)
+
+        os.environ.update(SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS='none',
+                          SIDECAR_INTEGRATIONS_LAN_ENDPOINTS='none')
         prepare_launch(command, check_bind_sources(command, ['up', '--no-deps', 'tor']))
         compose('up', '-d', '--no-deps', '--wait', '--force-recreate', 'tor')
         probe('agent-net', 10000, HOST_IP, host_port, False)
         probe('agent-net', 10000, lan_address, lan_port, False)
+        probe('sidecar-egress-net', 10006, HOST_IP, host_port, False)
+        probe('sidecar-egress-net', 10006, lan_address, lan_port, False)
         assert not compose(*warnings_command, capture_output=True).stdout.strip()
         final_model = json.loads(compose('config', '--format', 'json', capture_output=True).stdout)
         assert set(final_model['services']['tor']['security_opt']) == {

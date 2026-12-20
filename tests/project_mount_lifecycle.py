@@ -181,6 +181,7 @@ def managed_probe(scratch, backend, variant, prior, browser, reuse_current=False
             'WEBAPP_BIND': '127.0.0.1', 'WEBAPP_PORT': str(port), 'WEBAPP_USERNAME': 'admin',
             'WEBAPP_EXTERNAL_CONTENT': 'off', 'WEBAPP_TERMINAL_ENVIRONMENT': 'code',
             'HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS': 'none', 'HERMES_INTEGRATIONS_LAN_ENDPOINTS': 'none',
+            'SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS': 'none', 'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS': 'none',
             SETTING: ''}
     base.pop('IMAGE_PREFIX', None)
     if reuse_prefix and not prior:

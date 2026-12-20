@@ -259,8 +259,14 @@ def prepare_launch(command, model, *, build_missing=False):
     if tor is None:
         return
     environment = tor.get('environment') or {}
-    host_requested = environment.get('HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS', 'none').strip() != 'none'
-    lan_requested = environment.get('HERMES_INTEGRATIONS_LAN_ENDPOINTS', 'none').strip() != 'none'
+    host_requested = (
+        environment.get('HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS', 'none').strip() != 'none'
+        or environment.get('SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS', 'none').strip() != 'none'
+    )
+    lan_requested = (
+        environment.get('HERMES_INTEGRATIONS_LAN_ENDPOINTS', 'none').strip() != 'none'
+        or environment.get('SIDECAR_INTEGRATIONS_LAN_ENDPOINTS', 'none').strip() != 'none'
+    )
     platform = engine()
     if platform == 'docker' and lan_requested and docker_desktop():
         platform = 'docker-desktop'

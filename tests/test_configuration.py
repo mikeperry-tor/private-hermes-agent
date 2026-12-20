@@ -243,17 +243,29 @@ class OperatorConfigurationTests(unittest.TestCase):
         self.assertNotIn('WEBAPP_EXTERNAL_CONTENT', services['executor']['environment'])
 
     def test_local_grants_are_passed_only_to_the_firewall_services(self):
-        grants = {
+        agent_grants = {
             'HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS': '11434',
             'HERMES_INTEGRATIONS_LAN_ENDPOINTS': '192.168.50.4:8765',
         }
+        sidecar_grants = {
+            'SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS': '8081',
+            'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS': '192.168.50.5:8081',
+        }
         result = subprocess.run([*compose_base(), '--env-file', '/dev/null', '-f', 'compose.yaml', '--profile', '*', 'config', '--format', 'json'],
-                                cwd=ROOT, env=self.clean_env(**grants), text=True,
+                                cwd=ROOT, env=self.clean_env(**agent_grants, **sidecar_grants), text=True,
                                 capture_output=True, check=True)
-        for name, service in json.loads(result.stdout)['services'].items():
+        model = json.loads(result.stdout)
+        for name, service in model['services'].items():
             environment = service.get('environment', {})
-            actual = {key: environment[key] for key in grants if key in environment}
-            self.assertEqual(actual, grants if name in ('agent-net', 'tor') else {}, name)
+            actual_agent = {key: environment[key] for key in agent_grants if key in environment}
+            actual_sidecar = {key: environment[key] for key in sidecar_grants if key in environment}
+            self.assertEqual(actual_agent, agent_grants if name in ('agent-net', 'tor') else {}, name)
+            self.assertEqual(actual_sidecar, sidecar_grants if name in ('sidecar-egress-net', 'tor') else {}, name)
+        self.assertEqual(
+            model['services']['sidecar-egress-net']['extra_hosts'],
+            model['services']['agent-net']['extra_hosts'],
+        )
+        self.assertIn('host.docker.internal=198.18.255.254', model['services']['sidecar-egress-net']['extra_hosts'])
 
     def test_compose_image_prefix_overrides_image_tags_without_changing_project(self):
         for desktop, expected_executor in (('false', 'executor-false'), ('true', 'executor-true')):
