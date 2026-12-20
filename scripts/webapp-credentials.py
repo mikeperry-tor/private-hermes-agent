@@ -3,8 +3,10 @@
 import argparse
 from pathlib import Path
 import re
+import sys
 from deployment import ROOT, read_env_binding
 from auth import initialize_credentials
+from x402_treazury import operation_lock
 
 USERNAME_PATTERN = re.compile(r'[A-Za-z0-9_.@-]+')
 
@@ -36,8 +38,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--rotate', action='store_true', help='Replace password and signing key, invalidating all sessions')
     args = parser.parse_args()
-    changed = initialize_credentials(ROOT, rotate=args.rotate)
-    username, note = read_webapp_username(ROOT)
+    with operation_lock(ROOT):
+        changed = initialize_credentials(ROOT, rotate=args.rotate)
+        username, note = read_webapp_username(ROOT)
+        saved_password = has_saved_password(ROOT)
     subject = f' for {username}' if username else ''
     detail = f'; {note}' if note else ''
     if changed:
@@ -45,7 +49,7 @@ def main():
         print(f'{verb} webapp credentials{subject} in config/webapp/password (0600); password was not printed{detail}.')
         if args.rotate:
             print('Apply rotation with make up to reprovision and recreate Hermes.')
-    elif has_saved_password(ROOT):
+    elif saved_password:
         if username:
             print(f'Existing webapp credentials preserved; credentials for {username} are in config/webapp/password (not printed).')
         else:
@@ -55,4 +59,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError) as error:
+        print(str(error), file=sys.stderr)
+        raise SystemExit(1) from None

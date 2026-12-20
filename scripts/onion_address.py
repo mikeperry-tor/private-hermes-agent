@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Create an offline onion identity or display its saved public address."""
+from contextlib import nullcontext
 import json
 import subprocess
 import sys
@@ -62,14 +63,15 @@ def saved_address():
     return address
 
 
-def ensure_address(*, build_missing=False):
+def ensure_address(*, build_missing=False, hold_lock=True):
     _require_migrated_tor()
     if build_missing:
         _ensure_network_image()
     address = inspect_address()
     if address is None:
         from x402_treazury import operation_lock
-        with operation_lock(ROOT):
+        lock_ctx = operation_lock(ROOT) if hold_lock else nullcontext()
+        with lock_ctx:
             # Another completed operation may have published the hostname.
             address = inspect_address()
             if address is None:

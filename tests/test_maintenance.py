@@ -169,6 +169,20 @@ class MaintenanceScopeTests(unittest.TestCase):
             self.assertIn('config/webapp/password', stdout)
             self.assertNotIn(password, stdout)
 
+    def test_credential_rotation_and_host_init_serialize_on_operation_lock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / '.env.example').write_text('WEBAPP_PORT=9120\n')
+            spec = importlib.util.spec_from_file_location('init_lock_cli', ROOT / 'scripts/init-config.py')
+            init_mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(init_mod)
+            with operation_lock(root):
+                with self.assertRaisesRegex(RuntimeError, 'Another deployment/onboarding operation is running'):
+                    self._run_credentials_cli(root, '--rotate', env=BAD)
+                with patch.object(sys, 'argv', ['init-config.py', '--host-only']):
+                    with self.assertRaisesRegex(RuntimeError, 'Another deployment/onboarding operation is running'):
+                        init_mod.main(root=root)
+
     def test_webapp_credentials_reports_username_and_password_path_for_existing_credentials(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

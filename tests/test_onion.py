@@ -148,45 +148,65 @@ class OnionTests(unittest.TestCase):
         enabled_cfg = Settings.read(values(onion_enabled='true', teep_enabled='false'))
         disabled_cfg = Settings.read(values(onion_enabled='false', teep_enabled='false'))
 
-        # Enabled: calls ensure_address(build_missing=True), passes onion_host to render, prints URL.
-        stdout = io.StringIO()
-        with patch.object(sys, 'argv', ['init-config.py']), \
-                patch.object(init_config, 'initialize'), \
-                patch.object(deployment, 'settings', return_value=(enabled_cfg, [])), \
-                patch.object(onion_address, 'ensure_address', return_value=host) as ensure_mock, \
-                patch.object(deployment, 'render') as render_mock, \
-                patch.object(sys, 'stdout', stdout):
-            init_config.main(root=ROOT)
-        ensure_mock.assert_called_once_with(build_missing=True)
-        render_mock.assert_called_once_with(enabled_cfg, onion_host=host)
-        self.assertIn(f'Onion address: http://{host}\n', stdout.getvalue())
-
-        # Disabled: does not call ensure_address, passes onion_host=None.
-        stdout = io.StringIO()
-        with patch.object(sys, 'argv', ['init-config.py']), \
-                patch.object(init_config, 'initialize'), \
-                patch.object(deployment, 'settings', return_value=(disabled_cfg, [])), \
-                patch.object(onion_address, 'ensure_address') as ensure_mock, \
-                patch.object(deployment, 'render') as render_mock, \
-                patch.object(sys, 'stdout', stdout):
-            init_config.main(root=ROOT)
-        ensure_mock.assert_not_called()
-        render_mock.assert_called_once_with(disabled_cfg, onion_host=None)
-        self.assertNotIn('Onion address:', stdout.getvalue())
-
-        # --host-only and --wallet skip settings, onion setup, and render.
-        for flag in ('--host-only', '--wallet'):
-            with self.subTest(flag=flag), \
-                    patch.object(sys, 'argv', ['init-config.py', flag]), \
+        with tempfile.TemporaryDirectory() as folder:
+            tmp_root = Path(folder)
+            # Enabled: calls ensure_address(build_missing=True, hold_lock=False), passes onion_host to render.
+            stdout = io.StringIO()
+            with patch.object(sys, 'argv', ['init-config.py']), \
                     patch.object(init_config, 'initialize'), \
-                    patch.object(deployment, 'settings') as settings_mock, \
+                    patch.object(deployment, 'settings', return_value=(enabled_cfg, [])), \
+                    patch.object(onion_address, 'ensure_address', return_value=host) as ensure_mock, \
+                    patch.object(deployment, 'render') as render_mock, \
+                    patch.object(sys, 'stdout', stdout):
+                init_config.main(root=tmp_root)
+            ensure_mock.assert_called_once_with(build_missing=True, hold_lock=False)
+            render_mock.assert_called_once_with(enabled_cfg, onion_host=host)
+            self.assertIn(f'Onion address: http://{host}\n', stdout.getvalue())
+
+            # First-time onion creation inside init_config.main must not deadlock on operation_lock.
+            stdout = io.StringIO()
+            with patch.object(sys, 'argv', ['init-config.py']), \
+                    patch.object(init_config, 'initialize'), \
+                    patch.object(deployment, 'settings', return_value=(enabled_cfg, [])), \
+                    patch.object(onion_address, 'ROOT', tmp_root), \
+                    patch.object(onion_address, '_require_migrated_tor'), \
+                    patch.object(onion_address, '_ensure_network_image'), \
+                    patch.object(onion_address, 'inspect_address', return_value=None), \
+                    patch.object(onion_address, 'maintenance', side_effect=[
+                        subprocess.CompletedProcess([], 0, stdout='', stderr=''),
+                        subprocess.CompletedProcess([], 0, stdout=host + '\n', stderr=''),
+                    ]), \
+                    patch.object(deployment, 'render') as render_mock, \
+                    patch.object(sys, 'stdout', stdout):
+                init_config.main(root=tmp_root)
+            render_mock.assert_called_once_with(enabled_cfg, onion_host=host)
+
+            # Disabled: does not call ensure_address, passes onion_host=None.
+            stdout = io.StringIO()
+            with patch.object(sys, 'argv', ['init-config.py']), \
+                    patch.object(init_config, 'initialize'), \
+                    patch.object(deployment, 'settings', return_value=(disabled_cfg, [])), \
                     patch.object(onion_address, 'ensure_address') as ensure_mock, \
                     patch.object(deployment, 'render') as render_mock, \
-                    patch.object(sys, 'stdout', io.StringIO()):
-                init_config.main(root=ROOT)
-            settings_mock.assert_not_called()
+                    patch.object(sys, 'stdout', stdout):
+                init_config.main(root=tmp_root)
             ensure_mock.assert_not_called()
-            render_mock.assert_not_called()
+            render_mock.assert_called_once_with(disabled_cfg, onion_host=None)
+            self.assertNotIn('Onion address:', stdout.getvalue())
+
+            # --host-only and --wallet skip settings, onion setup, and render.
+            for flag in ('--host-only', '--wallet'):
+                with self.subTest(flag=flag), \
+                        patch.object(sys, 'argv', ['init-config.py', flag]), \
+                        patch.object(init_config, 'initialize'), \
+                        patch.object(deployment, 'settings') as settings_mock, \
+                        patch.object(onion_address, 'ensure_address') as ensure_mock, \
+                        patch.object(deployment, 'render') as render_mock, \
+                        patch.object(sys, 'stdout', io.StringIO()):
+                    init_config.main(root=tmp_root)
+                settings_mock.assert_not_called()
+                ensure_mock.assert_not_called()
+                render_mock.assert_not_called()
 
     def test_render_uses_supplied_onion_host_or_reads_saved_address(self):
         host = 'c' * 56 + '.onion'

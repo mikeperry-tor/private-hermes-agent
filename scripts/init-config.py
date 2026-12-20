@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Initialize local operator configuration without replacing existing settings."""
+from contextlib import nullcontext
 from pathlib import Path
 import argparse
 import stat
@@ -7,6 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'components/webapp'))
 from auth import initialize_credentials
+from x402_treazury import operation_lock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'components/provisioning'))
 from storage import initialize as initialize_storage
 from private_files import publish_default
@@ -41,19 +43,22 @@ def main(root=None):
     parser.add_argument('--host-only', action='store_true', help='Prepare host files without rendering ingress configuration')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1] if root is None else Path(root)
-    initialize(root, wallet_only=args.wallet)
-    onion_host = None
-    teep_key_initialized = False
-    if not args.wallet and not args.host_only:
-        from deployment import render, settings
-        config, _ = settings(allow_unused_teep=True)
-        if config.teep:
-            initialize_api_key(root)
-            teep_key_initialized = True
-        if config.onion:
-            from onion_address import ensure_address
-            onion_host = ensure_address(build_missing=True)
-        render(config, onion_host=onion_host)
+    # --wallet is invoked from x402_treazury.py while operation_lock is already held.
+    lock_ctx = nullcontext() if args.wallet else operation_lock(root)
+    with lock_ctx:
+        initialize(root, wallet_only=args.wallet)
+        onion_host = None
+        teep_key_initialized = False
+        if not args.wallet and not args.host_only:
+            from deployment import render, settings
+            config, _ = settings(allow_unused_teep=True)
+            if config.teep:
+                initialize_api_key(root)
+                teep_key_initialized = True
+            if config.onion:
+                from onion_address import ensure_address
+                onion_host = ensure_address(build_missing=True, hold_lock=False)
+            render(config, onion_host=onion_host)
     print('Initialized local configuration; existing settings and application volumes preserved.')
     if not args.wallet:
         print('Webapp password: config/webapp/password (0600); credentials were not printed.')
