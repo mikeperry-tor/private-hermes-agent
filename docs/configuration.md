@@ -992,19 +992,30 @@ make backup BACKUP_FILE=/path/to/private-hermes-backup.tar.gz
 `0600` timestamped archive (`backups/<COMPOSE_PROJECT_NAME>-<UTC>.tar.gz`)
 containing:
 
-1. Root `.env` and `config/` (including `config/webapp/`, `config/teep/`, and
-   `config/x402_treazury/`).
+1. Root `.env`, `config/` (including `config/webapp/`, `config/teep/`, and
+   `config/x402_treazury/`), and gitignored sidecar configuration
+   (`sidecars/<name>/.env` and `sidecars/custom/`, when present).
 2. The `data/executor/home/` and `data/executor/workspace/` directories (with
    numeric ownership and Linux POSIX ACLs preserved).
-3. All seven persistent named volumes prefixed by `<COMPOSE_PROJECT_NAME>_`
-   (default `private-hermes_`): `hermes-data`, `x402_treazury-data`,
-   `ssh-agent`, `ssh-executor`, `x402_treazury-auth`, `tor-data` (including
-   `onion-service/` key files), and `tailscale-data`.
+3. The seven core persistent named volumes prefixed by
+   `<COMPOSE_PROJECT_NAME>_` (default `private-hermes_`): `hermes-data`,
+   `x402_treazury-data`, `ssh-agent`, `ssh-executor`, `x402_treazury-auth`,
+   `tor-data` (including `onion-service/` key files), and `tailscale-data`,
+   plus any ordinary `local`-driver Compose named volumes (without
+   `driver_opts` or custom non-`com.docker.compose.*` labels) whose engine name
+   is `<COMPOSE_PROJECT_NAME>_<volume>` and whose `com.docker.compose.project`
+   and `com.docker.compose.volume` labels match the active project and volume
+   key (such as `anymd-cache`, `bibliotheque-data`, `signal-cli-data`, and
+   custom sidecar named volumes).
+   Project-labeled sidecar volumes using non-local drivers, `driver_opts`, or
+   custom labels are skipped with a warning during `make backup`; unlabeled
+   external volumes and custom names outside `<COMPOSE_PROJECT_NAME>_` are not
+   discovered. Back those up separately.
 4. `manifest.json` recording the UTC timestamp, `COMPOSE_PROJECT_NAME`, and Git
    commit hash so matching images and defaults can be rebuilt.
 
-Keep archives outside `config/`, executor directories, and any host paths
-shared with the executor. Backup validates the archive before publishing it.
+Keep archives outside `config/`, `sidecars/custom/`, executor directories, and
+any host paths shared with the executor. Backup validates the archive before publishing it.
 Backup preserves symlinks to system interpreters in executor directories and
 Hermes plugin environments. Unsupported entries such as named pipes stop backup.
 
@@ -1015,7 +1026,8 @@ prints the manifest summary, and asks for confirmation. Verify the engine and
 target project. Restore replaces the included items in sequence. If it fails,
 keep the stack stopped, correct the error, and retry with the same archive.
 
-Restoring `config/` requires Python's `tarfile` extraction filters, available
+Restoring `config/` or sidecar configuration (`sidecars/*/.env` and
+`sidecars/custom/`) requires Python's `tarfile` extraction filters, available
 in Python 3.12 and newer and in patched releases of older versions.
 On a fresh Docker checkout, run `make build` before `make restore`, then run
 `make up`. For rootless Podman, select the engine before building or restoring.
@@ -1236,10 +1248,14 @@ plugin (using `HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS` or the internal
   `sidecar-egress-net` is healthy and before `hermes`), and `make down`
   gracefully stops and removes all managed sidecar containers in the project
   (including those started manually with `./scripts/sidecars.py`) while
-  preserving named volumes. Custom overlay contents under `sidecars/custom/`,
-  sidecar secret files (`sidecars/*/.env`), and sidecar named volumes
-  (`anymd-cache`, `bibliotheque-data`, `signal-cli-data`) remain operator-owned
-  and must be backed up separately from `make backup`.
+  preserving named volumes. `make backup` and `make restore` automatically
+  include gitignored sidecar configuration (`sidecars/<name>/.env` and
+  `sidecars/custom/`) and supported project-labeled sidecar named volumes
+  (`anymd-cache`, `bibliotheque-data`, `signal-cli-data`, and compatible custom
+  sidecar named volumes); see [Backup scope](#backup-scope) for exact discovery
+  criteria and exclusions. Read-only host document trees (`ANYMD_DOCS_DIR`,
+  `BIBLIOTHEQUE_DOCS_DIR`) and any unsupported sidecar volumes remain
+  operator-owned and must be backed up separately from `make backup`.
 
 ### Public OAuth HTTP MCP servers
 

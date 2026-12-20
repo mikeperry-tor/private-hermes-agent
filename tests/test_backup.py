@@ -209,13 +209,291 @@ class BackupValidationTests(unittest.TestCase):
             with patch.dict(os.environ, COMPOSE_PROJECT_NAME='from-shell', CONTAINER_ENGINE='docker'):
                 self.assertEqual(backup.resolve_restore_target_project(root, podman), 'from-shell')
 
-    def test_volume_listing_is_checked_and_exact(self):
-        with patch.object(backup.subprocess, 'check_output') as listing:
-            listing.return_value = 'other_tor-data\nproj_ssh-agent\nproj_hermes-data2\n'
-            self.assertEqual(backup._existing_volumes('proj'), {'ssh-agent'})
-            listing.side_effect = subprocess.CalledProcessError(1, ['volume', 'ls'])
+    def test_volume_listing_is_checked_and_discovers_project_labeled_sidecar_volumes(self):
+        def fake_check_output(cmd, **kw):
+            if 'ps' in cmd:
+                return ''
+            if 'inspect' in cmd:
+                by_name = {
+                    'proj_ssh-agent': {
+                        'Name': 'proj_ssh-agent', 'Driver': 'local', 'Options': {},
+                        'Labels': {'com.docker.compose.project': 'proj', 'com.docker.compose.volume': 'ssh-agent'},
+                    },
+                    'proj_signal-cli-data': {
+                        'Name': 'proj_signal-cli-data', 'Driver': 'local', 'Options': {},
+                        'Labels': {'com.docker.compose.project': 'proj', 'com.docker.compose.volume': 'signal-cli-data'},
+                    },
+                    'proj_hermes-data2': {
+                        'Name': 'proj_hermes-data2', 'Driver': 'local', 'Options': {},
+                        'Labels': {'com.docker.compose.project': 'other', 'com.docker.compose.volume': 'hermes-data2'},
+                    },
+                }
+                return json.dumps([by_name[n] for n in cmd[cmd.index('inspect') + 1:] if n in by_name])
+            if '--filter' in cmd:
+                return 'proj_ssh-agent\nproj_signal-cli-data\nproj_hermes-data2\nproj_teep-auth\nproj_tor-x402_treazury\n'
+            return 'other_tor-data\nproj_ssh-agent\nproj_hermes-data2\n'
+
+        with patch.object(backup.subprocess, 'check_output', side_effect=fake_check_output):
+            self.assertEqual(backup._existing_volumes('proj'), {'ssh-agent', 'signal-cli-data'})
+
+        # Conflicting core volume owner must fail loudly rather than silently omitting core data
+        def fake_foreign_core(cmd, **kw):
+            if 'inspect' in cmd:
+                return json.dumps([{
+                    'Name': 'proj_hermes-data', 'Driver': 'local', 'Options': {},
+                    'Labels': {'com.docker.compose.project': 'other', 'com.docker.compose.volume': 'hermes-data'},
+                }])
+            if '--filter' in cmd:
+                return ''
+            return 'proj_hermes-data\n'
+
+        with patch.object(backup.subprocess, 'check_output', side_effect=fake_foreign_core):
+            with self.assertRaisesRegex(RuntimeError, "owned by project 'other'"):
+                backup._existing_volumes('proj')
+        with patch.object(backup.subprocess, 'check_output', side_effect=subprocess.CalledProcessError(1, ['volume', 'ls'])):
             with self.assertRaisesRegex(RuntimeError, 'Cannot list'):
                 backup._existing_volumes('proj')
+
+    def test_archive_validation_accepts_extra_project_volumes_and_rejects_bad_volume_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / 'sidecar.tar.gz'
+            inner = _make_inner_tar([(tarfile.TarInfo('account.db'), b'signal-data')])
+            manifest = {
+                'format_version': backup.FORMAT_VERSION,
+                'created_utc': '2026-12-12T00:00:00Z',
+                'compose_project_name': 'private-hermes',
+                'git_commit': 'deadbeef',
+                'git_dirty': False,
+                'workspace_acls': False,
+                'items': {
+                    **{name: False for name in backup.ALLOWED_OUTER_MEMBERS if name != 'manifest.json'},
+                    'volumes/signal-cli-data.tar': True,
+                    'volumes/custom-vol.tar': True,
+                },
+            }
+            _make_outer_archive(
+                archive,
+                {'volumes/signal-cli-data.tar': inner, 'volumes/custom-vol.tar': inner},
+                manifest=manifest,
+            )
+            _, _, present = backup.validate_archive(archive)
+            self.assertIn('volumes/signal-cli-data.tar', present)
+            self.assertIn('volumes/custom-vol.tar', present)
+
+            for bad_member in (
+                'volumes/a/b.tar', 'volumes/..tar', 'volumes/..tar', 'volumes/bad$vol.tar',
+                'volumes/teep-auth.tar', 'volumes/tor-x402_treazury.tar',
+            ):
+                bad = Path(folder) / 'bad.tar.gz'
+                _make_outer_archive(bad, {bad_member: inner})
+                with self.assertRaisesRegex(ValueError, 'Unexpected archive member'):
+                    backup.validate_archive(bad)
+
+            # Valid Compose keys starting with _, -, ., or single letter are accepted
+            for ok_name in ('_db', '-files', '.cache', 'a'):
+                ok_key = f'volumes/{ok_name}.tar'
+                ok_arch = Path(folder) / f'ok_{abs(hash(ok_name))}.tar.gz'
+                ok_manifest = {
+                    'format_version': backup.FORMAT_VERSION,
+                    'created_utc': '2026-12-12T00:00:00Z',
+                    'compose_project_name': 'private-hermes',
+                    'git_commit': 'deadbeef',
+                    'git_dirty': False,
+                    'workspace_acls': False,
+                    'items': {
+                        **{name: False for name in backup.ALLOWED_OUTER_MEMBERS if name != 'manifest.json'},
+                        ok_key: True,
+                    },
+                }
+                _make_outer_archive(ok_arch, {ok_key: inner}, manifest=ok_manifest)
+                _, _, ok_present = backup.validate_archive(ok_arch)
+                self.assertIn(ok_key, ok_present)
+
+    def test_verify_restore_volumes_rejects_foreign_unlabeled_active_and_unsupported_volumes(self):
+        def fake_foreign(cmd, **kw):
+            if 'inspect' in cmd:
+                return json.dumps([{
+                    'Name': 'team_blue_hermes-data',
+                    'Driver': 'local',
+                    'Options': {},
+                    'Labels': {'com.docker.compose.project': 'team_blue', 'com.docker.compose.volume': 'hermes-data'},
+                }])
+            return 'team_blue_hermes-data\n'
+
+        with patch.object(backup.subprocess, 'check_output', side_effect=fake_foreign):
+            with self.assertRaisesRegex(RuntimeError, "owned by project 'team_blue'"):
+                backup._verify_restore_volumes('team', ['blue_hermes-data'])
+
+        # Unlabeled destination for an extra (non-core) volume must be refused
+        def fake_unlabeled(cmd, **kw):
+            if 'inspect' in cmd:
+                return json.dumps([{'Name': 'proj_extra', 'Driver': 'local', 'Options': {}, 'Labels': {}}])
+            return 'proj_extra\n'
+
+        with patch.object(backup.subprocess, 'check_output', side_effect=fake_unlabeled):
+            with self.assertRaisesRegex(RuntimeError, 'without matching Compose labels'):
+                backup._verify_restore_volumes('proj', ['extra'])
+
+        # Active container referencing backup or destination volume must be refused
+        def fake_in_use(cmd, **kw):
+            if 'ps' in cmd:
+                return 'cid123\n'
+            if 'inspect' in cmd:
+                return json.dumps([{
+                    'Name': 'proj_extra', 'Driver': 'local', 'Options': {},
+                    'Labels': {'com.docker.compose.project': 'proj', 'com.docker.compose.volume': 'extra'},
+                }])
+            return 'proj_extra\n'
+
+        with patch.object(backup.subprocess, 'check_output', side_effect=fake_in_use):
+            with self.assertRaisesRegex(RuntimeError, 'attached to container'):
+                backup._existing_volumes('proj')
+            with self.assertRaisesRegex(RuntimeError, 'attached to container'):
+                backup._verify_restore_volumes('proj', ['extra'])
+
+        # Unsupported sidecar volumes (driver_opts or custom user labels) warn & skip on backup, refuse on restore
+        for label_set, opts, pattern in [
+            ({'com.docker.compose.project': 'proj', 'com.docker.compose.volume': 'bind-vol'},
+             {'device': '/host/data', 'o': 'bind', 'type': 'none'}, 'driver_opts'),
+            ({'com.docker.compose.project': 'proj', 'com.docker.compose.volume': 'bind-vol', 'custom.tag': '1'},
+             {}, 'custom labels'),
+        ]:
+            def fake_unsupported(cmd, _labels=label_set, _opts=opts, **kw):
+                if 'inspect' in cmd:
+                    return json.dumps([{
+                        'Name': 'proj_bind-vol', 'Driver': 'local', 'Options': _opts, 'Labels': _labels,
+                    }])
+                return 'proj_bind-vol\n'
+
+            err = io.StringIO()
+            with patch.object(backup.subprocess, 'check_output', side_effect=fake_unsupported), \
+                    patch.object(sys, 'stderr', err):
+                self.assertEqual(backup._existing_volumes('proj'), set())
+            self.assertIn(pattern, err.getvalue())
+            with patch.object(backup.subprocess, 'check_output', side_effect=fake_unsupported):
+                with self.assertRaisesRegex(RuntimeError, pattern):
+                    backup._verify_restore_volumes('proj', ['bind-vol'])
+
+    def test_create_backup_avoids_case_insensitive_staging_collision(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            payloads = {
+                backup.VOLUMES['hermes-data']: _make_inner_tar([(tarfile.TarInfo('core.txt'), b'core-data')]),
+                backup.EXTRA_VOLUME_MOUNT: _make_inner_tar([(tarfile.TarInfo('side.txt'), b'sidecar-data')]),
+            }
+            def fake_helper(cmd, args, *, stdout_file=None, **kw):
+                stdout_file.write(payloads[args[1]])
+            with patch.object(backup, 'require_engine_executable'), \
+                    patch.object(backup, '_require_no_containers'), \
+                    patch.object(backup, '_resolve_storage_compose', return_value=([], 'image')), \
+                    patch.object(backup, '_existing_volumes', return_value={'hermes-data', 'Hermes-data'}), \
+                    patch.object(backup, '_run_archive_helper', side_effect=fake_helper), \
+                    patch.object(backup.shared_permissions, 'enabled', return_value=False):
+                dest = backup.create_backup(root)
+            with tarfile.open(dest, 'r:gz') as outer:
+                with tarfile.open(fileobj=outer.extractfile('volumes/hermes-data.tar'), mode='r:*') as t1:
+                    self.assertEqual(t1.extractfile('core.txt').read(), b'core-data')
+                with tarfile.open(fileobj=outer.extractfile('volumes/Hermes-data.tar'), mode='r:*') as t2:
+                    self.assertEqual(t2.extractfile('side.txt').read(), b'sidecar-data')
+
+    def test_sidecars_host_state_backup_validation_and_restore(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / 'src'
+            (root / 'sidecars/anymd').mkdir(parents=True)
+            (root / 'sidecars/anymd/compose.yaml').write_text('tracked: true\n')
+            (root / 'sidecars/anymd/.env').write_text('MCP_API_KEY=secret123\n')
+            (root / 'sidecars/custom/my-tool').mkdir(parents=True)
+            (root / 'sidecars/custom/my-tool/compose.yaml').write_text('services: {}\n')
+            (root / 'sidecars/custom/my-tool/.env').write_text('TOKEN=abc\n')
+            os.chmod(root / 'sidecars/custom/my-tool/.env', 0o600)
+
+            with patch.object(backup, 'require_engine_executable'), \
+                    patch.object(backup, '_require_no_containers'), \
+                    patch.object(backup, '_resolve_storage_compose', return_value=([], 'image')), \
+                    patch.object(backup, '_existing_volumes', return_value=set()), \
+                    patch.object(backup.shared_permissions, 'enabled', return_value=False):
+                archive = backup.create_backup(root)
+
+            with tarfile.open(archive, 'r:gz') as outer:
+                with tarfile.open(fileobj=outer.extractfile('host/sidecars.tar'), mode='r:*') as inner:
+                    names = sorted(inner.getnames())
+            self.assertIn('anymd/.env', names)
+            self.assertIn('custom/my-tool/compose.yaml', names)
+            self.assertIn('custom/my-tool/.env', names)
+            self.assertNotIn('anymd/compose.yaml', names)
+
+            # Restore into a fresh checkout (including replacing an existing sidecars/custom/)
+            if hasattr(tarfile, 'tar_filter'):
+                dst = Path(folder) / 'dst'
+                (dst / 'sidecars/anymd').mkdir(parents=True)
+                (dst / 'sidecars/anymd/compose.yaml').write_text('tracked-fresh: true\n')
+                (dst / 'sidecars/custom/stale').mkdir(parents=True)
+                (dst / 'sidecars/custom/stale/old.txt').write_text('old\n')
+                with tarfile.open(archive, 'r:gz') as outer:
+                    backup._restore_sidecars_state(dst, outer.extractfile('host/sidecars.tar'))
+                self.assertEqual((dst / 'sidecars/anymd/compose.yaml').read_text(), 'tracked-fresh: true\n')
+                self.assertEqual((dst / 'sidecars/anymd/.env').read_text(), 'MCP_API_KEY=secret123\n')
+                self.assertEqual(os.stat(dst / 'sidecars/anymd/.env').st_mode & 0o777, 0o600)
+                self.assertEqual((dst / 'sidecars/custom/my-tool/compose.yaml').read_text(), 'services: {}\n')
+                self.assertEqual((dst / 'sidecars/custom/my-tool/.env').read_text(), 'TOKEN=abc\n')
+                self.assertFalse((dst / 'sidecars/custom/stale').exists())
+
+            # Archive path overlap check rejects archives inside sidecars/custom/
+            with self.assertRaisesRegex(ValueError, 'outside sidecars/custom/'):
+                backup._resolve_backup_output(root, 'proj', str(root / 'sidecars/custom/out.tar.gz'))
+
+            # Missing tar_filter refuses restore when only host/sidecars.tar is present
+            with patch.object(backup, 'require_engine_executable'), \
+                    patch.object(backup, 'tarfile', wraps=tarfile) as old_tarfile, \
+                    patch.object(backup, '_run_archive_helper') as run:
+                if hasattr(old_tarfile, 'tar_filter'):
+                    del old_tarfile.tar_filter
+                with self.assertRaisesRegex(RuntimeError, 'extraction filters'):
+                    backup.restore_backup(root, str(archive), assume_yes=True)
+                run.assert_not_called()
+
+            # Reject tracked sidecar files, non-dir custom, and custom/ links escaping into sibling sidecars
+            bad_manifest = {
+                'format_version': backup.FORMAT_VERSION,
+                'created_utc': '2026-12-12T00:00:00Z',
+                'compose_project_name': 'private-hermes',
+                'git_commit': 'deadbeef',
+                'git_dirty': False,
+                'workspace_acls': False,
+                'items': {
+                    **{name: False for name in backup.ALLOWED_OUTER_MEMBERS if name != 'manifest.json'},
+                    'host/sidecars.tar': True,
+                },
+            }
+            esc_sym = tarfile.TarInfo('custom/my-tool/link')
+            esc_sym.type = tarfile.SYMTYPE
+            esc_sym.linkname = '../../anymd/compose.yaml'
+            esc_hl = tarfile.TarInfo('custom/my-tool/hl')
+            esc_hl.type = tarfile.LNKTYPE
+            esc_hl.linkname = 'anymd/.env'
+            custom_file = tarfile.TarInfo('custom')
+            for pattern, entries in [
+                ('must be <sidecar>/.env or under custom/', [(tarfile.TarInfo('anymd/compose.yaml'), b'evil')]),
+                ('must be <sidecar>/.env or under custom/', [(custom_file, b'not-a-dir')]),
+                ('symlink escapes custom/', [(esc_sym, None)]),
+                ('hardlink escapes custom/', [(tarfile.TarInfo('anymd/.env'), b'k=v'), (esc_hl, None)]),
+            ]:
+                bad = Path(folder) / f'bad_{abs(hash(pattern))}.tar.gz'
+                _make_outer_archive(bad, {'host/sidecars.tar': _make_inner_tar(entries)}, manifest=bad_manifest)
+                with self.assertRaisesRegex(ValueError, pattern):
+                    backup.validate_archive(bad)
+
+            # Reject symlinked sidecar .env and broken symlinked sidecars/
+            sym_root = Path(folder) / 'sym'
+            (sym_root / 'sidecars/anymd').mkdir(parents=True)
+            (sym_root / 'sidecars/anymd/.env').symlink_to('/etc/passwd')
+            with self.assertRaisesRegex(ValueError, 'not a symlink'):
+                backup._tar_sidecars_state(sym_root, Path(folder) / 'out.tar')
+            broken_root = Path(folder) / 'broken'
+            broken_root.mkdir()
+            (broken_root / 'sidecars').symlink_to('/nonexistent-target')
+            with self.assertRaisesRegex(ValueError, 'not a symlink'):
+                backup._tar_sidecars_state(broken_root, Path(folder) / 'out2.tar')
 
     def test_backup_never_publishes_an_unsupported_archive(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -334,6 +612,7 @@ class BackupValidationTests(unittest.TestCase):
             _make_outer_archive(archive, {'host/env': b'WEBAPP_PORT=9120\n'})
             with patch.object(backup, 'require_engine_executable'), \
                     patch.object(backup, '_require_no_containers'), \
+                    patch.object(backup, '_verify_restore_volumes', return_value=set()), \
                     patch.object(backup, '_resolve_storage_compose', return_value=(['docker', 'compose'], 'img')), \
                     patch.object(sys.stdin, 'isatty', return_value=False):
                 with self.assertRaisesRegex(RuntimeError, 'Refusing non-interactive restore'):

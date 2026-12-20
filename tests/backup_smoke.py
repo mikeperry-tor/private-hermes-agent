@@ -72,6 +72,16 @@ def main():
             _run_checkout(source_checkout, [sys.executable, 'scripts/init-config.py', '--host-only'], env=env)
             smoke.initialize_api_key(source_checkout)
             teep_key = (source_checkout / 'config/teep/api_key').read_bytes()
+            # Seed gitignored sidecar .env and custom sidecar overlay to verify host/sidecars.tar round-trip.
+            (source_checkout / 'sidecars/anymd').mkdir(parents=True, exist_ok=True)
+            anymd_env = source_checkout / 'sidecars/anymd/.env'
+            anymd_env.write_text(f'MCP_API_KEY=anymd-{marker}\n')
+            anymd_env.chmod(0o600)
+            (source_checkout / 'sidecars/custom/my-tool').mkdir(parents=True, exist_ok=True)
+            (source_checkout / 'sidecars/custom/my-tool/compose.yaml').write_text(f'# custom-{marker}\nservices: {{}}\n')
+            custom_env = source_checkout / 'sidecars/custom/my-tool/.env'
+            custom_env.write_text(f'CUSTOM_TOKEN=custom-{marker}\n')
+            custom_env.chmod(0o600)
             # Run offline setup and seed representative state across all 7 named
             # volumes and executor bind directories.
             compose = [
@@ -130,6 +140,29 @@ if {acls!r}:
                 *compose, 'run', '--rm', '-T', '--no-deps',
                 '--entrypoint', '/opt/hermes/.venv/bin/python', 'setup-storage', '-c', seed_script,
             ], env=env)
+            # Also seed an extra Compose-created sidecar volume (simulating a built-in
+            # or custom sidecar) to verify generalized project-volume backup and restore.
+            sidecar_overlay = source_checkout / 'compose.sidecar-fixture.yaml'
+            sidecar_overlay.write_text(
+                'services:\n'
+                '  sidecar-seed:\n'
+                f'    image: {IMAGE_PREFIX}-agent:local\n'
+                '    network_mode: none\n'
+                '    volumes:\n'
+                '      - custom-sidecar-data:/sidecar-vol\n'
+                'volumes:\n'
+                '  custom-sidecar-data: {}\n'
+            )
+            try:
+                _run_checkout(source_checkout, [
+                    *compose, '-f', str(sidecar_overlay), 'run', '--rm', '-T', '--no-deps',
+                    '--entrypoint', '/opt/hermes/.venv/bin/python', 'sidecar-seed', '-c',
+                    f"import os; from pathlib import Path; os.chown('/sidecar-vol', 101, 101); "
+                    f"p = Path('/sidecar-vol/state.dat'); "
+                    f"p.write_text('sidecar-' + {marker!r}); os.chown(p, 101, 101); os.chmod(p, 0o600)",
+                ], env=env)
+            finally:
+                sidecar_overlay.unlink(missing_ok=True)
             ssh_before = _run_checkout(source_checkout, [
                 *compose, 'run', '--rm', '-T', '--no-deps',
                 '--entrypoint', '/opt/hermes/.venv/bin/python', 'setup-storage', '-c',
@@ -157,6 +190,12 @@ if {acls!r}:
             assert len(archives) == 1, created.stdout
             archive = archives[0]
             assert stat.S_IMODE(archive.stat().st_mode) == 0o600
+            with tarfile.open(archive, 'r:gz') as outer:
+                manifest = json.loads(outer.extractfile('manifest.json').read().decode('utf-8'))
+            assert manifest['items'].get('volumes/custom-sidecar-data.tar') is True, manifest['items']
+            assert manifest['items'].get('host/sidecars.tar') is True, manifest['items']
+            assert 'volumes/teep-auth.tar' not in manifest['items'], manifest['items']
+            assert 'volumes/tor-x402_treazury.tar' not in manifest['items'], manifest['items']
             print(f'PASS: make backup produced 0600 archive in 0700 backups/: {archive.name}', flush=True)
 
             # Negative check: corrupted/traversal archive is rejected before mutating live state.
@@ -176,7 +215,7 @@ if {acls!r}:
             # (no .env, no config/, no data/) verifying custom COMPOSE_PROJECT_NAME
             # resolution from the restored .env.
             volumes = _project_volumes()
-            assert set(volumes) >= {f'{PROJECT}_{name}' for name in VOLUMES}, volumes
+            assert set(volumes) >= {f'{PROJECT}_{name}' for name in VOLUMES} | {f'{PROJECT}_custom-sidecar-data'}, volumes
             subprocess.run([*engine_command(), 'volume', 'rm', *volumes], check=True, capture_output=True)
             assert not _project_volumes()
             _run_checkout(
@@ -189,6 +228,13 @@ if {acls!r}:
             restored_key = fresh_checkout / 'config/teep/api_key'
             assert stat.S_IMODE(restored_key.lstat().st_mode) == 0o600
             assert hmac.compare_digest(restored_key.read_bytes(), teep_key)
+            restored_anymd_env = fresh_checkout / 'sidecars/anymd/.env'
+            assert restored_anymd_env.read_text() == f'MCP_API_KEY=anymd-{marker}\n'
+            assert stat.S_IMODE(restored_anymd_env.lstat().st_mode) == 0o600
+            assert (fresh_checkout / 'sidecars/custom/my-tool/compose.yaml').read_text() == f'# custom-{marker}\nservices: {{}}\n'
+            restored_custom_env = fresh_checkout / 'sidecars/custom/my-tool/.env'
+            assert restored_custom_env.read_text() == f'CUSTOM_TOKEN=custom-{marker}\n'
+            assert stat.S_IMODE(restored_custom_env.lstat().st_mode) == 0o600
 
             verify_script = f"""
 import hashlib, os, sqlite3, stat
@@ -230,6 +276,26 @@ if {acls!r}:
             _run_checkout(fresh_checkout, [
                 *compose, 'run', '--rm', '-T', '--no-deps',
                 '--entrypoint', '/opt/hermes/.venv/bin/python', 'setup-storage', '-c', verify_script,
+            ], env=env)
+            # Verify the auto-detected sidecar volume was restored with its Compose labels and UID/mode.
+            sidecar_vol_info = json.loads(_run_checkout(
+                fresh_checkout,
+                [*engine_command(), 'volume', 'inspect', f'{PROJECT}_custom-sidecar-data'],
+                env=env,
+            ).stdout)[0]
+            assert (sidecar_vol_info.get('Labels') or {}).get('com.docker.compose.project') == PROJECT
+            assert (sidecar_vol_info.get('Labels') or {}).get('com.docker.compose.volume') == 'custom-sidecar-data'
+            _run_checkout(fresh_checkout, [
+                *engine_command(), 'run', '--rm', '--network', 'none',
+                '-v', f'{PROJECT}_custom-sidecar-data:/sidecar-vol:ro',
+                '--entrypoint', '/opt/hermes/.venv/bin/python',
+                f'{IMAGE_PREFIX}-agent:local', '-c',
+                f"import os, stat; from pathlib import Path; "
+                f"root_st = os.stat('/sidecar-vol'); assert (root_st.st_uid, root_st.st_gid) == (101, 101); "
+                f"p = Path('/sidecar-vol/state.dat'); "
+                f"assert p.read_text() == 'sidecar-' + {marker!r}; "
+                f"assert (p.stat().st_uid, p.stat().st_gid) == (101, 101); "
+                f"assert stat.S_IMODE(p.stat().st_mode) == 0o600",
             ], env=env)
             # Re-running offline setup on the restored checkout preserves all identities.
             _run_checkout(fresh_checkout, [*compose, 'run', '--rm', '-T', '--no-deps', 'setup', 'init'], env=env)

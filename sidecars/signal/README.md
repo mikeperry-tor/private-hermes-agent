@@ -107,7 +107,8 @@ After starting both `signal` and Hermes, verify delivery with a test message
   mounts `/tmp` as `tmpfs` with `mode=1777,exec`. Linked device keys, account
   databases, and downloaded inbound attachments live in the `signal-cli-data`
   named volume (`/var/lib/signal-cli`, owned by UID `101`), which is preserved
-  across `down` and `up` and must be backed up separately from `make backup`.
+  across `down` and `up` and included automatically in `make backup` and
+  `make restore`.
 
 ## Updating and stopping
 

@@ -185,7 +185,7 @@ To bump `bibliotheque`:
    ```
 
 The `bibliotheque-data` named volume (`store.db`) is preserved across `down`
-and `up` (back it up separately from `make backup`).
+and `up` and included automatically in `make backup` and `make restore`.
 
 `make down` stops and removes this container automatically. To stop only
 `bibliotheque`:

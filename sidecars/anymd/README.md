@@ -66,7 +66,7 @@ In `hermes-config` or the WebApp MCP settings, add an HTTP MCP server:
 ## Storage, updating, and stopping
 
 - `anymd-cache` is a named volume (`/home/anymd`, UID `10001`) preserved across
-  `down` and `up` (back it up separately from `make backup` if needed).
+  `down` and `up` and included automatically in `make backup` and `make restore`.
 - `compose.yaml` tracks `:latest`. To update:
 
 ```sh

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import posixpath
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,37 @@ ALLOWED_OUTER_MEMBERS = frozenset({
     *(f'executor/{name}.tar' for name in EXECUTOR_DIRS),
     *(f'volumes/{name}.tar' for name in VOLUMES),
 })
+VOLUME_NAME_RE = re.compile(r'^[A-Za-z0-9_.-]+\Z')
+SIDECAR_NAME_RE = re.compile(r'^[a-z0-9][a-z0-9_-]*\Z')
+EXCLUDED_VOLUMES = frozenset({'tor-x402_treazury', 'teep-auth'})
+EXTRA_VOLUME_MOUNT = '/var/lib/private-hermes/extra-volume'
+SIDECARS_ARCHIVE_MEMBER = 'host/sidecars.tar'
+
+
+def _valid_volume_name(name):
+    return bool(name) and name not in ('.', '..') and bool(VOLUME_NAME_RE.match(name))
+
+
+def _volume_key_name(member_name):
+    """Return the volume short name if member_name is a valid volumes/<name>.tar, else None."""
+    if not (member_name.startswith('volumes/') and member_name.endswith('.tar')):
+        return None
+    name = member_name[len('volumes/'):-len('.tar')]
+    if name in EXCLUDED_VOLUMES or not _valid_volume_name(name):
+        return None
+    return name
+
+
+def _is_allowed_outer_member(member_name):
+    return (
+        member_name in ALLOWED_OUTER_MEMBERS
+        or member_name == SIDECARS_ARCHIVE_MEMBER
+        or _volume_key_name(member_name) is not None
+    )
+
+
+def _ordered_volume_names(names):
+    return [name for name in VOLUMES if name in names] + sorted(name for name in names if name not in VOLUMES)
 
 
 def _current_project_name(root):
@@ -97,19 +129,173 @@ def _resolve_storage_compose(project, *, allow_default_image_fallback=False):
     raise RuntimeError(f'Local image {image} is not built. Run {hint} first.')
 
 
+def _inspect_volumes(engine_names):
+    if not engine_names:
+        return {}
+    try:
+        inspected = json.loads(subprocess.check_output(
+            [*engine_command(), 'volume', 'inspect', *engine_names], text=True
+        ))
+    except (subprocess.CalledProcessError, ValueError) as error:
+        raise RuntimeError('Cannot inspect persistent volumes.') from error
+    if not isinstance(inspected, list):
+        raise RuntimeError('Unexpected volume inspect response.')
+    by_name = {entry.get('Name'): entry for entry in inspected if isinstance(entry, dict) and entry.get('Name')}
+    missing = [name for name in engine_names if name not in by_name]
+    if missing:
+        raise RuntimeError(f'Incomplete volume inspect response; missing {", ".join(missing)}.')
+    return by_name
+
+
+def _unsupported_volume_reason(entry):
+    """Return a reason string if a volume cannot be safely backed up/restored automatically."""
+    driver = (entry.get('Driver') or '').strip()
+    if driver != 'local':
+        return f'driver={driver!r}'
+    options = entry.get('Options') or {}
+    if options:
+        return f'driver_opts={sorted(options)}'
+    labels = entry.get('Labels') or {}
+    custom_labels = sorted(k for k in labels if not k.startswith('com.docker.compose.'))
+    if custom_labels:
+        return f'custom labels={custom_labels}'
+    return None
+
+
+def _require_volume_unused(engine_name, action):
+    try:
+        users = subprocess.check_output(
+            [*engine_command(), 'ps', '-a', '-q', '--filter', f'volume={engine_name}'], text=True
+        ).strip()
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f'Cannot check active containers for volume {engine_name!r}.') from error
+    if users:
+        raise RuntimeError(
+            f'Refusing to {action} volume {engine_name!r} while it is attached to container(s).'
+        )
+
+
 def _existing_volumes(project):
     try:
-        names = subprocess.check_output([*engine_command(), 'volume', 'ls', '-q'], text=True).splitlines()
+        all_names = set(subprocess.check_output([*engine_command(), 'volume', 'ls', '-q'], text=True).splitlines())
+        labeled = subprocess.check_output(
+            [*engine_command(), 'volume', 'ls', '-q', '--filter', f'label=com.docker.compose.project={project}'],
+            text=True,
+        ).splitlines()
     except subprocess.CalledProcessError as error:
         raise RuntimeError('Cannot list persistent volumes. Backup cancelled.') from error
-    return {name for name in VOLUMES if f'{project}_{name}' in names}
+    prefix = f'{project}_'
+    core_engine = [f'{prefix}{name}' for name in VOLUMES if f'{prefix}{name}' in all_names]
+    found = set()
+    core_inspected = _inspect_volumes(core_engine)
+    for name in VOLUMES:
+        eng = f'{prefix}{name}'
+        if eng not in all_names:
+            continue
+        entry = core_inspected[eng]
+        owner = ((entry.get('Labels') or {}).get('com.docker.compose.project') or '').strip()
+        if owner and owner != project:
+            raise RuntimeError(
+                f'Refusing to back up core volume {eng!r} owned by project {owner!r} '
+                f'(active project is {project!r}).'
+            )
+        _require_volume_unused(eng, 'back up')
+        found.add(name)
+
+    extra_engine = [
+        name for name in labeled
+        if name.startswith(prefix)
+        and name[len(prefix):] not in VOLUMES
+        and name[len(prefix):] not in EXCLUDED_VOLUMES
+    ]
+    for entry in _inspect_volumes(extra_engine).values():
+        labels = entry.get('Labels') or {}
+        if labels.get('com.docker.compose.project') != project:
+            continue
+        short = (labels.get('com.docker.compose.volume') or '').strip()
+        if short in EXCLUDED_VOLUMES:
+            continue
+        if not _valid_volume_name(short) or entry.get('Name') != f'{prefix}{short}':
+            print(
+                f'Warning: skipping unsupported sidecar volume {entry.get("Name")!r} '
+                f'(label={short!r}); back it up separately.',
+                file=sys.stderr,
+            )
+            continue
+        reason = _unsupported_volume_reason(entry)
+        if reason:
+            print(
+                f'Warning: skipping unsupported sidecar volume {entry.get("Name")!r} '
+                f'({reason}); back it up separately.',
+                file=sys.stderr,
+            )
+            continue
+        _require_volume_unused(entry['Name'], 'back up')
+        found.add(short)
+    return found
 
 
-def _run_archive_helper(command, helper_args, *, stdin_file=None, stdout_file=None, host_userns=False):
-    override_ctx = (
-        mount_override({'services': {'setup-storage': {'userns_mode': 'host'}}}, ROOT)
-        if host_userns and engine() == 'podman' else nullcontext(None)
-    )
+def _verify_restore_volumes(target_project, volume_names):
+    """Verify existing destination volumes before mutating any state.
+
+    Returns the set of short volume names that already exist under target_project.
+    """
+    if not volume_names:
+        return set()
+    try:
+        all_names = set(subprocess.check_output([*engine_command(), 'volume', 'ls', '-q'], text=True).splitlines())
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError('Cannot list persistent volumes. Restore cancelled.') from error
+    prefix = f'{target_project}_'
+    existing_short = {name for name in volume_names if f'{prefix}{name}' in all_names}
+    existing_engine = [f'{prefix}{name}' for name in sorted(existing_short)]
+    by_name = _inspect_volumes(existing_engine)
+    for short in sorted(existing_short):
+        eng = f'{prefix}{short}'
+        entry = by_name[eng]
+        labels = entry.get('Labels') or {}
+        owner = (labels.get('com.docker.compose.project') or '').strip()
+        vol_label = (labels.get('com.docker.compose.volume') or '').strip()
+        if owner and owner != target_project:
+            raise RuntimeError(
+                f'Refusing to overwrite volume {eng!r} owned by project {owner!r} '
+                f'(target project is {target_project!r}).'
+            )
+        if short not in VOLUMES and (owner != target_project or vol_label != short):
+            raise RuntimeError(
+                f'Refusing to overwrite destination volume {eng!r} without matching Compose labels '
+                f'(expected project={target_project!r}, volume={short!r}).'
+            )
+        reason = _unsupported_volume_reason(entry)
+        if reason:
+            raise RuntimeError(
+                f'Refusing to overwrite unsupported destination volume {eng!r} ({reason}).'
+            )
+        _require_volume_unused(eng, 'overwrite')
+    return existing_short
+
+
+def _run_archive_helper(command, helper_args, *, stdin_file=None, stdout_file=None,
+                        host_userns=False, extra_volume=None,
+                        extra_volume_external_name=None, extra_volume_read_only=False):
+    override = {}
+    svc_override = {}
+    if host_userns and engine() == 'podman':
+        svc_override['userns_mode'] = 'host'
+    if extra_volume is not None:
+        svc_override['volumes'] = [{
+            'type': 'volume',
+            'source': extra_volume,
+            'target': EXTRA_VOLUME_MOUNT,
+            'read_only': extra_volume_read_only,
+        }]
+        if extra_volume_external_name:
+            override['volumes'] = {extra_volume: {'external': True, 'name': extra_volume_external_name}}
+        else:
+            override['volumes'] = {extra_volume: {}}
+    if svc_override:
+        override['services'] = {'setup-storage': svc_override}
+    override_ctx = mount_override(override, ROOT) if override else nullcontext(None)
     with override_ctx as override_path:
         launch = [*command, '-f', str(override_path)] if override_path is not None else command
         action = ['run', '--rm', '-T', '--no-deps', '--pull', 'never',
@@ -141,7 +327,7 @@ def _check_archive_path(root, path):
     # Check the link's parent as well as its target when restoring a symlink.
     directory_path = path.parent.resolve()
     parents = {directory_path, *directory_path.parents, *path.resolve().parents}
-    for tree in ('config', 'data/executor'):
+    for tree in ('config', 'data/executor', 'sidecars/custom'):
         target = Path(root) / tree
         if not target.exists():
             continue
@@ -202,6 +388,20 @@ def _validate_inner_tar_member(member, seen_symlinks, archive_name):
     normalized = posixpath.normpath(name)
     if normalized == '.' and not member.isdir():
         raise ValueError('The archive root must be a directory.')
+    if archive_name == SIDECARS_ARCHIVE_MEMBER and normalized != '.':
+        norm_parts = PurePosixPath(normalized).parts
+        is_custom = norm_parts[0] == 'custom' and (len(norm_parts) > 1 or member.isdir())
+        is_builtin_env = (
+            len(norm_parts) == 2
+            and norm_parts[0] != 'custom'
+            and bool(SIDECAR_NAME_RE.match(norm_parts[0]))
+            and norm_parts[1] == '.env'
+            and member.isreg()
+        )
+        if not (is_custom or is_builtin_env):
+            raise ValueError(
+                f'Sidecars archive member must be <sidecar>/.env or under custom/: {name}'
+            )
     if seen_symlinks:
         parent = posixpath.dirname(normalized)
         while parent and parent not in ('.', '/'):
@@ -221,6 +421,8 @@ def _validate_inner_tar_member(member, seen_symlinks, archive_name):
         joined = posixpath.normpath(posixpath.join(parent, target))
         if joined == '..' or joined.startswith('../'):
             raise ValueError(f'Inner archive symlink escapes root: {name} -> {target}')
+        if archive_name == SIDECARS_ARCHIVE_MEMBER and not (joined == 'custom' or joined.startswith('custom/')):
+            raise ValueError(f'Sidecars archive symlink escapes custom/: {name} -> {target}')
     elif member.islnk():
         target = member.linkname
         if target.startswith('/'):
@@ -236,6 +438,8 @@ def _validate_inner_tar_member(member, seen_symlinks, archive_name):
                 if current in seen_symlinks:
                     raise ValueError(f'Inner archive hardlink traverses a symlink: {name} -> {target}')
                 current = posixpath.dirname(current)
+        if archive_name == SIDECARS_ARCHIVE_MEMBER and not (joined == 'custom' or joined.startswith('custom/')):
+            raise ValueError(f'Sidecars archive hardlink escapes custom/: {name} -> {target}')
 
 
 def validate_archive(archive_path):
@@ -259,7 +463,7 @@ def _validate_stream(source):
                 if member.name in seen:
                     raise ValueError(f'Duplicate archive member: {member.name}')
                 seen.add(member.name)
-                if member.name not in ALLOWED_OUTER_MEMBERS:
+                if not _is_allowed_outer_member(member.name):
                     raise ValueError(f'Unexpected archive member: {member.name}')
                 if not member.isfile():
                     raise ValueError(f'Outer archive member must be a regular file: {member.name}')
@@ -281,7 +485,7 @@ def _validate_stream(source):
                 raise ValueError('manifest.json items field must be an object.')
             expected_present = set()
             for item_name, present in manifest['items'].items():
-                if item_name not in ALLOWED_OUTER_MEMBERS or item_name == 'manifest.json':
+                if not _is_allowed_outer_member(item_name) or item_name == 'manifest.json':
                     raise ValueError(f'Unknown item listed in manifest.json: {item_name}')
                 if not isinstance(present, bool):
                     raise ValueError(f'Invalid presence flag for {item_name}')
@@ -294,7 +498,7 @@ def _validate_stream(source):
             unlisted = (seen - {'manifest.json'}) - expected_present
             if unlisted:
                 raise ValueError(f'Archive contains items not listed in manifest.json: {", ".join(sorted(unlisted))}')
-            if set(manifest['items']) != ALLOWED_OUTER_MEMBERS - {'manifest.json'}:
+            if not (ALLOWED_OUTER_MEMBERS - {'manifest.json'}).issubset(manifest['items']):
                 raise ValueError('Incomplete item list in manifest.json.')
             if 'host/env' in seen:
                 env_bytes = outer.extractfile('host/env').read()
@@ -322,6 +526,73 @@ def _tar_host_directory(source_dir, output_path):
     with tarfile.open(output_path, 'w') as tar:
         for entry in sorted(Path(source_dir).iterdir(), key=lambda p: p.name):
             tar.add(entry, arcname=entry.name, recursive=True)
+
+
+def _tar_sidecars_state(root, output_path):
+    """Archive gitignored sidecars/*/.env files and sidecars/custom/ without tracked files."""
+    sidecars_dir = Path(root) / 'sidecars'
+    if sidecars_dir.is_symlink():
+        raise ValueError('Back up a regular sidecars/ directory, not a symlink.')
+    if not sidecars_dir.is_dir():
+        return False
+    env_files = []
+    for entry in sorted(sidecars_dir.iterdir(), key=lambda p: p.name):
+        if entry.name == 'custom' or not SIDECAR_NAME_RE.match(entry.name):
+            continue
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        env_path = entry / '.env'
+        if env_path.is_symlink():
+            raise ValueError(f'Back up a regular sidecar .env file, not a symlink: sidecars/{entry.name}/.env')
+        if env_path.is_file():
+            env_files.append((entry.name, env_path))
+    custom_dir = sidecars_dir / 'custom'
+    if custom_dir.is_symlink():
+        raise ValueError('Back up a regular sidecars/custom/ directory, not a symlink.')
+    has_custom = custom_dir.is_dir() and any(custom_dir.iterdir())
+    if not env_files and not has_custom:
+        return False
+    with tarfile.open(output_path, 'w') as tar:
+        for name, env_path in env_files:
+            tar.add(env_path, arcname=f'{name}/.env', recursive=False)
+        if has_custom:
+            tar.add(custom_dir, arcname='custom', recursive=True)
+    return True
+
+
+def _restore_sidecars_state(root, tar_stream):
+    sidecars_dir = Path(root) / 'sidecars'
+    if sidecars_dir.is_symlink():
+        raise ValueError('Cannot restore sidecars state into a symlinked sidecars/ directory.')
+    sidecars_dir.mkdir(mode=0o755, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix='.sidecars-restore-staging-', dir=sidecars_dir))
+    try:
+        with tarfile.open(fileobj=tar_stream, mode='r:*') as inner:
+            inner.extractall(path=staging, filter='tar')
+        for entry in sorted(staging.iterdir(), key=lambda p: p.name):
+            if entry.name == 'custom':
+                target = sidecars_dir / 'custom'
+                previous = sidecars_dir / f'.custom-restore-previous-{os.getpid()}'
+                if target.exists() or target.is_symlink():
+                    _remove_path(previous)
+                    os.replace(target, previous)
+                try:
+                    os.replace(entry, target)
+                except BaseException:
+                    if (previous.exists() or previous.is_symlink()) and not (target.exists() or target.is_symlink()):
+                        os.replace(previous, target)
+                    raise
+                _remove_path(previous)
+                continue
+            staged_env = entry / '.env'
+            if staged_env.is_file() and not staged_env.is_symlink():
+                dest_dir = sidecars_dir / entry.name
+                if dest_dir.is_symlink():
+                    raise ValueError(f'Cannot restore sidecar .env into symlinked directory: sidecars/{entry.name}')
+                dest_dir.mkdir(mode=0o755, exist_ok=True)
+                _write_atomic_bytes(dest_dir / '.env', staged_env.read_bytes(), mode=0o600)
+    finally:
+        _remove_path(staging)
 
 
 def _write_atomic_bytes(path, data, mode=0o600):
@@ -412,6 +683,11 @@ def create_backup(root=ROOT, backup_file=None):
             else:
                 items['host/config.tar'] = False
 
+            sidecars_tar = scratch_path / 'sidecars.tar'
+            if _tar_sidecars_state(root, sidecars_tar):
+                items[SIDECARS_ARCHIVE_MEMBER] = True
+                staged_files[SIDECARS_ARCHIVE_MEMBER] = sidecars_tar
+
             # Ensure data/ exists so setup-storage's bind mount succeeds even on a
             # checkout without executor state yet.
             data_dir = root / 'data'
@@ -432,14 +708,25 @@ def create_backup(root=ROOT, backup_file=None):
                 for name in EXECUTOR_DIRS:
                     items[f'executor/{name}.tar'] = False
 
-            for name, container_path in VOLUMES.items():
+            volume_names = list(VOLUMES) + sorted(existing_volumes - set(VOLUMES))
+            for index, name in enumerate(volume_names):
                 key = f'volumes/{name}.tar'
                 if name in existing_volumes:
                     if not data_dir.is_dir():
                         directory(data_dir, create=True, mode=0o700)
-                    out_tar = scratch_path / f'volume-{name}.tar'
+                    # Numbered staging files avoid collisions on case-insensitive filesystems.
+                    out_tar = scratch_path / f'volume-{index}.tar'
+                    container_path = VOLUMES.get(name, EXTRA_VOLUME_MOUNT)
+                    extra_volume = None if name in VOLUMES else name
+                    extra_ext = None if name in VOLUMES else f'{project}_{name}'
                     with out_tar.open('wb') as stream:
-                        _run_archive_helper(command, ['dump', container_path], stdout_file=stream)
+                        _run_archive_helper(
+                            command, ['dump', container_path],
+                            stdout_file=stream,
+                            extra_volume=extra_volume,
+                            extra_volume_external_name=extra_ext,
+                            extra_volume_read_only=(extra_volume is not None),
+                        )
                     items[key] = True
                     staged_files[key] = out_tar
                 else:
@@ -504,13 +791,17 @@ def restore_backup(root=ROOT, backup_file=None, *, assume_yes=False):
         archive_path = _resolve_restore_input(root, backup_file)
         source = files.enter_context(archive_path.open('rb'))
         manifest, env_bytes, present = _validate_stream(source)
-        if 'host/config.tar' in present and not hasattr(tarfile, 'tar_filter'):
-            raise RuntimeError('Restoring config/ requires Python tarfile extraction filters. '
+        if ('host/config.tar' in present or SIDECARS_ARCHIVE_MEMBER in present) and not hasattr(tarfile, 'tar_filter'):
+            raise RuntimeError('Restoring host configuration requires Python tarfile extraction filters. '
                                'Update python3 to a patched release or Python 3.12 or newer and retry make restore.')
         current_project = _current_project_name(root)
         target_project = resolve_restore_target_project(root, env_bytes)
         for project in dict.fromkeys((current_project, target_project)):
             _require_no_containers(project, 'make restore')
+        present_volumes = _ordered_volume_names({
+            _volume_key_name(k) for k in present if _volume_key_name(k) is not None
+        })
+        _verify_restore_volumes(target_project, present_volumes)
         command, _ = _resolve_storage_compose(target_project, allow_default_image_fallback=True)
 
         print(f'Archive:        {archive_path}')
@@ -532,6 +823,7 @@ def restore_backup(root=ROOT, backup_file=None, *, assume_yes=False):
             answer = input('Restore this backup? This replaces current .env, config/, data/executor/, and named volumes. [y/N] ').strip().lower()
             if answer not in ('y', 'yes'):
                 raise RuntimeError('Restore cancelled; existing files and volumes were not changed.')
+            _verify_restore_volumes(target_project, present_volumes)
 
         directory(root / 'data', create=True, mode=0o700)
         directory(root / 'data/executor', create=True, mode=0o700)
@@ -553,17 +845,31 @@ def restore_backup(root=ROOT, backup_file=None, *, assume_yes=False):
                     args = ['restore-dir', container_path, *(['--acls'] if acls else [])]
                     with tmp_tar.open('rb') as stream:
                         _run_archive_helper(command, args, stdin_file=stream, host_userns=acls)
-                for name, container_path in VOLUMES.items():
+                for name in present_volumes:
                     key = f'volumes/{name}.tar'
-                    if key not in present:
-                        continue
+                    container_path = VOLUMES.get(name, EXTRA_VOLUME_MOUNT)
+                    extra_volume = None if name in VOLUMES else name
                     tmp_tar = scratch_path / 'item.tar'
                     with outer.extractfile(key) as reader, tmp_tar.open('wb') as writer:
                         shutil.copyfileobj(reader, writer)
+                    # Re-verify each destination immediately before destructive extraction.
+                    vol_exists = name in _verify_restore_volumes(target_project, [name])
+                    extra_ext = (
+                        f'{target_project}_{name}'
+                        if extra_volume is not None and vol_exists
+                        else None
+                    )
                     with tmp_tar.open('rb') as stream:
-                        _run_archive_helper(command, ['restore-volume', container_path], stdin_file=stream)
+                        _run_archive_helper(
+                            command, ['restore-volume', container_path],
+                            stdin_file=stream,
+                            extra_volume=extra_volume,
+                            extra_volume_external_name=extra_ext,
+                        )
             if 'host/config.tar' in present:
                 _restore_host_directory(root / 'config', outer.extractfile('host/config.tar'))
+            if SIDECARS_ARCHIVE_MEMBER in present:
+                _restore_sidecars_state(root, outer.extractfile(SIDECARS_ARCHIVE_MEMBER))
             if 'host/env' in present:
                 _write_atomic_bytes(root / '.env', outer.extractfile('host/env').read(), mode=0o600)
 
