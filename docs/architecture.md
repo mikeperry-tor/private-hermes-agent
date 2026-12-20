@@ -274,11 +274,6 @@ networks. This covers `make up`, offline setup and treasury jobs, and
 - Checks follow the targeted services and their dependencies (`--no-deps`
   excludes dependency mounts, and `run -v` overrides replace mounts at the same
   target).
-- For [SimpleX transfers](configuration.md#simplex-file-transfers),
-  `compose.simplex.yaml` adds a writable bind to Hermes alone among runtime
-  services. The launcher requires the dedicated directory and rejects symlinks.
-  The executor gets no mount or new network access. Offline storage helpers
-  retain their existing access to the parent `data/` directory.
 - Inspection, shutdown, and `exec` bypass the check. Unsupported creation
   commands and `watch` recreation are refused.
 - `make down` and `stack.py compose down` include all profiles so stopped

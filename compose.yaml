@@ -7,7 +7,6 @@ x-hermes-build: &hermes-build
   dockerfile: components/hermes/Dockerfile
 
 x-deployment:
-  simplex_files_enabled: "${SIMPLEX_FILES_ENABLED-false}"
   project_name: "${COMPOSE_PROJECT_NAME:-private-hermes}"
   network_prefix: "${NETWORK_PREFIX:-10.203}"
   code_executor_bind_mounts: "${CODE_EXECUTOR_BIND_MOUNTS-}"

@@ -34,7 +34,6 @@ Compose passes each setting only to the services that need it:
 | `HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS`, `HERMES_INTEGRATIONS_LAN_ENDPOINTS` (default `none`) | Direct IPv4 TCP socket grants for Hermes |
 | `SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS`, `SIDECAR_INTEGRATIONS_LAN_ENDPOINTS` (default `none`) | Direct IPv4 TCP socket grants for `sidecar-egress-net` |
 | `COMPUTER_USE_ENABLED` | Executor image and seccomp selection, and Hermes desktop and browser tool policy |
-| `SIMPLEX_FILES_ENABLED` | Set to `true` to mount the [SimpleX transfer directory](#simplex-file-transfers) in Hermes. Defaults to `false`. |
 | `CODE_EXECUTOR_BIND_MOUNTS` | Extra read-write directory mounts for the executor during managed startup |
 | `TS_AUTHKEY` | Optional `tailscale` container |
 | `WEBAPP_TERMINAL_ENVIRONMENT` | Deployment validation and `hermes` |
@@ -1045,9 +1044,6 @@ state if the restored settings would switch engines.
 
 Back up the host sources listed in `CODE_EXECUTOR_BIND_MOUNTS` separately.
 Preserve ownership, permissions, and access and default ACLs on those shares.
-If you use [SimpleX transfers](#simplex-file-transfers), back up
-`data/simplex-files` separately with the daemon and restore its permissions
-before running `make up`.
 Copy archives off-machine so you can recover even if you lose the checkout.
 On WSL, `chmod 0600` on archives written to Windows
 NTFS paths under `/mnt/c/` depends on WSL's `metadata` mount option.
@@ -1354,42 +1350,6 @@ Matrix, Signal, and SimpleX) that run inside the `hermes` gateway container.
   integrations (such as BlueBubbles on the container engine host) is tracked in
   [host-only TCP ingress](plans/host-tcp-ingress.md). Remote public webhook
   callbacks remain outside that plan's scope.
-
-#### SimpleX file transfers
-
-SimpleX sends filenames over WebSocket. To exchange files or send spoken
-replies, give Hermes and the daemon access to one dedicated directory.
-Text messages need only the daemon connection.
-
-1. Run `make down`. Create `data/simplex-files` in the checkout without
-   symlinks. Keep credentials, chat databases, and unrelated files elsewhere.
-   The daemon and all Hermes profiles can read and change files here.
-2. Allow both processes to create files and read each other's files. Hermes
-   runs as UID and GID 10000 and writes files with mode `0640`. On Linux,
-   use GID 10000 for the transfer directory, set mode `2770`, and ensure
-   daemon downloads are group-readable. Account for mapped IDs on rootless
-   Podman. Setup sets `data/` to mode `0700`. If the daemon runs under a
-   different account, bind only the transfer directory into its environment
-   and grant its account access to the shared group. Keep `data/` private.
-3. Start `simplex-chat` with `--files-folder` pointing to the absolute path
-   of that directory. A remote daemon needs its own secure mount of the same
-   files. The WebSocket grant alone cannot share them.
-4. Set `SIMPLEX_FILES_ENABLED=true` in `.env`. Merge this setting into the
-   Hermes profile's `config.yaml` and run `make up`.
-
-   ```yaml
-   platforms:
-     simplex:
-       extra:
-         files_folder: /mnt/simplex-files
-   ```
-
-The live gateway copies outgoing attachments under unique names and caches
-received files in Hermes. Standalone sends without the gateway support text
-only. Transfers can continue after the daemon accepts a message. Remove
-shared copies only after the daemon finishes with them. To disable sharing,
-run `make down`, remove the profile setting, set `SIMPLEX_FILES_ENABLED=false`,
-and run `make up`. The files remain on the host.
 
 #### Matrix end-to-end encryption (E2EE)
 

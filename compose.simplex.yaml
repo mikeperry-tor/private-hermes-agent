@@ -1,8 +1,0 @@
-services:
-  hermes:
-    volumes:
-      - type: bind
-        source: ./data/simplex-files
-        target: /mnt/simplex-files
-        bind:
-          create_host_path: false
