@@ -374,7 +374,7 @@ def _resolve_restore_input(root, explicit=None):
     return archives[0]
 
 
-def _validate_inner_tar_member(member, seen_symlinks, archive_name):
+def _validate_inner_tar_member(member, seen_symlinks, archive_name, seen_targets=None, non_dirs=None):
     name = member.name
     if not name:
         raise ValueError('Inner archive contains an empty member name.')
@@ -402,14 +402,18 @@ def _validate_inner_tar_member(member, seen_symlinks, archive_name):
             raise ValueError(
                 f'Sidecars archive member must be <sidecar>/.env or under custom/: {name}'
             )
-    if seen_symlinks:
+    if seen_symlinks or non_dirs:
         parent = posixpath.dirname(normalized)
         while parent and parent not in ('.', '/'):
-            if parent in seen_symlinks:
+            if seen_symlinks and parent in seen_symlinks:
                 raise ValueError(f'Inner archive member traverses a symlink parent: {name}')
+            if non_dirs and parent in non_dirs:
+                raise ValueError(f'Inner archive member has a non-directory parent: {name}')
             parent = posixpath.dirname(parent)
     if member.issym():
         target = member.linkname
+        if not target:
+            raise ValueError(f'Inner archive symlink uses an empty target: {name}')
         # Executor and Hermes plugin environments can link to system
         # interpreters. GNU tar recreates the link without following it.
         if (archive_name.startswith('executor/') or
@@ -427,6 +431,8 @@ def _validate_inner_tar_member(member, seen_symlinks, archive_name):
         target = member.linkname
         if target.startswith('/'):
             raise ValueError(f'Inner archive hardlink uses an absolute target: {name} -> {target}')
+        if not target or target in ('.', '..') or target.endswith('/') or target.endswith('/.'):
+            raise ValueError(f'Inner archive hardlink target is missing or invalid: {name} -> {target}')
         if '..' in PurePosixPath(target).parts:
             raise ValueError(f'Inner archive hardlink escapes root: {name} -> {target}')
         joined = posixpath.normpath(target)
@@ -438,6 +444,8 @@ def _validate_inner_tar_member(member, seen_symlinks, archive_name):
                 if current in seen_symlinks:
                     raise ValueError(f'Inner archive hardlink traverses a symlink: {name} -> {target}')
                 current = posixpath.dirname(current)
+        if seen_targets is not None and joined not in seen_targets:
+            raise ValueError(f'Inner archive hardlink target is missing or invalid: {name} -> {target}')
         if archive_name == SIDECARS_ARCHIVE_MEMBER and not (joined == 'custom' or joined.startswith('custom/')):
             raise ValueError(f'Sidecars archive hardlink escapes custom/: {name} -> {target}')
 
@@ -510,8 +518,18 @@ def _validate_stream(source):
                     with tarfile.open(fileobj=stream, mode='r:*') as inner:
                         members = inner.getmembers()
                         seen_symlinks = {posixpath.normpath(m.name) for m in members if m.issym()}
+                        non_dirs = {posixpath.normpath(m.name) for m in members if not m.isdir()}
+                        seen_paths = set()
+                        seen_targets = set()
                         for inner_member in members:
-                            _validate_inner_tar_member(inner_member, seen_symlinks, name)
+                            _validate_inner_tar_member(inner_member, seen_symlinks, name, seen_targets, non_dirs)
+                            norm = posixpath.normpath(inner_member.name)
+                            if norm != '.':
+                                if norm in seen_paths:
+                                    raise ValueError(f'Inner archive contains duplicate path: {inner_member.name}')
+                                seen_paths.add(norm)
+                            if inner_member.isreg() or inner_member.islnk():
+                                seen_targets.add(norm)
                 except (tarfile.TarError, EOFError, zlib.error) as error:
                     raise ValueError(f'Corrupt inner tarball {name}: {error}') from None
             # Drain the gzip stream to EOF to verify the CRC and end-of-stream marker.

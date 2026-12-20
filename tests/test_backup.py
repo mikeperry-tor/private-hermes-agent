@@ -103,6 +103,11 @@ class BackupValidationTests(unittest.TestCase):
         abs_sym.linkname = '/etc/shadow'
         cases.append(('symlink uses an absolute target', [(abs_sym, None)]))
 
+        empty_sym = tarfile.TarInfo('empty_link')
+        empty_sym.type = tarfile.SYMTYPE
+        empty_sym.linkname = ''
+        cases.append(('symlink uses an empty target', [(empty_sym, None)]))
+
         esc_lnk = tarfile.TarInfo('sub/hard')
         esc_lnk.type = tarfile.LNKTYPE
         esc_lnk.linkname = '../outside'
@@ -125,7 +130,49 @@ class BackupValidationTests(unittest.TestCase):
         lnk_sym.linkname = 'a/b/target'
         cases.append(('hardlink traverses a symlink', [(chain_sym, None), (lnk_sym, None)]))
 
+        lnk_missing = tarfile.TarInfo('dangling')
+        lnk_missing.type = tarfile.LNKTYPE
+        lnk_missing.linkname = 'missing.txt'
+        cases.append(('hardlink target is missing or invalid', [(lnk_missing, None)]))
+
+        dir_entry = tarfile.TarInfo('subdir')
+        dir_entry.type = tarfile.DIRTYPE
+        lnk_dir = tarfile.TarInfo('dirlink')
+        lnk_dir.type = tarfile.LNKTYPE
+        lnk_dir.linkname = 'subdir'
+        cases.append(('hardlink target is missing or invalid', [(dir_entry, None), (lnk_dir, None)]))
+
+        # Duplicate path replacing earlier regular file with a directory
+        f_a = tarfile.TarInfo('a')
+        d_a = tarfile.TarInfo('./a')
+        d_a.type = tarfile.DIRTYPE
+        hl_a = tarfile.TarInfo('b')
+        hl_a.type = tarfile.LNKTYPE
+        hl_a.linkname = 'a'
+        cases.append(('duplicate path', [(f_a, b'x'), (d_a, None), (hl_a, None)]))
+
+        # Hardlink target requiring directory semantics (a/.)
+        hl_dot = tarfile.TarInfo('c')
+        hl_dot.type = tarfile.LNKTYPE
+        hl_dot.linkname = 'a/.'
+        cases.append(('hardlink target is missing or invalid', [(tarfile.TarInfo('a'), b'x'), (hl_dot, None)]))
+
+        # Non-directory ancestor (regular file or hardlink used as parent directory)
+        hl_b = tarfile.TarInfo('b')
+        hl_b.type = tarfile.LNKTYPE
+        hl_b.linkname = 'a'
+        cases.append(('non-directory parent', [(tarfile.TarInfo('a'), b'x'), (hl_b, None), (tarfile.TarInfo('b/c'), b'y')]))
+        cases.append(('non-directory parent', [(tarfile.TarInfo('b/c'), b'y'), (tarfile.TarInfo('a'), b'x'), (hl_b, None)]))
+
         with tempfile.TemporaryDirectory() as folder:
+            # Valid hardlink to an earlier regular file passes validation
+            ok_hard = Path(folder) / 'ok_hardlink.tar.gz'
+            reg = tarfile.TarInfo('orig.txt')
+            hl = tarfile.TarInfo('copy.txt')
+            hl.type = tarfile.LNKTYPE
+            hl.linkname = 'orig.txt'
+            _make_outer_archive(ok_hard, {'volumes/hermes-data.tar': _make_inner_tar([(reg, b'data'), (hl, None)])})
+            backup.validate_archive(ok_hard)
             for pattern, entries in cases:
                 archive = Path(folder) / f'{pattern.replace(" ", "_")}.tar.gz'
                 inner = _make_inner_tar(entries)
