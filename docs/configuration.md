@@ -1140,109 +1140,62 @@ endpoints activate automatically after preparation and do not use this file.
 
 To run a third-party sidecar container (such as an HTTP MCP server or API
 bridge) that needs both outbound Tor egress and inbound access from Hermes,
-attach it to the stack's dedicated `sidecar-egress-net` namespace with a local,
-untracked Compose overlay. `sidecar-egress-net` sits at `<prefix>.84.3` on
-`mcp-access` and routes public TCP and DNS transparently through Tor while
-isolating sidecars from `hermes`, `teep`, `x402_treazury`, `webapp-proxy`,
-`executor`, host, and LAN targets.
+attach it to the stack's dedicated `sidecar-egress-net` namespace.
+`sidecar-egress-net` sits at `<prefix>.84.3` on `mcp-access` and routes public
+TCP and DNS transparently through Tor while isolating sidecars from `hermes`,
+`teep`, `x402_treazury`, `webapp-proxy`, `executor`, host, and LAN targets.
 
-1. Add the sidecar's `<prefix>.84.3` address and listening port to
-   `config/network/mcp-allowlist.json` (for example, with the default
-   `NETWORK_PREFIX=10.203`):
+Both `agent-net` (`OUTPUT`) and `sidecar-egress-net` (`INPUT`) enforce
+`config/network/mcp-allowlist.json`. When no entry targets `<prefix>.84.3`,
+`sidecar-egress-net` drops all inbound connections. If you change
+`NETWORK_PREFIX`, follow the
+[static MCP address instructions](#adding-other-http-mcp-servers).
 
-   ```json
-   [{"ip": "10.203.84.3", "port": 3030}]
-   ```
+Ready-to-use opt-in overlays live under [sidecars/](../sidecars/README.md)
+(`gitlab` on port `3002`, `anymd` on port `8080`, `bibliotheque` on port
+`8601`, and `signal` on port `8085`), and untracked user-defined overlays live
+under `sidecars/custom/<name>/` (see
+[Custom user sidecars](../sidecars/README.md#custom-user-sidecars) for the
+overlay template and step-by-step setup). Both are managed with
+`./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|link|logs|ps|config>`.
+Each sidecar keeps its own gitignored `.env` (`0600`) inside its directory
+(optional for `signal`), binds `${NETWORK_PREFIX:-10.203}.84.3`, and mounts
+`./config/network/sidecar-resolv.conf` at `/etc/resolv.conf:ro`. Set
+`ENABLED_SIDECARS` in root `.env` (using `<name>` for built-in sidecars or
+`custom/<name>` for custom overlays) to build and start selected sidecars
+automatically on `make up`. `make down` automatically stops and removes all
+managed sidecar containers in the project (tagged with
+`private-hermes.sidecar=true`) while preserving named volumes. Overlays
+launched directly via `scripts/stack.py compose` outside
+`./scripts/sidecars.py` and `ENABLED_SIDECARS` remain unmanaged and must be
+stopped and removed before `make down` or upgrading so they do not block
+namespace removal or stay bound to a dead namespace (see
+[failure behavior and shared-namespace restarts](architecture.md#failure-behavior-and-shared-namespace-restarts)).
 
-   Both `agent-net` (`OUTPUT`) and `sidecar-egress-net` (`INPUT`) enforce this
-   file. When no entry targets `<prefix>.84.3`, `sidecar-egress-net` drops all
-   inbound connections. If you change `NETWORK_PREFIX`, follow the
-   [static MCP address instructions](#adding-other-http-mcp-servers).
-
-2. Create an untracked secret file (mode `0600`) for the sidecar's environment
-   variables and an untracked Compose overlay (for example,
-   `compose.my-sidecar.yaml`) at the repository root:
-
-   ```yaml
-   services:
-     my-sidecar:
-       image: example/my-sidecar:<pinned-tag>
-       network_mode: service:sidecar-egress-net
-       depends_on:
-         sidecar-egress-net:
-           condition: service_healthy
-       user: "10006:10006"
-       env_file:
-         - .env.my-sidecar
-       environment:
-         # Sidecars on sidecar-egress-net do not share loopback with Hermes,
-         # so bind 0.0.0.0 (or <prefix>.84.3). sidecar-egress-net drops all
-         # inbound traffic except agent-net on allowlisted ports.
-         HOST: "0.0.0.0"
-         PORT: "3030"
-         HOME: "/tmp"
-         HTTP_PROXY: ""
-         HTTPS_PROXY: ""
-         ALL_PROXY: ""
-         http_proxy: ""
-         https_proxy: ""
-         all_proxy: ""
-       cap_drop: [ALL]
-       security_opt: [no-new-privileges:true]
-       read_only: true
-       tmpfs:
-         - /tmp:mode=1777
-       volumes:
-         # Required: sidecar-egress-net drops engine DNS, so queries must go to Tor.
-         - type: bind
-           source: ./config/network/sidecar-resolv.conf
-           target: /etc/resolv.conf
-           read_only: true
-           bind:
-             create_host_path: false
-       restart: unless-stopped
-   ```
-
-   Adjust the transport, port, and writable-directory settings to match the
-   image, and enable the server's own bearer authentication when supported. If
-   an HTTP server enforces a `Host` header allowlist that defaults to
-   `localhost`, add `<prefix>.84.3` to its allowed hosts.
-
-3. Recreate or start the main stack with `make down` followed by `make up` so
-   `agent-net` and `sidecar-egress-net` load the updated
-   `config/network/mcp-allowlist.json`, then launch the sidecar through
-   `scripts/stack.py compose` so the selected `CONTAINER_ENGINE`, Podman
-   overlays, and bind-source checks apply:
-
-   ```sh
-   python3 scripts/stack.py compose -f compose.my-sidecar.yaml up -d --no-deps my-sidecar
-   ```
-
-4. Point Hermes at `http://<prefix>.84.3:<port>` (for an HTTP MCP server,
-   register the URL and any required authentication headers with
-   `hermes-config`):
-
-   ```sh
-   python3 scripts/stack.py compose run --rm --no-deps hermes-config \
-     set mcp_servers.my_sidecar.url 'http://10.203.84.3:3030/mcp'
-   ```
-
-   For a named profile, pass `-e HERMES_HOME=/opt/data/profiles/<profile>` right
-   after `--no-deps`. Reconnect MCP or restart the `hermes` gateway so it loads
-   the new server.
-
-5. Always stop and remove untracked sidecars before running `make down` or
-   upgrading, then reattach them after `make up`:
-
-   ```sh
-   python3 scripts/stack.py compose -f compose.my-sidecar.yaml rm -sf my-sidecar
-   make down
-   ```
-
-   Because `make down` does not load custom overlays, leaving a sidecar attached
-   to `sidecar-egress-net` can block namespace removal or leave the container
-   bound to a dead namespace. See
-   [failure behavior and shared-namespace restarts](architecture.md#failure-behavior-and-shared-namespace-restarts).
+`sidecars/bibliotheque/` builds pinned `dyiapanis/bibliotheque` commit
+`c181e05ea8a18f6642355c5ffcc779161108aad5` with four narrow, opt-in build-time
+patches (`0001-remote-embeddings.patch`, `0002-anymd-pdf-extractor.patch`,
+`0003-path-prefix-filter-and-readonly.patch`, and
+`0004-sqlite-vec-option.patch`) and copies the pinned `anymd` binary for PDF
+extraction. Runtime serving runs read-only (`BIBLIOTHEQUE_READ_ONLY=1`) with
+bearer authentication (`BIBLIOTHEQUE_HTTP_TOKEN`), a read-only document mount,
+and a named `bibliotheque-data` volume for SQLite WAL safety; bulk indexing
+runs explicitly via `./scripts/sidecars.py bibliotheque reindex /data/pdfs`,
+which stages updates incrementally when the embedder stamp matches (re-embedding
+only new or modified files and reaping deleted ones) and publishes atomically
+via SQLite `backup()`. Pass `--full` to force a full rebuild (required if a
+provider changes embedding dimensions or swaps weights behind the same model
+name) or `--replace` if you intentionally want to clear a populated corpus or
+drop previously indexed roots. To run incremental reindexing automatically in
+the background on startup and N minutes after each run completes inside the
+sidecar container, set `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES` (default `0`,
+disabled) in `sidecars/bibliotheque/.env`. Note that the configured embedding endpoint receives
+extracted document text, filenames, parent directory names, and search queries.
+Drop each patch as upstream `bibliotheque` adds equivalent support; once all
+four land upstream, operators can either keep the unpatched HTTP sidecar for
+stronger credential isolation or converge on the upstream in-gateway Hermes
+plugin (using `HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS` or the internal
+`inference` Teep endpoint).
 
 **Isolation boundaries and limits:**
 
@@ -1263,9 +1216,11 @@ isolating sidecars from `hermes`, `teep`, `x402_treazury`, `webapp-proxy`,
   host loopback including `TEEP_HOST_PORT`; on rootless Podman and native Linux
   Docker, loopback-only host listeners are not reachable through the engine
   host alias, and Linux Docker closes LAN grants outside Docker Desktop).
-- **Internal service isolation:** `sidecar-egress-net` has no network path to
-  `teep`, `webapp-proxy`, `x402_treazury`, `executor`, or other containers on
-  `mcp-access`, and cannot initiate outbound connections to `agent-net`. Only
+- **Internal service isolation:** `sidecar-egress-net` has no direct bridge path
+  to `teep`, `webapp-proxy`, `x402_treazury`, `executor`, or other containers on
+  `mcp-access` (reaching Teep's host-loopback port on Docker Desktop requires an
+  explicit `SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS` grant), and cannot initiate
+  outbound connections to `agent-net`. Only
   `agent-net` (`<prefix>.84.2`) can initiate connections to `<prefix>.84.3` on
   allowlisted ports. Each sidecar keeps its own filesystem, process namespace,
   and `env_file`, so neither Hermes nor the executor can read its credentials
@@ -1276,9 +1231,15 @@ isolating sidecars from `hermes`, `teep`, `x402_treazury`, `webapp-proxy`,
   ports not listed in `config/network/mcp-allowlist.json`. Give each sidecar a
   distinct port, and enforce server authentication when mutually untrusted
   sidecars share `sidecar-egress-net`.
-- **User-managed lifecycle:** Custom Compose overlays are outside the supported
-  `make` contract. Keep overlay files and sidecar secret files untracked, and
-  back them up separately from `make backup`.
+- **Managed startup and user-owned sidecar data:** Sidecars listed in
+  `ENABLED_SIDECARS` are built and started automatically by `make up` (after
+  `sidecar-egress-net` is healthy and before `hermes`), and `make down`
+  gracefully stops and removes all managed sidecar containers in the project
+  (including those started manually with `./scripts/sidecars.py`) while
+  preserving named volumes. Custom overlay contents under `sidecars/custom/`,
+  sidecar secret files (`sidecars/*/.env`), and sidecar named volumes
+  (`anymd-cache`, `bibliotheque-data`, `signal-cli-data`) remain operator-owned
+  and must be backed up separately from `make backup`.
 
 ### Public OAuth HTTP MCP servers
 
@@ -1361,7 +1322,10 @@ Matrix, Signal, and SimpleX) that run inside the `hermes` gateway container.
   (such as Signal via `signal-cli` or SimpleX via `simplex-chat`) are not
   bundled with their external daemons. When you run those daemons on the
   container engine host or LAN, allowlist their endpoints with the
-  [local integration settings](#local-inference-and-http-mcp).
+  [local integration settings](#local-inference-and-http-mcp). Alternatively,
+  you can run `signal-cli` as a Tor-routed sidecar using
+  [sidecars/README.md](../sidecars/README.md) (see
+  [Tor-routed sidecars](#tor-routed-sidecars)).
   Use `signal-cli` 0.14.2 or newer for native Signal voice notes. With TTS
   configured, `/voice on` sends spoken replies as voice notes. Regular audio
   files remain attachments. Hermes sends the audio inline, so the daemon

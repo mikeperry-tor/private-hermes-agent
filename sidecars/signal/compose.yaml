@@ -1,0 +1,63 @@
+# Opt-in Compose overlay for signal-cli HTTP JSON-RPC daemon on sidecar-egress-net.
+#
+# Before `make up`, allowlist {"ip": "10.203.84.3", "port": 8085} (adjusting
+# 10.203 for NETWORK_PREFIX) in config/network/mcp-allowlist.json.
+#
+# Link with:   ./scripts/sidecars.py signal link
+# Launch with: ./scripts/sidecars.py signal up
+# Stop with:   ./scripts/sidecars.py signal down
+#
+# Security note: signal-cli's HTTP daemon has no built-in authentication. Every
+# sidecar attached to sidecar-egress-net shares loopback and <prefix>.84.3.
+
+services:
+  signal-cli:
+    image: registry.gitlab.com/packaging/signal-cli/signal-cli-native:latest
+    command:
+      - "--scrub-log"
+      - "--config"
+      - "/var/lib/signal-cli"
+      - "daemon"
+      - "--http"
+      - "${NETWORK_PREFIX:-10.203}.84.3:8085"
+      - "--receive-mode"
+      - "on-connection"
+      - "--ignore-stories"
+      - "--ignore-avatars"
+      - "--ignore-stickers"
+      - "--no-receive-stdout"
+    network_mode: service:sidecar-egress-net
+    depends_on:
+      sidecar-egress-net:
+        condition: service_healthy
+    env_file:
+      - path: sidecars/signal/.env
+        required: false
+    environment:
+      HOME: "/tmp"
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      ALL_PROXY: ""
+      http_proxy: ""
+      https_proxy: ""
+      all_proxy: ""
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    # signal-cli extracts libsignal_jni.so into /tmp at startup.
+    tmpfs:
+      - /tmp:mode=1777,exec
+    volumes:
+      # Pre-owned by UID 101 (signal-cli) in the image.
+      - signal-cli-data:/var/lib/signal-cli
+      # sidecar-egress-net drops engine DNS, so Signal traffic routes via Tor.
+      - type: bind
+        source: ./config/network/sidecar-resolv.conf
+        target: /etc/resolv.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+
+volumes:
+  signal-cli-data: {}

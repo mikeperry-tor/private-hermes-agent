@@ -307,7 +307,9 @@ configure your host inference or MCP server to accept
 `Host: host.docker.internal` (with its port) if it validates the `Host` header.
 See the
 [configuration guide](docs/configuration.md#local-inference-and-http-mcp) for
-provider and MCP setup.
+provider and MCP setup. For opt-in Tor-routed sidecars (`gitlab`, `anymd`,
+`bibliotheque`, and `signal`), see [sidecars/README.md](sidecars/README.md) and
+[Tor-routed sidecars](docs/configuration.md#tor-routed-sidecars).
 
 > **NOTE**: Agent-created code can still invoke allowlisted Hermes tools by RPC
 > from the code sandbox container, including tools that access a local backend.

@@ -881,7 +881,8 @@ class EngineDependentCheckTests(unittest.TestCase):
 
         with patch.object(preflight, 'output', side_effect=output), patch.object(preflight, 'check_engine'), \
                 patch.object(preflight, 'engine', return_value='docker'), \
-                patch.dict(os.environ, WEBAPP_PORT='19120', COMPOSE_PROJECT_NAME='', NETWORK_PREFIX=''), \
+                patch.dict(os.environ, WEBAPP_PORT='19120', COMPOSE_PROJECT_NAME='', NETWORK_PREFIX='',
+                           SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS='none', SIDECAR_INTEGRATIONS_LAN_ENDPOINTS='none'), \
                 patch('sys.stdout', new_callable=io.StringIO), patch.object(preflight.socket, 'socket') as probe:
             with patch.object(sys, 'argv', args):
                 preflight.main()

@@ -454,6 +454,7 @@ class ProjectMountTests(unittest.TestCase):
         configuration = SimpleNamespace(executor_bind_mounts='broken')
         with patch.object(stack, 'settings', return_value=(configuration, [])) as settings, \
                 patch.object(stack, 'run') as run, patch.object(stack, 'check_engine') as check_engine, \
+                patch.object(stack, 'capture', side_effect=lambda cmd: json.dumps({'name': 'private-hermes'}) if 'config' in cmd else ''), \
                 patch.object(stack, 'maintenance_compose', return_value=['compose']), \
                 patch.object(stack, 'stop_funnel'), patch.object(stack, 'remove_networks'):
             with patch.object(sys, 'argv', ['stack.py', 'up']):
@@ -488,6 +489,7 @@ class ProjectMountTests(unittest.TestCase):
                          'stop_funnel', 'ensure_research_config_dir',
                          'initialize_setup', 'prepare_launch', 'compose'):
                 patches.enter_context(patch.object(stack, name))
+            patches.enter_context(patch.dict('os.environ', {'ENABLED_SIDECARS': ''}))
             patches.enter_context(patch.object(deployment, '_output', return_value=json.dumps(model)))
             build = patches.enter_context(patch.object(stack, 'run', side_effect=lambda command: source.rmdir()))
             with self.assertRaisesRegex(RuntimeError, 'Required bind source missing'):

@@ -1,0 +1,172 @@
+From c94a9b98a37b055f1076897ddb635a2cbf3c7cdd Mon Sep 17 00:00:00 2001
+From: Private Hermes <dev@private-hermes.local>
+Date: Sat, 19 Dec 2026 17:49:12 +0000
+Subject: [PATCH 4/4] feat(store): add optional sqlite-vec scalar cosine
+ scoring backend
+
+---
+ core/store.py            | 45 +++++++++++++++++------
+ tests/test_sqlite_vec.py | 79 ++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 113 insertions(+), 11 deletions(-)
+ create mode 100644 tests/test_sqlite_vec.py
+
+diff --git a/core/store.py b/core/store.py
+index d63ff22..2c40439 100644
+--- a/core/store.py
++++ b/core/store.py
+@@ -89,9 +89,23 @@ def db_path(root: str) -> str:
+     return os.path.join(root, ".corpus", "store.db")
+ 
+ 
++def _vector_backend() -> str:
++    backend = os.environ.get("BIBLIOTHEQUE_VECTOR_BACKEND", "python").strip().lower() or "python"
++    if backend not in ("python", "sqlite-vec"):
++        raise ValueError(f"unsupported BIBLIOTHEQUE_VECTOR_BACKEND={backend!r} (expected 'python' or 'sqlite-vec')")
++    return backend
++
++
+ def connect(root: str) -> sqlite3.Connection:
+     os.makedirs(os.path.join(root, ".corpus"), exist_ok=True)
+     c = sqlite3.connect(db_path(root), timeout=5.0)
++    if _vector_backend() == "sqlite-vec":
++        import sqlite_vec
++        c.enable_load_extension(True)
++        try:
++            sqlite_vec.load(c)
++        finally:
++            c.enable_load_extension(False)
+     # WAL: the nightly indexer writes file-by-file while the gateway serves reads.
+     # Rollback-journal mode made each side block the other for the whole build.
+     c.execute("PRAGMA journal_mode=WAL")
+@@ -437,18 +451,27 @@ def search(c: sqlite3.Connection, qvec: np.ndarray, k: int = 5, kind: str | None
+     if p_sql:
+         where.append(p_sql)
+         params.extend(p_args)
+-    sql = "SELECT rowid, vec FROM assets" \
+-        + (" WHERE " + " AND ".join(where) if where else "")
+-    # heapq.nlargest evaluates the key once per row, so nothing but the top-k
+-    # is held: the old fetchall+np.stack built a 71k x 768 matrix (~440MB peak)
+-    # per query, against a 4GB cgroup.
+-    top = heapq.nlargest(
+-        k, c.execute(sql, tuple(params)),
+-        key=lambda r: float(np.frombuffer(r[1], dtype=np.float32) @ qvec),
+-    )
+     thumb_col = ", thumb" if include_thumbnails else ""
+     out = []
+-    for rowid, _vec in top:
++    if _vector_backend() == "sqlite-vec":
++        sql = (
++            "SELECT rowid, vec_distance_cosine(vec, ?) AS dist FROM assets"
++            + (" WHERE " + " AND ".join(where) if where else "")
++            + " ORDER BY dist ASC LIMIT ?"
++        )
++        scored = [(rowid, 1.0 - float(dist)) for rowid, dist in c.execute(sql, (enc(qvec), *params, k)).fetchall()]
++    else:
++        sql = "SELECT rowid, vec FROM assets" \
++            + (" WHERE " + " AND ".join(where) if where else "")
++        # heapq.nlargest evaluates the key once per row, so nothing but the top-k
++        # is held: the old fetchall+np.stack built a 71k x 768 matrix (~440MB peak)
++        # per query, against a 4GB cgroup.
++        top = heapq.nlargest(
++            k, c.execute(sql, tuple(params)),
++            key=lambda r: float(np.frombuffer(r[1], dtype=np.float32) @ qvec),
++        )
++        scored = [(rowid, float(np.frombuffer(_vec, dtype=np.float32) @ qvec)) for rowid, _vec in top]
++    for rowid, score in scored:
+         r = c.execute(
+             "SELECT uri, kind, span_start, span_end, snippet" + thumb_col +
+             " FROM assets WHERE rowid = ?", (rowid,)).fetchone()
+@@ -459,7 +482,7 @@ def search(c: sqlite3.Connection, qvec: np.ndarray, k: int = 5, kind: str | None
+             thumb = "data:image/png;base64," + base64.b64encode(r[5]).decode()
+         out.append({
+             "uri": r[0], "kind": r[1],
+-            "score": float(np.frombuffer(_vec, dtype=np.float32) @ qvec),
++            "score": score,
+             "span_start": r[2], "span_end": r[3], "snippet": r[4], "thumbnail": thumb,
+         })
+     out.sort(key=lambda h: -h["score"])
+diff --git a/tests/test_sqlite_vec.py b/tests/test_sqlite_vec.py
+new file mode 100644
+index 0000000..93c9c6e
+--- /dev/null
++++ b/tests/test_sqlite_vec.py
+@@ -0,0 +1,79 @@
++#!/usr/bin/env python3
++"""Unit tests for the optional sqlite-vec scalar cosine scoring backend."""
++from __future__ import annotations
++
++import os
++import sqlite3
++import sys
++import tempfile
++import unittest
++from unittest import mock
++
++import numpy as np
++
++REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++if REPO not in sys.path:
++    sys.path.insert(0, REPO)
++
++from core import store  # noqa: E402
++
++
++def _vec(values: list[float]) -> np.ndarray:
++    v = np.asarray(values, dtype=np.float32)
++    return v / np.linalg.norm(v)
++
++
++class SqliteVecBackendTests(unittest.TestCase):
++    def test_invalid_backend_rejected(self) -> None:
++        with tempfile.TemporaryDirectory(prefix="bib-vec-bad-") as td:
++            with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_VECTOR_BACKEND": "bogus"}):
++                with self.assertRaisesRegex(ValueError, "unsupported BIBLIOTHEQUE_VECTOR_BACKEND"):
++                    store.connect(td)
++
++    def test_sqlite_vec_matches_python_backend_with_kind_and_limit(self) -> None:
++        try:
++            import sqlite_vec  # noqa: F401
++        except ImportError:
++            self.skipTest("sqlite_vec not installed")
++
++        with tempfile.TemporaryDirectory(prefix="bib-vec-") as td:
++            with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_VECTOR_BACKEND": "python"}):
++                c_py = store.connect(td)
++                rows = [
++                    ("/data/pdfs/a/one.txt", "text", 0.0, 1.0, "one", _vec([1.0, 0.0, 0.0, 0.0])),
++                    ("/data/pdfs/a/two.txt", "text", 0.0, 1.0, "two", _vec([0.8, 0.6, 0.0, 0.0])),
++                    ("/data/pdfs/a/img.png", "image", 0.0, 1.0, "img", _vec([1.0, 0.0, 0.0, 0.0])),
++                    ("/data/pdfs/b/other.txt", "text", 0.0, 1.0, "oth", _vec([0.0, 0.0, 1.0, 0.0])),
++                ]
++                for uri, kind, s, e, snip, vec in rows:
++                    c_py.execute(
++                        "INSERT INTO assets(uri, kind, span_start, span_end, snippet, thumb, vec) "
++                        "VALUES(?,?,?,?,?,NULL,?)",
++                        (uri, kind, s, e, snip, store.enc(vec)),
++                    )
++                c_py.commit()
++                q = _vec([0.9, 0.43589, 0.0, 0.0])
++                py_all = store.search(c_py, q, k=4)
++                py_text_top2 = store.search(c_py, q, k=2, kind="text")
++                c_py.close()
++
++            with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_VECTOR_BACKEND": "sqlite-vec"}):
++                c_vec = store.connect(td)
++                try:
++                    # Extension loading must be disabled again after connect().
++                    with self.assertRaises(sqlite3.OperationalError):
++                        c_vec.load_extension("nonexistent_ext")
++                    vec_all = store.search(c_vec, q, k=4)
++                    vec_text_top2 = store.search(c_vec, q, k=2, kind="text")
++                finally:
++                    c_vec.close()
++
++            self.assertEqual([h["uri"] for h in vec_all], [h["uri"] for h in py_all])
++            self.assertEqual([h["uri"] for h in vec_text_top2], ["/data/pdfs/a/two.txt", "/data/pdfs/a/one.txt"])
++            self.assertEqual([h["uri"] for h in vec_text_top2], [h["uri"] for h in py_text_top2])
++            for h_vec, h_py in zip(vec_text_top2, py_text_top2):
++                self.assertAlmostEqual(h_vec["score"], h_py["score"], places=5)
++
++
++if __name__ == "__main__":
++    unittest.main()

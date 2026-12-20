@@ -194,8 +194,9 @@ invariants across all changes:
 ### Repository layout, configuration, and scripts
 
 - Runtime Compose files live at the root. Component Dockerfiles, defaults, and
-  container scripts live under `components/`; host helpers under `scripts/`;
-  qualification code and test fixtures under `tests/`.
+  container scripts live under `components/`; opt-in third-party MCP sidecar
+  overlays live under `sidecars/`; host helpers under `scripts/`; qualification
+  code and test fixtures under `tests/`.
 - `make help` (the default goal) is a user-facing command index plus the
   primary baseline checks (`make check`, `make test`, and `make webapp-test`).
   Add targets to `make help` only for user-facing operator workflows; do not

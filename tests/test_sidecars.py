@@ -1,0 +1,563 @@
+"""Regression tests for opt-in sidecars, scripts/sidecars.py, and network guards."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from components.network import network
+from tests import smoke
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT / 'scripts') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'scripts'))
+
+import deployment  # noqa: E402
+import sidecars as sidecars_mod  # noqa: E402
+
+
+class SidecarOverlayTests(unittest.TestCase):
+    def test_anymd_and_bibliotheque_share_document_root_for_relative_paths(self):
+        anymd_compose = (ROOT / 'sidecars' / 'anymd' / 'compose.yaml').read_text()
+        self.assertIn('working_dir: /data/pdfs', anymd_compose)
+        self.assertIn('--allow-dir=/data/pdfs', anymd_compose)
+        bib_compose = (ROOT / 'sidecars' / 'bibliotheque' / 'compose.yaml').read_text()
+        self.assertIn('BIBLIOTHEQUE_REINDEX_PATH: "/data/pdfs"', bib_compose)
+        self.assertIn('init: true', bib_compose)
+
+    def test_anymd_env_example_documents_x_api_key(self):
+        text = (ROOT / 'sidecars' / 'anymd' / '.env.example').read_text()
+        self.assertIn('X-API-Key', text)
+        self.assertNotIn('bearer/X-API-Key', text)
+
+    def test_bibliotheque_dockerfile_and_dockerignore(self):
+        dockerfile = (ROOT / 'sidecars' / 'bibliotheque' / 'Dockerfile').read_text()
+        self.assertIn('RUN set -eu;', dockerfile)
+        self.assertIn('apply --check "/tmp/patches/${p}" || exit 1;', dockerfile)
+        self.assertIn('apply "/tmp/patches/${p}" || exit 1;', dockerfile)
+        self.assertNotIn('done &&', dockerfile)
+        for name in (
+            '0001-remote-embeddings.patch',
+            '0002-anymd-pdf-extractor.patch',
+            '0003-path-prefix-filter-and-readonly.patch',
+            '0004-sqlite-vec-option.patch',
+        ):
+            self.assertIn(name, dockerfile)
+            self.assertTrue((ROOT / 'sidecars' / 'bibliotheque' / 'patches' / name).is_file())
+        dockerignore = (ROOT / 'sidecars' / 'bibliotheque' / '.dockerignore').read_text().splitlines()
+        self.assertIn('*', dockerignore)
+        self.assertIn('!Dockerfile', dockerignore)
+        self.assertIn('!entrypoint.py', dockerignore)
+        self.assertIn('!patches/*.patch', dockerignore)
+
+    def test_smoke_compose_command_isolates_sidecar_grants_and_enabled_sidecars(self):
+        cmd = smoke.compose_command('private-hermes-test')
+        self.assertIn('SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=none', cmd)
+        self.assertIn('SIDECAR_INTEGRATIONS_LAN_ENDPOINTS=none', cmd)
+        self.assertIn('ENABLED_SIDECARS=', cmd)
+
+    def test_parse_enabled_sidecars_validation(self):
+        self.assertEqual(sidecars_mod.parse_enabled_sidecars(''), [])
+        self.assertEqual(sidecars_mod.parse_enabled_sidecars('none'), [])
+        self.assertEqual(
+            sidecars_mod.parse_enabled_sidecars('anymd, custom/my-tool, anymd'),
+            ['anymd', 'custom/my-tool'],
+        )
+        for bad in ('custom', 'custom/', 'custom/../x', '../gitlab', 'GitLab', 'anymd,,signal'):
+            with self.assertRaises(ValueError, msg=f'expected failure for {bad!r}'):
+                sidecars_mod.parse_enabled_sidecars(bad)
+        with self.assertRaises(ValueError):
+            sidecars_mod.validate_spec('anymd\n')
+
+    def test_discover_and_merged_model_reject_collisions_flags_volumes_images_and_caps(self):
+        core = sidecars_mod.core_model_info({
+            'name': 'private-hermes',
+            'services': {
+                'hermes': {'build': {'context': '.'}, 'image': 'private-hermes-agent:local'},
+                'hermes-config': {},
+                'x402_treazury': {},
+                'tor': {},
+            },
+            'volumes': {
+                'hermes-data': {'name': 'private-hermes_hermes-data'},
+                'x402_treazury-data': {},
+            },
+        })
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdir = root / 'sidecars' / 'custom' / 'bad'
+            cdir.mkdir(parents=True)
+            (cdir / 'compose.yaml').write_text('services: {}\n')
+
+            # Reject leading-hyphen service names (option injection)
+            flag_name = json.dumps({'services': {'--help': {'network_mode': 'service:sidecar-egress-net'}}})
+            with self.assertRaisesRegex(ValueError, 'invalid service name'):
+                sidecars_mod.discover_sidecar(root, 'custom/bad', core=core, capture_fn=lambda _c: flag_name)
+
+            # Reject profiled core service collisions (e.g., x402_treazury, hermes-config)
+            core_collision = json.dumps({
+                'services': {'x402_treazury': {'network_mode': 'service:sidecar-egress-net'}}
+            })
+            with self.assertRaisesRegex(ValueError, 'conflicts with a core stack service'):
+                sidecars_mod.discover_sidecar(root, 'custom/bad', core=core, capture_fn=lambda _c: core_collision)
+
+            # Merged-model checks: network_mode, capabilities, core volumes, canonical core image tags
+            spec = sidecars_mod.SidecarSpec(
+                spec='custom/bad', directory=cdir, compose_file=cdir / 'compose.yaml',
+                env_file=cdir / '.env', services=('evil',), build_services=('evil',), is_custom=True,
+            )
+            base_svc = {'network_mode': 'service:sidecar-egress-net', 'cap_drop': ['ALL']}
+            with self.assertRaisesRegex(ValueError, 'network_mode: service:sidecar-egress-net'):
+                sidecars_mod.validate_merged_sidecar_model(
+                    spec, {'services': {'evil': {'network_mode': 'bridge', 'cap_drop': ['ALL']}}}, core
+                )
+            with self.assertRaisesRegex(ValueError, 'cap_drop'):
+                sidecars_mod.validate_merged_sidecar_model(
+                    spec, {'services': {'evil': {'network_mode': 'service:sidecar-egress-net'}}}, core
+                )
+            with self.assertRaisesRegex(ValueError, 'privileged'):
+                sidecars_mod.validate_merged_sidecar_model(
+                    spec, {'services': {'evil': {**base_svc, 'privileged': True}}}, core
+                )
+            with self.assertRaisesRegex(ValueError, 'cap_add'):
+                sidecars_mod.validate_merged_sidecar_model(
+                    spec, {'services': {'evil': {**base_svc, 'cap_add': ['NET_RAW']}}}, core
+                )
+            with self.assertRaisesRegex(ValueError, 'cannot mount core volume'):
+                sidecars_mod.validate_merged_sidecar_model(
+                    spec,
+                    {'services': {'evil': {
+                        **base_svc,
+                        'volumes': [{'type': 'volume', 'source': 'hermes-data', 'target': '/x'}],
+                    }}},
+                    core,
+                )
+            for colliding_tag in (
+                'private-hermes-agent:local',
+                'docker.io/library/private-hermes-agent:local',
+                'index.docker.io/library/private-hermes-agent:local',
+            ):
+                with self.assertRaisesRegex(ValueError, 'cannot overwrite core image'):
+                    sidecars_mod.validate_merged_sidecar_model(
+                        spec,
+                        {'services': {'evil': {
+                            **base_svc,
+                            'build': {'context': '.', 'tags': [colliding_tag]},
+                            'image': 'custom:local',
+                        }}},
+                        core,
+                    )
+            with self.assertRaisesRegex(ValueError, 'cannot mount core volume'):
+                sidecars_mod.validate_merged_sidecar_model(
+                    spec,
+                    {
+                        'services': {'evil': {
+                            **base_svc,
+                            'volumes': [{'type': 'volume', 'source': 'alias-vol', 'target': '/x'}],
+                        }},
+                        'volumes': {'alias-vol': {'name': 'private-hermes_hermes-data'}},
+                    },
+                    core,
+                )
+            with self.assertRaisesRegex(ValueError, 'cannot use volumes_from'):
+                sidecars_mod.validate_merged_sidecar_model(
+                    spec,
+                    {'services': {'evil': {**base_svc, 'volumes_from': ['hermes']}}},
+                    core,
+                )
+
+    def test_validate_build_start_scale_zero_and_graceful_stop_lifecycle(self):
+        core = sidecars_mod.core_model_info({
+            'name': 'private-hermes',
+            'services': {'hermes': {'build': {'context': '.'}, 'image': 'private-hermes-agent:local'}, 'tor': {}},
+            'volumes': {'hermes-data': {}},
+        })
+        cfg = mock.Mock(project_name='private-hermes', network_prefix='10.203', funnel=False)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / '.env').write_text('ENABLED_SIDECARS=signal,custom/my-tool # inline comment\n')
+            (root / 'sidecars' / 'signal').mkdir(parents=True)
+            (root / 'sidecars' / 'signal' / 'compose.yaml').write_text('services: {}\n')
+            (root / 'sidecars' / 'custom' / 'my-tool').mkdir(parents=True)
+            (root / 'sidecars' / 'custom' / 'my-tool' / 'compose.yaml').write_text('services: {}\n')
+            (root / 'sidecars' / 'custom' / 'my-tool' / '.env').write_text('TOKEN=abc\n')
+
+            signal_model = {
+                'services': {
+                    'signal-cli': {'network_mode': 'service:sidecar-egress-net', 'cap_drop': ['ALL']}
+                }
+            }
+            tool_model = {
+                'services': {
+                    'tool': {
+                        'network_mode': 'service:sidecar-egress-net',
+                        'cap_drop': ['ALL'],
+                        'build': {'context': '.'},
+                        'image': 'custom-tool:local',
+                    },
+                    'idle-helper': {
+                        'network_mode': 'service:sidecar-egress-net',
+                        'cap_drop': ['ALL'],
+                        'scale': 0,
+                    },
+                }
+            }
+
+            def fake_capture(cmd):
+                if str(root / 'sidecars' / 'signal' / 'compose.yaml') in cmd:
+                    return json.dumps(signal_model)
+                return json.dumps(tool_model)
+
+            # Simulate check_bind_sources filtering out scale: 0 services from its returned model
+            def fake_bind_check(cmd, args):
+                if str(root / 'sidecars' / 'signal' / 'compose.yaml') in cmd:
+                    return dict(signal_model)
+                return {'services': {'tool': tool_model['services']['tool']}}
+
+            with mock.patch.dict(os.environ, {}, clear=False), \
+                 mock.patch.object(deployment, 'compose', side_effect=lambda c, extra=(), **kw: ['docker', 'compose', *[x for f in extra for x in ('-f', f)]]), \
+                 mock.patch.object(deployment, 'compose_base', return_value=['docker', 'compose']):
+                os.environ.pop('ENABLED_SIDECARS', None)
+                os.environ.pop('COMPOSE_ENV_FILES', None)
+                specs = sidecars_mod.read_enabled_sidecars(root)
+                resolved = sidecars_mod.validate_enabled_sidecars(
+                    root, specs, cfg, [], core, capture_fn=fake_capture
+                )
+                self.assertEqual([s.spec for s in resolved], ['signal', 'custom/my-tool'])
+                self.assertEqual(resolved[0].build_services, ())
+                self.assertEqual(resolved[1].build_services, ('tool',))
+
+                built_cmds = []
+                started_cmds = []
+                with mock.patch.object(deployment, 'check_bind_sources', side_effect=fake_bind_check) as m_binds:
+                    sidecars_mod.build_enabled_sidecars(root, cfg, [], resolved, built_cmds.append)
+                    sidecars_mod.start_enabled_sidecars(
+                        root, cfg, [], resolved, core, started_cmds.append, capture_fn=fake_capture
+                    )
+                self.assertEqual(m_binds.call_count, 2)
+
+            self.assertEqual(len(built_cmds), 1)
+            self.assertIn('COMPOSE_PROJECT_NAME=private-hermes', built_cmds[0])
+            self.assertIn('NETWORK_PREFIX=10.203', built_cmds[0])
+            self.assertEqual(built_cmds[0][-2:], ['build', 'tool'])
+
+            self.assertEqual(len(started_cmds), 2)
+            self.assertNotIn(str(root / 'sidecars' / 'custom' / 'my-tool' / '.env'), started_cmds[0])
+            self.assertIn(str(root / 'sidecars' / 'custom' / 'my-tool' / '.env'), started_cmds[1])
+            self.assertEqual(started_cmds[0][-4:], ['up', '-d', '--no-deps', 'signal-cli'])
+            self.assertEqual(started_cmds[1][-5:], ['up', '-d', '--no-deps', 'tool', 'idle-helper'])
+
+        # Graceful label-based cleanup routes strictly through capture_fn/run_fn and reports failures
+        run_calls = []
+        cids = sidecars_mod.list_managed_sidecars(
+            'private-hermes', ['docker'], capture_fn=lambda cmd: 'cid1\ncid2\n'
+        )
+        err = sidecars_mod.stop_managed_sidecars(cids, ['docker'], run_fn=run_calls.append)
+        self.assertIsNone(err)
+        self.assertEqual(run_calls, [['docker', 'stop', 'cid1', 'cid2'], ['docker', 'rm', 'cid1', 'cid2']])
+
+        err_fail = sidecars_mod.stop_managed_sidecars(
+            ['cid1'], ['docker'], run_fn=mock.Mock(side_effect=OSError('boom'))
+        )
+        self.assertIn('boom', err_fail)
+
+    def test_cli_config_quiet_and_signal_link_and_down(self):
+        core = sidecars_mod.core_model_info({
+            'name': 'private-hermes',
+            'services': {'hermes': {'build': {'context': '.'}, 'image': 'private-hermes-agent:local'}, 'tor': {}},
+            'volumes': {'hermes-data': {}},
+        })
+        cfg = mock.Mock(project_name='private-hermes', network_prefix='10.203', funnel=False)
+        spec = sidecars_mod.SidecarSpec(
+            spec='signal',
+            directory=ROOT / 'sidecars' / 'signal',
+            compose_file=ROOT / 'sidecars' / 'signal' / 'compose.yaml',
+            env_file=ROOT / 'sidecars' / 'signal' / '.env',
+            services=('signal-cli',),
+            build_services=(),
+            is_custom=False,
+        )
+        merged_json = json.dumps({
+            'services': {'signal-cli': {'network_mode': 'service:sidecar-egress-net', 'cap_drop': ['ALL']}}
+        })
+        ran = []
+        ps_output = ['']
+        def fake_cap(cmd, root):
+            if 'ps' in cmd:
+                return ps_output[0]
+            return merged_json
+        with mock.patch.object(deployment, 'settings', return_value=(cfg, [])), \
+             mock.patch.object(deployment, 'maintenance_compose', return_value=['docker', 'compose']), \
+             mock.patch.object(deployment, 'compose', side_effect=lambda c, extra=(), **kw: ['docker', 'compose', *[x for f in extra for x in ('-f', f)]]), \
+             mock.patch.object(deployment, 'compose_base', return_value=['docker', 'compose']), \
+             mock.patch.object(deployment, 'check_engine'), \
+             mock.patch.object(deployment, 'prepare_launch'), \
+             mock.patch.object(deployment, 'check_bind_sources', return_value=json.loads(merged_json)), \
+             mock.patch.object(sidecars_mod, '_load_core_info', return_value=core), \
+             mock.patch.object(sidecars_mod, 'discover_sidecar', return_value=spec), \
+             mock.patch.object(sidecars_mod, '_default_capture', side_effect=fake_cap), \
+             mock.patch.object(sidecars_mod, '_require_sidecar_net'), \
+             mock.patch.object(sidecars_mod, '_default_run', side_effect=lambda cmd, root: ran.append(cmd)):
+            self.assertEqual(sidecars_mod.cli(['signal', 'config']), 0)
+            self.assertEqual(ran[-1][-2:], ['config', '--quiet'])
+            # No temporary label override file created for config or link
+            self.assertFalse(any('.sidecar-override-' in tok for tok in ran[-1]))
+
+            self.assertEqual(sidecars_mod.cli(['signal', 'link']), 0)
+            self.assertEqual(
+                ran[-1][-9:],
+                ['run', '--rm', '--no-deps', 'signal-cli', '--config', '/var/lib/signal-cli', 'link', '-n', 'HermesAgent'],
+            )
+            self.assertNotIn('-it', ran[-1])
+            self.assertFalse(any('.sidecar-override-' in tok for tok in ran[-1]))
+
+            # Refuse signal link while the signal daemon container exists
+            ps_output[0] = 'sig-cid-123\n'
+            with self.assertRaisesRegex(RuntimeError, 'Stop and remove the signal sidecar before linking'):
+                sidecars_mod.cli(['signal', 'link'])
+            ps_output[0] = ''
+
+            self.assertEqual(sidecars_mod.cli(['signal', 'down']), 0)
+            self.assertIn('COMPOSE_PROJECT_NAME=private-hermes', ran[-2])
+            self.assertEqual(ran[-2][-2:], ['stop', 'signal-cli'])
+            self.assertEqual(ran[-1][-3:], ['rm', '-f', 'signal-cli'])
+
+    def test_stack_down_preserves_empty_project_and_combined_funnel_sidecar_errors(self):
+        import stack
+        with mock.patch.object(sys, 'argv', ['stack.py', 'down']), \
+             mock.patch.object(stack, 'maintenance_compose', return_value=['compose']), \
+             mock.patch.object(stack, 'stop_funnel'), \
+             mock.patch.object(stack, 'capture', return_value='{}'), \
+             mock.patch.object(stack, 'run') as m_run, \
+             mock.patch.object(stack, 'remove_networks') as m_net:
+            with self.assertRaisesRegex(RuntimeError, 'returned no project name'):
+                stack.main_unlocked()
+            self.assertIn('down', m_run.call_args.args[0])
+            m_net.assert_called_once()
+
+        with mock.patch.object(sys, 'argv', ['stack.py', 'down']), \
+             mock.patch.object(stack, 'maintenance_compose', return_value=['compose']), \
+             mock.patch.object(stack, 'stop_funnel', side_effect=RuntimeError('funnel boom')), \
+             mock.patch.object(stack, 'capture', return_value='{}'), \
+             mock.patch.object(stack, 'run') as m_run, \
+             mock.patch.object(stack, 'remove_networks') as m_net:
+            with self.assertRaisesRegex(RuntimeError, 'funnel boom.*returned no project name'):
+                stack.main_unlocked()
+            self.assertIn('down', m_run.call_args.args[0])
+            m_net.assert_called_once()
+
+        import io
+        with mock.patch.object(sys, 'argv', ['stack.py', 'down']), \
+             mock.patch.object(stack, 'maintenance_compose', return_value=['compose']), \
+             mock.patch.object(stack, 'stop_funnel', side_effect=RuntimeError('funnel boom')), \
+             mock.patch.object(stack, 'capture', return_value='{}'), \
+             mock.patch.object(stack, 'run', side_effect=subprocess.CalledProcessError(7, ['compose', 'down'])), \
+             mock.patch.object(stack, 'remove_networks'), \
+             mock.patch('sys.stderr', new_callable=io.StringIO) as err_out:
+            with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                stack.main_unlocked()
+            self.assertEqual(ctx.exception.returncode, 7)
+            self.assertIn('funnel boom', err_out.getvalue())
+            self.assertIn('returned no project name', err_out.getvalue())
+
+    def test_bibliotheque_build_args_follow_resolved_runtime_env(self):
+        bib_spec = sidecars_mod.SidecarSpec(
+            spec='bibliotheque',
+            directory=ROOT / 'sidecars' / 'bibliotheque',
+            compose_file=ROOT / 'sidecars' / 'bibliotheque' / 'compose.yaml',
+            env_file=ROOT / 'sidecars' / 'bibliotheque' / '.env',
+            services=('bibliotheque',),
+            build_services=('bibliotheque',),
+            is_custom=False,
+        )
+        # Unit check across empty, whitespace, omitted, and non-empty resolved runtime envs.
+        for env_map, expected in (
+            ({}, '0'),
+            ({'BIBLIOTHEQUE_EMBEDDING_BASE_URL': ''}, '0'),
+            ({'BIBLIOTHEQUE_EMBEDDING_BASE_URL': '   \t '}, '0'),
+            ({'BIBLIOTHEQUE_EMBEDDING_BASE_URL': 'http://host.docker.internal:8081/v1'}, '1'),
+        ):
+            merged = {'services': {'bibliotheque': {'environment': env_map}}}
+            self.assertEqual(
+                sidecars_mod.sidecar_build_args(bib_spec, merged),
+                ('--build-arg', f'BIBLIOTHEQUE_REMOTE_EMBEDDINGS={expected}'),
+            )
+
+        # End-to-end Compose config check across exported shell env vs sidecar .env matrix.
+        compose_bin = [*deployment.engine_command(), 'compose']
+        cases = (
+            (None, 'BIBLIOTHEQUE_EMBEDDING_BASE_URL=\n', '0'),
+            ('http://exported.invalid/v1', '# omitted in sidecar .env\n', '0'),
+            ('', 'BIBLIOTHEQUE_EMBEDDING_BASE_URL=http://sidecar.invalid/v1\n', '1'),
+            (None, 'BIBLIOTHEQUE_EMBEDDING_BASE_URL="   "\n', '0'),
+        )
+        compose_src = (ROOT / 'sidecars' / 'bibliotheque' / 'compose.yaml').read_text()
+        for exported, env_text, expected in cases:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                sdir = root / 'sidecars' / 'bibliotheque'
+                sdir.mkdir(parents=True)
+                (root / 'base.yaml').write_text('services:\n  sidecar-egress-net:\n    image: scratch\n')
+                (sdir / 'compose.yaml').write_text(compose_src)
+                (sdir / '.env').write_text(env_text)
+                proc_env = {k: v for k, v in os.environ.items() if k != 'BIBLIOTHEQUE_EMBEDDING_BASE_URL'}
+                if exported is not None:
+                    proc_env['BIBLIOTHEQUE_EMBEDDING_BASE_URL'] = exported
+                out = subprocess.check_output(
+                    [*compose_bin, '-f', str(root / 'base.yaml'), '-f', str(sdir / 'compose.yaml'),
+                     '--env-file', str(sdir / '.env'), 'config', '--format', 'json'],
+                    cwd=root,
+                    env=proc_env,
+                    text=True,
+                )
+                merged = json.loads(out)
+                self.assertEqual(
+                    sidecars_mod.sidecar_build_args(bib_spec, merged),
+                    ('--build-arg', f'BIBLIOTHEQUE_REMOTE_EMBEDDINGS={expected}'),
+                    msg=f'exported={exported!r} env={env_text!r}',
+                )
+
+    def test_validate_enabled_sidecars_rejects_conflicting_build_images(self):
+        core = sidecars_mod.core_model_info({'name': 'private-hermes', 'services': {}, 'volumes': {}})
+        cfg = mock.Mock(project_name='private-hermes', network_prefix='10.203', funnel=False)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name in ('one', 'two'):
+                d = root / 'sidecars' / 'custom' / name
+                d.mkdir(parents=True)
+                (d / 'compose.yaml').write_text('services: {}\n')
+
+            def fake_capture(cmd):
+                svc = 'svc_one' if str(root / 'sidecars' / 'custom' / 'one' / 'compose.yaml') in cmd else 'svc_two'
+                return json.dumps({
+                    'services': {
+                        svc: {
+                            'network_mode': 'service:sidecar-egress-net',
+                            'cap_drop': ['ALL'],
+                            'build': {'context': '.'},
+                            'image': 'shared-custom:local',
+                        }
+                    }
+                })
+
+            with mock.patch.object(deployment, 'compose', side_effect=lambda c, extra=(), **kw: ['docker', 'compose', *[x for f in extra for x in ('-f', f)]]), \
+                 mock.patch.object(deployment, 'compose_base', return_value=['docker', 'compose']):
+                with self.assertRaisesRegex(ValueError, 'Conflicting build image'):
+                    sidecars_mod.validate_enabled_sidecars(
+                        root, ['custom/one', 'custom/two'], cfg, [], core, capture_fn=fake_capture
+                    )
+
+    def test_bibliotheque_entrypoint_interval_parsing_and_execv(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            'bibliotheque_entrypoint', ROOT / 'sidecars' / 'bibliotheque' / 'entrypoint.py'
+        )
+        ep = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ep)
+
+        self.assertEqual(ep.parse_interval_minutes(None), 0)
+        self.assertEqual(ep.parse_interval_minutes(''), 0)
+        self.assertEqual(ep.parse_interval_minutes('0'), 0)
+        self.assertEqual(ep.parse_interval_minutes('60'), 60)
+        for bad in ('-1', 'abc', '1.5'):
+            with self.assertRaises(ValueError):
+                ep.parse_interval_minutes(bad)
+
+        with mock.patch.dict(os.environ, {'BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES': '0'}), \
+             mock.patch.object(os, 'execv') as m_execv:
+            ep.main(['--extra'])
+            m_execv.assert_called_once_with(
+                sys.executable, [sys.executable, 'scripts/mcp_http_server.py', '--extra']
+            )
+
+        # Transient OSError launching reindex must not kill the scheduler thread; verify retry
+        import threading
+        server_proc = mock.Mock()
+        retried = threading.Event()
+        def _wait_server():
+            retried.wait(timeout=2)
+            return 0
+        server_proc.wait.side_effect = _wait_server
+        server_proc.poll.return_value = None
+        reindex_ok = mock.Mock()
+        reindex_ok.wait.return_value = 0
+        reindex_ok.poll.return_value = 0
+        calls = []
+        def _fake_popen(cmd, *a, **kw):
+            calls.append(cmd)
+            if len(calls) == 1:
+                return server_proc
+            if len(calls) == 2:
+                raise OSError('EAGAIN')
+            retried.set()
+            return reindex_ok
+        waits = [False, True]
+        orig_wait = threading.Event.wait
+        def _fast_wait(self_ev, timeout=None):
+            if timeout == 60:
+                return waits.pop(0) if waits else True
+            return orig_wait(self_ev, timeout)
+        with mock.patch.dict(os.environ, {
+                 'BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES': '1',
+                 'BIBLIOTHEQUE_REINDEX_ON_START': 'true',
+             }), \
+             mock.patch.object(subprocess, 'Popen', side_effect=_fake_popen), \
+             mock.patch.object(threading.Event, 'wait', _fast_wait), \
+             mock.patch.object(ep.signal, 'signal'):
+            self.assertEqual(ep.main([]), 0)
+        self.assertEqual(len(calls), 3)
+        self.assertIn('--summary-only', calls[1])
+        self.assertIn('--summary-only', calls[2])
+
+    def test_checksum_failure_warning_names_only_failed_namespace(self):
+        tor_uplink = network.Addresses('10.203').tor_uplink
+
+        def fake_run(*args, **kwargs):
+            if args[:4] == ('ip', '-j', '-4', 'addr'):
+                return mock.Mock(stdout=f'[{{"ifname":"eth0","addr_info":[{{"local":"{tor_uplink}"}}]}}]')
+            return mock.Mock(stdout='')
+
+        def fake_repair(inner, destinations, *, iface='client-0'):
+            if iface == 'client-2':
+                raise subprocess.CalledProcessError(1, ['tc'])
+
+        env = {
+            'NETWORK_PREFIX': '10.203',
+            'HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS': '11434',
+            'HERMES_INTEGRATIONS_LAN_ENDPOINTS': 'none',
+            'SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS': '8081',
+            'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS': 'none',
+            'PRIVATE_HERMES_NETWORK_PLATFORM': 'docker-desktop',
+            'TOR_ONION_ENABLED': 'false',
+        }
+        with tempfile.TemporaryDirectory() as td:
+            ip_fwd = Path(td) / 'ip_forward'
+            ip_fwd.write_text('0\n')
+            warn_file = Path(td) / 'warnings'
+            with mock.patch.dict('os.environ', env, clear=False), \
+                 mock.patch.object(network, 'IP_FORWARD', ip_fwd), \
+                 mock.patch.object(network, 'LOCAL_GRANT_WARNINGS', warn_file), \
+                 mock.patch.object(network, 'tunnel'), \
+                 mock.patch.object(network, 'connected', return_value=['10.203.80.0/24']), \
+                 mock.patch.object(network, 'run', side_effect=fake_run), \
+                 mock.patch.object(network, 'host_backend', return_value='192.168.65.254'), \
+                 mock.patch.object(network, 'repair_gre_reply_checksums', side_effect=fake_repair), \
+                 mock.patch.object(network, 'local_forwarding', return_value=([], [], ['-A FORWARD'])) as m_fwd, \
+                 mock.patch.object(network, 'enable_local_forwarding', return_value=None), \
+                 mock.patch.object(Path, 'mkdir', side_effect=RuntimeError('stop')):
+                with self.assertRaisesRegex(RuntimeError, 'stop'):
+                    network.router()
+            self.assertEqual(m_fwd.call_count, 1)
+            self.assertEqual(m_fwd.call_args.kwargs['iface'], 'client-0')
+            self.assertEqual(
+                warn_file.read_text().splitlines(),
+                ['GRE TCP checksum repair unavailable for sidecar-egress-net. Local forwarding closed for sidecar-egress-net.'],
+            )
+
+
+if __name__ == '__main__':
+    unittest.main()

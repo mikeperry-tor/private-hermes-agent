@@ -9,8 +9,8 @@ import subprocess
 import sys
 from deployment import (ROOT, check_bind_sources, check_engine, compose, compose_base, compose_files,
                         engine, engine_command, inspect_launch, maintenance_command, maintenance_compose, prepare_launch,
-                        parse_launch, remove_networks, render, require_engine_executable, settings, split_passthrough,
-                        subprocess_exit)
+                        parse_launch, read_env_binding, remove_networks, render, require_engine_executable, settings,
+                        split_passthrough, subprocess_exit)
 from addressing import DEFAULT_NETWORK_PREFIX, validate_network_prefix
 from auth import validate
 sys.path.insert(0, str(ROOT / 'components/provisioning'))
@@ -22,6 +22,9 @@ from provisioning import initialize_setup, ensure_research_config_dir
 import shared_permissions
 from project_mounts import (PROJECTS, SETTING, bind_sources, check_project_model, engine_views, parse_mounts,
                             overlaps, project_override, source_ids, valid_destination, validate_sources)
+from sidecars import (build_enabled_sidecars, core_model_info, list_managed_sidecars,
+                      read_enabled_sidecars, start_enabled_sidecars, stop_managed_sidecars,
+                      validate_enabled_sidecars)
 
 
 EXECUTOR_ROOTS = 'PRIVATE_HERMES_EXECUTOR_ROOTS'
@@ -173,11 +176,57 @@ def main_unlocked():
         return
     if args.action == 'down':
         all_command = maintenance_compose(all_ingress=True) + ['--profile', '*']
+        errors = []
         try:
             stop_funnel(all_command)
-        finally:
+        except Exception as error:
+            errors.append(error)
+        try:
+            raw_model = capture(all_command + ['config', '--format', 'json'])
+            parsed = json.loads(raw_model) if raw_model else {}
+            project_name = (parsed.get('name') or '').strip() if isinstance(parsed, dict) else ''
+            if not project_name:
+                errors.append(RuntimeError(
+                    'Managed sidecar cleanup failed: could not determine project name (Compose model returned no project name)'
+                ))
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            project_name = ''
+            errors.append(RuntimeError(
+                f'Managed sidecar cleanup failed: could not determine project name: {error}'
+            ))
+        if project_name:
+            try:
+                cids = list_managed_sidecars(project_name, engine_command(), capture_fn=capture)
+            except (OSError, subprocess.CalledProcessError) as error:
+                cids = []
+                errors.append(RuntimeError(
+                    f'Managed sidecar cleanup failed: could not list managed sidecars: {error}'
+                ))
+            if cids:
+                sidecar_errs = []
+                try:
+                    if capture(all_command + ['ps', '-q', '--status', 'running', 'hermes']):
+                        run(all_command + ['stop', '--timeout', '-1', 'hermes'])
+                except (OSError, subprocess.CalledProcessError) as error:
+                    sidecar_errs.append(f'could not pre-stop hermes: {error}')
+                stop_err = stop_managed_sidecars(cids, engine_command(), run_fn=run)
+                if stop_err:
+                    sidecar_errs.append(stop_err)
+                if sidecar_errs:
+                    errors.append(RuntimeError(
+                        f'Managed sidecar cleanup failed: {"; ".join(sidecar_errs)}'
+                    ))
+        try:
             run(all_command + ['down', '--timeout', '-1'])
             remove_networks(all_command)
+        except Exception as core_error:
+            for prior in errors:
+                print(str(prior), file=sys.stderr)
+            raise core_error
+        if len(errors) == 1:
+            raise errors[0]
+        if len(errors) > 1:
+            raise RuntimeError('; '.join(str(err) for err in errors)) from errors[0]
         return
     if args.action == 'compose':
         if not args.arguments:
@@ -242,6 +291,15 @@ def main_unlocked():
 
 
 def start_stack(config, prefix, command, mounts, original_sources):
+    enabled_specs = read_enabled_sidecars(ROOT)
+    enabled_sidecars = []
+    sidecar_core = None
+    if enabled_specs:
+        core_model = json.loads(capture(prefix + compose(config, all_ingress=True) + ['--profile', '*', 'config', '--format', 'json']))
+        sidecar_core = core_model_info(core_model)
+        enabled_sidecars = validate_enabled_sidecars(
+            ROOT, enabled_specs, config, prefix, sidecar_core, capture_fn=capture
+        )
     if mounts:
         require_same_project_mounts(command, mounts)
     inference = ['teep'] if config.teep else []
@@ -265,6 +323,8 @@ def start_stack(config, prefix, command, mounts, original_sources):
     # config checks need it.
     build = [service for service in selected if service not in network_endpoints] + ['x402_treazury']
     run(command + ['build', *build])
+    if enabled_sidecars:
+        build_enabled_sidecars(ROOT, config, prefix, enabled_sidecars, run)
     if not funnel:
         stop_funnel(prefix + compose(config, all_ingress=True))
     # A changed bind-mounted credential file does not itself recreate a
@@ -286,27 +346,37 @@ def start_stack(config, prefix, command, mounts, original_sources):
         if source_ids(mounts) != original_sources:
             raise ValueError(f'{SETTING} source changed before creation.')
     prepare_launch(command, model)
-    run(command + ['up', '-d', '--wait', '--no-deps', *infrastructure])
-    if inference:
-        # Force-recreate Teep so changes to config/teep/api_key or TEEP_HOST_PORT
-        # written into teep-auth/teep.toml by setup always take effect.
-        run(command + ['up', '-d', '--wait', '--no-deps', '--force-recreate', *inference])
-    executor = running_service(command, 'executor')
-    attached = attached_project_mounts(executor)
-    if attached != {str(target): str(source) for target, source in mounts.items()}:
-        raise RuntimeError(f'Executor mounts differ from the validated configuration. {RECOVERY}')
+    prev_remove_orphans = os.environ.get('COMPOSE_REMOVE_ORPHANS')
+    os.environ['COMPOSE_REMOVE_ORPHANS'] = 'false'
     try:
-        run(command + ['exec', '-T', '--user', '65534:65534', 'tor', 'cat', '/tmp/local-grant-warnings'])
-    except subprocess.CalledProcessError:
-        print('Could not read local grant warnings. Check the tor service logs.', file=sys.stderr)
-    controller = Controller(command, ROOT)
-    # Setup already removed research registrations. The recreated gateway
-    # reads that configuration without needing an old gateway's control RPC.
-    run(command + ['up', '-d', '--no-deps', '--force-recreate', *application],
-        env={**os.environ, EXECUTOR_ROOTS: json.dumps(executor_roots(attached))})
-    if funnel:
-        run(command + ['up', '-d', '--no-deps', *funnel])
-    controller.startup()
+        run(command + ['up', '-d', '--wait', '--no-deps', *infrastructure])
+        if inference:
+            # Force-recreate Teep so changes to config/teep/api_key or TEEP_HOST_PORT
+            # written into teep-auth/teep.toml by setup always take effect.
+            run(command + ['up', '-d', '--wait', '--no-deps', '--force-recreate', *inference])
+        executor = running_service(command, 'executor')
+        attached = attached_project_mounts(executor)
+        if attached != {str(target): str(source) for target, source in mounts.items()}:
+            raise RuntimeError(f'Executor mounts differ from the validated configuration. {RECOVERY}')
+        try:
+            run(command + ['exec', '-T', '--user', '65534:65534', 'tor', 'cat', '/tmp/local-grant-warnings'])
+        except subprocess.CalledProcessError:
+            print('Could not read local grant warnings. Check the tor service logs.', file=sys.stderr)
+        if enabled_sidecars:
+            start_enabled_sidecars(ROOT, config, prefix, enabled_sidecars, sidecar_core, run, capture_fn=capture)
+        controller = Controller(command, ROOT)
+        # Setup already removed research registrations. The recreated gateway
+        # reads that configuration without needing an old gateway's control RPC.
+        run(command + ['up', '-d', '--no-deps', '--force-recreate', *application],
+            env={**os.environ, EXECUTOR_ROOTS: json.dumps(executor_roots(attached))})
+        if funnel:
+            run(command + ['up', '-d', '--no-deps', *funnel])
+        controller.startup()
+    finally:
+        if prev_remove_orphans is None:
+            os.environ.pop('COMPOSE_REMOVE_ORPHANS', None)
+        else:
+            os.environ['COMPOSE_REMOVE_ORPHANS'] = prev_remove_orphans
 
 
 def main():

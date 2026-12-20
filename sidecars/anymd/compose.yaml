@@ -1,0 +1,58 @@
+# Opt-in Compose overlay for ghcr.io/sylphxai/anymd on sidecar-egress-net.
+#
+# Before `make up`, allowlist {"ip": "10.203.84.3", "port": 8080} (adjusting
+# 10.203 for NETWORK_PREFIX) in config/network/mcp-allowlist.json.
+# Launch with ./scripts/sidecars.py anymd up after `make up`, and stop with
+# ./scripts/sidecars.py anymd down (make down also stops managed sidecars).
+
+services:
+  anymd:
+    image: ghcr.io/sylphxai/anymd:latest
+    working_dir: /data/pdfs
+    command: ["--allow-dir=/data/pdfs"]
+    network_mode: service:sidecar-egress-net
+    depends_on:
+      sidecar-egress-net:
+        condition: service_healthy
+    env_file:
+      - path: sidecars/anymd/.env
+        required: false
+    environment:
+      MCP_TRANSPORT: "http"
+      MCP_HTTP_HOST: "${NETWORK_PREFIX:-10.203}.84.3"
+      MCP_HTTP_PORT: "8080"
+      MCP_ALLOWED_HOSTS: "${NETWORK_PREFIX:-10.203}.84.3,${NETWORK_PREFIX:-10.203}.84.3:8080"
+      ANYMD_CACHE_DIR: "/home/anymd/cache"
+      ANYMD_NO_PRO_HINT: "1"
+      HOME: "/tmp"
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      ALL_PROXY: ""
+      http_proxy: ""
+      https_proxy: ""
+      all_proxy: ""
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - type: bind
+        source: ${ANYMD_DOCS_DIR:-./data/documents}
+        target: /data/pdfs
+        read_only: true
+        bind:
+          create_host_path: false
+      # Pre-owned by UID 10001 in ghcr.io/sylphxai/anymd.
+      - anymd-cache:/home/anymd
+      # sidecar-egress-net drops engine DNS, so remote URL fetches route via Tor.
+      - type: bind
+        source: ./config/network/sidecar-resolv.conf
+        target: /etc/resolv.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+
+volumes:
+  anymd-cache: {}

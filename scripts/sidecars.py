@@ -1,0 +1,638 @@
+#!/usr/bin/env python3
+"""Manage opt-in sidecars attached to sidecar-egress-net.
+
+Usage: ./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|link|logs|ps|config> [args...]
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, replace
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT / 'scripts') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'scripts'))
+
+import deployment  # noqa: E402
+
+NAME_RE = re.compile(r'^[a-z0-9][a-z0-9_-]*\Z')
+SERVICE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]*\Z')
+SIDECAR_LABEL = 'private-hermes.sidecar'
+ENV_REQUIRED_BUILTINS = frozenset({'gitlab', 'anymd', 'bibliotheque'})
+
+USAGE = """Usage: ./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|link|logs|ps|config> [args...]
+
+Built-in sidecars (under sidecars/<name>/):
+  gitlab        zereight050/gitlab-mcp (port 3002)
+  anymd         ghcr.io/sylphxai/anymd (port 8080)
+  bibliotheque  bibliotheque HTTP MCP (port 8601)
+  signal        signal-cli HTTP JSON-RPC daemon (port 8085)
+
+Custom sidecars:
+  custom/<name> User-defined overlay under sidecars/custom/<name>/compose.yaml
+
+Commands:
+  up           Attach and start the sidecar on the running stack's sidecar-egress-net
+  down         Stop and remove only this sidecar (make down also stops managed sidecars)
+  build [...]  Build the sidecar image (for source-built overlays such as bibliotheque)
+  reindex ...  Run bibliotheque scripts/reindex.py against mounted paths (bibliotheque only)
+  link [...]   Link a Signal device interactively (signal only)
+  logs [...]   Show sidecar logs (passes extra flags to compose logs)
+  ps           Show sidecar container status
+  config       Validate the combined Compose configuration (defaults to --quiet)
+"""
+
+
+@dataclass(frozen=True)
+class CoreModelInfo:
+    project_name: str
+    services: frozenset[str]
+    volumes: frozenset[str]
+    images: frozenset[str]
+
+
+@dataclass(frozen=True)
+class SidecarSpec:
+    spec: str
+    directory: Path
+    compose_file: Path
+    env_file: Path
+    services: tuple[str, ...]
+    build_services: tuple[str, ...]
+    is_custom: bool
+    build_args: tuple[str, ...] = ()
+
+
+def validate_spec(spec: str) -> tuple[bool, str]:
+    """Validate `<name>` or `custom/<name>` and return (is_custom, leaf_name)."""
+    if '/' in spec:
+        parts = spec.split('/')
+        if len(parts) != 2 or parts[0] != 'custom' or not NAME_RE.match(parts[1]):
+            raise ValueError(
+                f'Invalid sidecar name {spec!r}; use <name> for built-in sidecars '
+                'or custom/<name> for custom sidecars (lowercase letters, digits, hyphens, underscores).'
+            )
+        return True, parts[1]
+    if spec == 'custom' or not NAME_RE.match(spec):
+        raise ValueError(
+            f'Invalid sidecar name {spec!r}; use <name> for built-in sidecars '
+            'or custom/<name> for custom sidecars (lowercase letters, digits, hyphens, underscores).'
+        )
+    return False, spec
+
+
+def parse_enabled_sidecars(raw: str | None) -> list[str]:
+    """Parse comma-separated sidecar specs from ENABLED_SIDECARS."""
+    if raw is None:
+        return []
+    text = raw.strip()
+    if not text or text.lower() == 'none':
+        return []
+    seen: set[str] = set()
+    specs: list[str] = []
+    for part in text.split(','):
+        item = part.strip()
+        if not item:
+            raise ValueError('ENABLED_SIDECARS contains an empty entry; use comma-separated names or leave empty.')
+        validate_spec(item)
+        if item not in seen:
+            seen.add(item)
+            specs.append(item)
+    return specs
+
+
+def read_enabled_sidecars(root: Path = ROOT) -> list[str]:
+    """Read and parse ENABLED_SIDECARS using deployment.read_env_binding."""
+    value, _ = deployment.read_env_binding('ENABLED_SIDECARS', root=root)
+    return parse_enabled_sidecars(value)
+
+
+def _env_file_flags(root: Path, env_file: Path) -> list[str]:
+    flags: list[str] = []
+    root_env = root / '.env'
+    if root_env.is_file():
+        flags += ['--env-file', str(root_env)]
+    if env_file.is_file():
+        flags += ['--env-file', str(env_file)]
+    return flags
+
+
+def _default_capture(command: list[str], root: Path = ROOT) -> str:
+    deployment.require_engine_executable()
+    return subprocess.run(command, cwd=root, check=True, text=True, capture_output=True).stdout
+
+
+def _default_run(command: list[str], root: Path = ROOT) -> None:
+    deployment.require_engine_executable()
+    subprocess.run(command, cwd=root, check=True)
+
+
+def _canonical_image_ref(ref: str) -> str:
+    """Normalize a Docker/OCI image reference for collision comparison."""
+    name = ref.strip()
+    if not name:
+        return ''
+    digest = ''
+    if '@' in name:
+        name, digest = name.split('@', 1)
+        digest = '@' + digest
+    parts = name.split('/')
+    if len(parts) == 1:
+        registry, repo = 'docker.io', f'library/{parts[0]}'
+    elif '.' in parts[0] or ':' in parts[0] or parts[0] == 'localhost':
+        registry = parts[0].lower()
+        if registry == 'index.docker.io':
+            registry = 'docker.io'
+        repo = '/'.join(parts[1:])
+        if registry == 'docker.io' and '/' not in repo:
+            repo = f'library/{repo}'
+    else:
+        registry, repo = 'docker.io', name
+    last = repo.rsplit('/', 1)[-1]
+    if not digest and ':' not in last:
+        repo = f'{repo}:latest'
+    return f'{registry}/{repo}{digest}'
+
+
+def core_model_info(core_model: dict) -> CoreModelInfo:
+    """Extract managed project name and protected core services, volumes, and built images."""
+    project_name = (core_model.get('name') or '').strip()
+    services_map = core_model.get('services') or {}
+    volumes_map = core_model.get('volumes') or {}
+    volumes: set[str] = set()
+    for vol_key, vol_def in volumes_map.items():
+        volumes.add(vol_key)
+        if isinstance(vol_def, dict) and vol_def.get('name'):
+            volumes.add(str(vol_def['name']))
+    images: set[str] = set()
+    for svc_def in services_map.values():
+        if not isinstance(svc_def, dict) or not svc_def.get('build'):
+            continue
+        if svc_def.get('image'):
+            images.add(_canonical_image_ref(str(svc_def['image'])))
+        build = svc_def.get('build')
+        if isinstance(build, dict):
+            for tag in build.get('tags') or []:
+                images.add(_canonical_image_ref(str(tag)))
+    return CoreModelInfo(
+        project_name=project_name,
+        services=frozenset(services_map.keys()),
+        volumes=frozenset(volumes),
+        images=frozenset(images),
+    )
+
+
+def discover_sidecar(
+    root: Path,
+    spec: str,
+    *,
+    core: CoreModelInfo,
+    capture_fn=None,
+    require_env_file: bool = False,
+) -> SidecarSpec:
+    """Discover declared services in a sidecar overlay and validate service names."""
+    is_custom, leaf = validate_spec(spec)
+    directory = root / 'sidecars' / 'custom' / leaf if is_custom else root / 'sidecars' / leaf
+    compose_file = directory / 'compose.yaml'
+    env_file = directory / '.env'
+    if not compose_file.is_file():
+        raise ValueError(f'Sidecar {spec!r} not found (missing {compose_file.relative_to(root)}).')
+    if require_env_file and (not is_custom) and spec in ENV_REQUIRED_BUILTINS and not env_file.is_file():
+        raise ValueError(
+            f'Missing {env_file.relative_to(root)} for sidecar {spec!r}. '
+            f'Copy sidecars/{spec}/.env.example to sidecars/{spec}/.env (chmod 600) and fill in required values.'
+        )
+
+    cap = capture_fn or (lambda cmd: _default_capture(cmd, root))
+    cmd = [
+        *deployment.compose_base(),
+        '--project-directory', str(root),
+        *_env_file_flags(root, env_file),
+        '-f', str(compose_file),
+        'config', '--no-consistency', '--format', 'json',
+    ]
+    model = json.loads(cap(cmd))
+    services_map = model.get('services') or {}
+    if not isinstance(services_map, dict) or not services_map:
+        raise ValueError(f'No services defined in {compose_file.relative_to(root)}.')
+
+    services: list[str] = []
+    build_services: list[str] = []
+    for svc_name, svc_def in services_map.items():
+        if not SERVICE_RE.match(svc_name):
+            raise ValueError(
+                f'Sidecar {spec!r} defines invalid service name {svc_name!r}; '
+                'service names must start with an alphanumeric character.'
+            )
+        if svc_name in core.services:
+            raise ValueError(
+                f'Sidecar {spec!r} defines service {svc_name!r}, which conflicts with a core stack service.'
+            )
+        services.append(svc_name)
+        if (svc_def or {}).get('build'):
+            build_services.append(svc_name)
+
+    return SidecarSpec(
+        spec=spec,
+        directory=directory,
+        compose_file=compose_file,
+        env_file=env_file,
+        services=tuple(services),
+        build_services=tuple(build_services),
+        is_custom=is_custom,
+    )
+
+
+def validate_merged_sidecar_model(sidecar: SidecarSpec, merged_model: dict, core: CoreModelInfo) -> None:
+    """Validate the effective merged Compose model for isolation and core-state safety."""
+    services_map = merged_model.get('services') or {}
+    volumes_map = merged_model.get('volumes') or {}
+    for svc_name in sidecar.services:
+        svc_def = services_map.get(svc_name) or {}
+        net_mode = svc_def.get('network_mode')
+        if net_mode != 'service:sidecar-egress-net':
+            raise ValueError(
+                f'Sidecar {sidecar.spec!r} service {svc_name!r} must set '
+                f'network_mode: service:sidecar-egress-net in the effective model (found {net_mode!r}).'
+            )
+        if svc_def.get('privileged'):
+            raise ValueError(
+                f'Sidecar {sidecar.spec!r} service {svc_name!r} cannot run with privileged: true.'
+            )
+        cap_drop = [str(cap).upper() for cap in (svc_def.get('cap_drop') or [])]
+        if 'ALL' not in cap_drop:
+            raise ValueError(
+                f'Sidecar {sidecar.spec!r} service {svc_name!r} must set cap_drop: [ALL].'
+            )
+        if svc_def.get('cap_add'):
+            raise ValueError(
+                f'Sidecar {sidecar.spec!r} service {svc_name!r} cannot add Linux capabilities (cap_add).'
+            )
+        if svc_def.get('volumes_from'):
+            raise ValueError(
+                f'Sidecar {sidecar.spec!r} service {svc_name!r} cannot use volumes_from.'
+            )
+        for vol in svc_def.get('volumes') or []:
+            if isinstance(vol, dict) and vol.get('type') == 'volume':
+                src = vol.get('source')
+                vol_def = volumes_map.get(src) if isinstance(src, str) else None
+                resolved_name = vol_def.get('name') if isinstance(vol_def, dict) else None
+                if src in core.volumes or (resolved_name and resolved_name in core.volumes):
+                    raise ValueError(
+                        f'Sidecar {sidecar.spec!r} service {svc_name!r} cannot mount core volume {src!r}.'
+                    )
+        build = svc_def.get('build')
+        if build:
+            out_tags = []
+            if svc_def.get('image'):
+                out_tags.append(str(svc_def['image']))
+            if isinstance(build, dict):
+                out_tags.extend(str(tag) for tag in (build.get('tags') or []))
+            for tag in out_tags:
+                if _canonical_image_ref(tag) in core.images:
+                    raise ValueError(
+                        f'Sidecar {sidecar.spec!r} service {svc_name!r} cannot overwrite core image {tag!r}.'
+                    )
+
+
+@contextmanager
+def label_override(sidecar: SidecarSpec):
+    """Yield a temporary Compose override tagging every sidecar service as managed."""
+    override = {
+        'services': {
+            svc: {'labels': {SIDECAR_LABEL: 'true'}}
+            for svc in sidecar.services
+        }
+    }
+    fd, path = tempfile.mkstemp(prefix='.sidecar-override-', suffix='.json', dir=str(sidecar.directory))
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            json.dump(override, handle)
+        yield Path(path)
+    finally:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+
+
+def _insert_env_flags(base_cmd: list[str], env_flags: list[str]) -> list[str]:
+    if not env_flags:
+        return list(base_cmd)
+    idx = base_cmd.index('-f') if '-f' in base_cmd else len(base_cmd)
+    return [*base_cmd[:idx], *env_flags, *base_cmd[idx:]]
+
+
+def sidecar_compose_command(
+    root: Path,
+    config,
+    prefix: list[str],
+    sidecar: SidecarSpec,
+    override_file: Path | None = None,
+) -> list[str]:
+    """Build a Compose command inheriting the managed project identity and network prefix."""
+    extra = [str(sidecar.compose_file)]
+    if override_file is not None:
+        extra.append(str(override_file))
+    env_pin = [
+        'env',
+        f'COMPOSE_PROJECT_NAME={config.project_name}',
+        f'NETWORK_PREFIX={config.network_prefix}',
+        'COMPOSE_REMOVE_ORPHANS=false',
+    ]
+    base_cmd = deployment.compose(config, extra=extra)
+    env_flags = _env_file_flags(root, sidecar.env_file)
+    return [*env_pin, *prefix, *_insert_env_flags(base_cmd, env_flags)]
+
+
+def sidecar_maintenance_command(root: Path, sidecar: SidecarSpec, project_name: str) -> list[str]:
+    """Build a maintenance Compose command pinned to the core model's project identity."""
+    base_cmd = deployment.maintenance_compose(all_ingress=True, extra=[str(sidecar.compose_file)])
+    env_flags = _env_file_flags(root, sidecar.env_file)
+    pinned = _insert_env_flags(base_cmd, env_flags)
+    if project_name:
+        return ['env', f'COMPOSE_PROJECT_NAME={project_name}', *pinned]
+    return pinned
+
+
+def validate_enabled_sidecars(
+    root: Path,
+    specs: list[str],
+    config,
+    prefix: list[str],
+    core: CoreModelInfo,
+    *,
+    capture_fn=None,
+) -> list[SidecarSpec]:
+    """Discover and validate all enabled sidecars against the effective merged model."""
+    cap = capture_fn or (lambda cmd: _default_capture(cmd, root))
+    resolved: list[SidecarSpec] = []
+    seen_services: dict[str, str] = {}
+    seen_build_images: dict[str, str] = {}
+    for spec in specs:
+        sidecar = discover_sidecar(root, spec, core=core, capture_fn=cap, require_env_file=True)
+        for svc in sidecar.services:
+            if svc in seen_services:
+                raise ValueError(
+                    f'Duplicate sidecar service {svc!r} defined by both {seen_services[svc]!r} and {spec!r}.'
+                )
+            seen_services[svc] = spec
+        cmd = sidecar_compose_command(root, config, prefix, sidecar)
+        merged = json.loads(cap([*cmd, 'config', '--format', 'json']))
+        validate_merged_sidecar_model(sidecar, merged, core)
+        services_map = merged.get('services') or {}
+        for svc in sidecar.services:
+            svc_def = services_map.get(svc) or {}
+            build = svc_def.get('build')
+            if not build:
+                continue
+            out_tags = []
+            if svc_def.get('image'):
+                out_tags.append(str(svc_def['image']))
+            if isinstance(build, dict):
+                out_tags.extend(str(tag) for tag in (build.get('tags') or []))
+            for tag in out_tags:
+                canon = _canonical_image_ref(tag)
+                if canon in seen_build_images and seen_build_images[canon] != spec:
+                    raise ValueError(
+                        f'Conflicting build image {tag!r} defined by both '
+                        f'{seen_build_images[canon]!r} and {spec!r}.'
+                    )
+                seen_build_images[canon] = spec
+        resolved.append(replace(sidecar, build_args=sidecar_build_args(sidecar, merged)))
+    return resolved
+
+
+def sidecar_build_args(sidecar: SidecarSpec, merged: dict) -> tuple[str, ...]:
+    """Derive build arguments from the resolved runtime container environment."""
+    if sidecar.spec != 'bibliotheque':
+        return ()
+    svc = (merged.get('services') or {}).get('bibliotheque') or {}
+    env = svc.get('environment') or {}
+    url = str(env.get('BIBLIOTHEQUE_EMBEDDING_BASE_URL') or '').strip()
+    return ('--build-arg', f'BIBLIOTHEQUE_REMOTE_EMBEDDINGS={1 if url else 0}')
+
+
+def build_enabled_sidecars(root: Path, config, prefix: list[str], sidecars: list[SidecarSpec], run_fn) -> None:
+    """Build any source-built enabled sidecars before runtime startup."""
+    for sidecar in sidecars:
+        if not sidecar.build_services:
+            continue
+        cmd = sidecar_compose_command(root, config, prefix, sidecar)
+        run_fn([*cmd, 'build', *sidecar.build_args, *sidecar.build_services])
+
+
+def launch_sidecar(
+    root: Path,
+    config,
+    prefix: list[str],
+    sidecar: SidecarSpec,
+    core: CoreModelInfo,
+    *,
+    action: str = 'up',
+    extra: list[str] | tuple[str, ...] = (),
+    run_fn=None,
+    capture_fn=None,
+    prepare: bool = False,
+) -> None:
+    """Shared launch path for automatic startup and manual up, reindex, and link."""
+    runner = run_fn or (lambda c: _default_run(c, root))
+    cap = capture_fn or (lambda c: _default_capture(c, root))
+    if action == 'up':
+        launch_args = ['up', '-d', '--no-deps', *sidecar.services]
+        bind_args = ['up', '--no-deps', *sidecar.services]
+    elif action == 'reindex':
+        paths = list(extra) if extra else ['/data/pdfs']
+        launch_args = [
+            'run', '--rm', '--no-deps', '--entrypoint', 'python3',
+            sidecar.services[0], 'scripts/reindex.py', *paths,
+        ]
+        bind_args = launch_args
+    elif action == 'link':
+        link_args = list(extra) if extra else ['-n', 'HermesAgent']
+        launch_args = [
+            'run', '--rm', '--no-deps',
+            sidecar.services[0], '--config', '/var/lib/signal-cli', 'link', *link_args,
+        ]
+        bind_args = launch_args
+    else:
+        raise ValueError(f'Unsupported sidecar launch action: {action!r}')
+
+    override_ctx = label_override(sidecar) if action == 'up' else nullcontext(None)
+    with override_ctx as ov:
+        cmd = sidecar_compose_command(root, config, prefix, sidecar, override_file=ov)
+        if prepare:
+            deployment.check_engine()
+        bind_model = deployment.check_bind_sources(cmd, bind_args)
+        if prepare:
+            deployment.prepare_launch(cmd, bind_model)
+            _require_sidecar_net(cmd, root)
+        # Validate the complete merged model (including scale: 0 services) right before launch.
+        merged = json.loads(cap([*cmd, 'config', '--format', 'json']))
+        validate_merged_sidecar_model(sidecar, merged, core)
+        if action == 'link':
+            existing_signal = cap([*cmd, 'ps', '-a', '-q', *sidecar.services]).strip()
+            if existing_signal:
+                raise RuntimeError(
+                    'Stop and remove the signal sidecar before linking so signal-cli does not '
+                    'access /var/lib/signal-cli concurrently (keep the main stack running for Tor):\n'
+                    '  ./scripts/sidecars.py signal down\n'
+                    '  ./scripts/sidecars.py signal link -n HermesAgent\n'
+                    '  ./scripts/sidecars.py signal up'
+                )
+        runner([*cmd, *launch_args])
+
+
+def start_enabled_sidecars(
+    root: Path,
+    config,
+    prefix: list[str],
+    sidecars: list[SidecarSpec],
+    core: CoreModelInfo,
+    run_fn,
+    *,
+    capture_fn=None,
+) -> None:
+    """Start validated enabled sidecars through the shared launch path."""
+    for sidecar in sidecars:
+        launch_sidecar(
+            root, config, prefix, sidecar, core,
+            action='up', run_fn=run_fn, capture_fn=capture_fn, prepare=False,
+        )
+
+
+def list_managed_sidecars(project: str, engine_cmd: list[str], *, capture_fn) -> list[str]:
+    """Return container IDs of managed sidecars in this project."""
+    out = capture_fn([
+        *engine_cmd, 'ps', '-a',
+        '--filter', f'label=com.docker.compose.project={project}',
+        '--filter', f'label={SIDECAR_LABEL}=true',
+        '-q',
+    ])
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def stop_managed_sidecars(cids: list[str], engine_cmd: list[str], *, run_fn) -> str | None:
+    """Gracefully stop and remove managed sidecar containers without deleting volumes.
+
+    Returns an error string or None so callers can finish core teardown and
+    then fail visibly if cleanup encountered an error.
+    """
+    if not cids:
+        return None
+    errors: list[str] = []
+    try:
+        run_fn([*engine_cmd, 'stop', *cids])
+    except (OSError, subprocess.CalledProcessError) as error:
+        errors.append(f'could not stop sidecar container(s): {error}')
+    try:
+        run_fn([*engine_cmd, 'rm', *cids])
+    except (OSError, subprocess.CalledProcessError) as error:
+        errors.append(f'could not remove sidecar container(s): {error}')
+    return '; '.join(errors) if errors else None
+
+
+def _require_sidecar_net(compose_cmd: list[str], root: Path = ROOT) -> None:
+    net_id = _default_capture([*compose_cmd, 'ps', '-q', '--status', 'running', 'sidecar-egress-net'], root).strip()
+    if not net_id:
+        raise RuntimeError('sidecar-egress-net is not running. Start the stack first with: make up')
+    res = subprocess.run(
+        [*compose_cmd, 'exec', '-T', 'sidecar-egress-net', 'test', '-f', '/tmp/network-ready'],
+        cwd=root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(
+            'sidecar-egress-net is not ready yet (firewall initialization still in progress). '
+            'Wait for it to become healthy and retry.'
+        )
+
+
+def _load_core_info(base_cmd: list[str], root: Path = ROOT) -> CoreModelInfo:
+    model = json.loads(_default_capture([*base_cmd, '--profile', '*', 'config', '--format', 'json'], root))
+    return core_model_info(model)
+
+
+def cli(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args or args[0] in ('-h', '--help', 'help'):
+        print(USAGE, end='')
+        return 0
+    if len(args) < 2:
+        print(USAGE, end='', file=sys.stderr)
+        return 2
+
+    spec, subcmd, extra = args[0], args[1], args[2:]
+    if subcmd in ('-h', '--help', 'help'):
+        print(USAGE, end='')
+        return 0
+    if subcmd not in ('up', 'down', 'build', 'reindex', 'link', 'logs', 'ps', 'config'):
+        print(f'Unknown command: {subcmd}', file=sys.stderr)
+        print(USAGE, end='', file=sys.stderr)
+        return 2
+
+    if subcmd == 'reindex' and spec != 'bibliotheque':
+        print('reindex is only supported for the bibliotheque sidecar.', file=sys.stderr)
+        return 2
+    if subcmd == 'link' and spec != 'signal':
+        print('link is only supported for the signal sidecar.', file=sys.stderr)
+        return 2
+
+    # Maintenance operations (down, logs, ps) stay available even with invalid activation settings,
+    # pinned to the core maintenance model's project identity.
+    if subcmd in ('down', 'logs', 'ps'):
+        maint_core = _load_core_info(deployment.maintenance_compose(all_ingress=True), ROOT)
+        sidecar = discover_sidecar(ROOT, spec, core=maint_core)
+        cmd = sidecar_maintenance_command(ROOT, sidecar, maint_core.project_name)
+        if subcmd == 'down':
+            _default_run([*cmd, 'stop', *sidecar.services], ROOT)
+            _default_run([*cmd, 'rm', '-f', *sidecar.services], ROOT)
+        elif subcmd == 'logs':
+            _default_run([*cmd, 'logs', *extra, *sidecar.services], ROOT)
+        elif subcmd == 'ps':
+            _default_run([*cmd, 'ps', *sidecar.services], ROOT)
+        return 0
+
+    config, prefix = deployment.settings(allow_unused_teep=True)
+    core = _load_core_info([*prefix, *deployment.compose(config, all_ingress=True)], ROOT)
+    sidecar = discover_sidecar(
+        ROOT,
+        spec,
+        core=core,
+        require_env_file=(subcmd in ('up', 'reindex', 'build')),
+    )
+    if subcmd in ('config', 'build'):
+        cmd = sidecar_compose_command(ROOT, config, prefix, sidecar)
+        merged = json.loads(_default_capture([*cmd, 'config', '--format', 'json'], ROOT))
+        validate_merged_sidecar_model(sidecar, merged, core)
+        if subcmd == 'config':
+            if not extra:
+                extra = ['--quiet']
+            _default_run([*cmd, 'config', *extra], ROOT)
+        else:
+            build_args = sidecar_build_args(sidecar, merged)
+            _default_run([*cmd, 'build', *build_args, *extra, *sidecar.services], ROOT)
+        return 0
+    launch_sidecar(
+        ROOT, config, prefix, sidecar, core,
+        action=subcmd, extra=extra, prepare=True,
+    )
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(cli())
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(1) from None
+    except subprocess.CalledProcessError as exc:
+        deployment.subprocess_exit(exc)

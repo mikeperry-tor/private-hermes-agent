@@ -1059,7 +1059,12 @@ class NetworkModulePrefixTests(unittest.TestCase):
                     return len(data)
                 return orig_write_text(path, data, *args, **kwargs)
 
-            with patch.dict(os.environ, {'NETWORK_PREFIX': '10.205', 'TOR_ONION_ENABLED': 'true'}), \
+            with patch.dict(os.environ, {
+                    'NETWORK_PREFIX': '10.205',
+                    'TOR_ONION_ENABLED': 'true',
+                    'SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS': 'none',
+                    'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS': 'none',
+            }), \
                     patch.object(network_mod, 'IP_FORWARD', ip_forward), \
                     patch.object(network_mod, 'LOCAL_GRANT_WARNINGS', warnings_file), \
                     patch.object(network_mod, 'require_secret'), \

@@ -1,0 +1,1650 @@
+From 518699e036915f43075fec8c705cc5456e9c47f6 Mon Sep 17 00:00:00 2001
+From: Private Hermes <dev@private-hermes.local>
+Date: Sat, 19 Dec 2026 17:47:39 +0000
+Subject: [PATCH] feat(engine): add optional OpenAI-compatible remote text
+ embeddings
+
+---
+ core/engine.py               | 192 +++++++++++-
+ core/ingest.py               | 174 +++++++++--
+ core/search.py               |  20 +-
+ core/store.py                |  40 ++-
+ core/tools.py                |  11 +-
+ scripts/reindex.py           | 287 ++++++++++++++++--
+ tests/test_remote_reindex.py | 571 +++++++++++++++++++++++++++++++++++
+ 7 files changed, 1226 insertions(+), 69 deletions(-)
+ create mode 100644 tests/test_remote_reindex.py
+
+diff --git a/core/engine.py b/core/engine.py
+index a8fe0b4..fccba7e 100644
+--- a/core/engine.py
++++ b/core/engine.py
+@@ -9,9 +9,15 @@ enable_mem_pattern=False (12 GB + 27 GB swap observed without it).
+ """
+ from __future__ import annotations
+ 
++import hashlib
++import http.client
++import json
+ import os
+ import shutil
+ import sys
++import urllib.error
++import urllib.parse
++import urllib.request
+ import wave
+ from functools import lru_cache
+ 
+@@ -21,10 +27,6 @@ except ImportError:  # Windows: no flock; materialize is single-process there
+     fcntl = None
+ 
+ import numpy as np
+-import onnxruntime as ort
+-
+-from transformers import EmbeddingGemma2Processor  # noqa: E402
+-from PIL import Image  # noqa: E402
+ 
+ QUERY_PREFIX = "task: search result | query: "
+ DOC_PREFIX = "title: none | text: "
+@@ -35,6 +37,133 @@ MODEL_FILES = {
+ }
+ 
+ 
++def is_remote() -> bool:
++    return bool(os.environ.get("BIBLIOTHEQUE_EMBEDDING_BASE_URL", "").strip())
++
++
++def _remote_config() -> tuple[str, str, str, str, str, int, float]:
++    base = os.environ.get("BIBLIOTHEQUE_EMBEDDING_BASE_URL", "").strip().rstrip("/")
++    if not base:
++        raise RuntimeError("BIBLIOTHEQUE_EMBEDDING_BASE_URL is not set")
++    url = base if base.endswith("/embeddings") else f"{base}/embeddings"
++    model = os.environ.get("BIBLIOTHEQUE_EMBEDDING_MODEL", "").strip()
++    if not model:
++        raise RuntimeError("BIBLIOTHEQUE_EMBEDDING_MODEL is required when BIBLIOTHEQUE_EMBEDDING_BASE_URL is set")
++    api_key = os.environ.get("BIBLIOTHEQUE_EMBEDDING_API_KEY", "").strip()
++    if any(ch in api_key for ch in ("\r", "\n", "\x00")):
++        raise EmbeddingProviderError("BIBLIOTHEQUE_EMBEDDING_API_KEY contains invalid control characters")
++    q_prefix = os.environ.get("BIBLIOTHEQUE_QUERY_PREFIX", "")
++    d_prefix = os.environ.get("BIBLIOTHEQUE_DOC_PREFIX", "")
++    batch_size = max(1, int(os.environ.get("BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE", "32")))
++    timeout = float(os.environ.get("BIBLIOTHEQUE_EMBEDDING_TIMEOUT", "60"))
++    return url, model, api_key, q_prefix, d_prefix, batch_size, timeout
++
++
++class EmbeddingProviderError(RuntimeError):
++    """Fatal remote embedding provider, transport, or response error."""
++
++
++class EmbeddingDimensionMismatchError(EmbeddingProviderError):
++    """Fatal embedding dimension mismatch against an existing store."""
++
++
++def _url_origin(url: str) -> tuple[str, str, int] | None:
++    parsed = urllib.parse.urlparse(url)
++    scheme = (parsed.scheme or "").lower()
++    host = (parsed.hostname or "").lower()
++    if scheme not in ("http", "https") or not host:
++        return None
++    try:
++        port = parsed.port or (443 if scheme == "https" else 80)
++    except ValueError:
++        return None
++    return scheme, host, port
++
++
++class _NoCrossOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
++    def redirect_request(self, req, fp, code, msg, headers, newurl):
++        resolved = urllib.parse.urljoin(req.full_url, newurl)
++        src_origin = _url_origin(req.full_url)
++        dst_origin = _url_origin(resolved)
++        if src_origin is None or dst_origin is None or src_origin != dst_origin:
++            raise EmbeddingProviderError(
++                "remote embedding endpoint redirected to a different origin"
++            )
++        return super().redirect_request(req, fp, code, msg, headers, resolved)
++
++
++def _remote_embed(texts: list[str]) -> list[np.ndarray]:
++    if not texts:
++        return []
++    url, model, api_key, _qp, _dp, batch_size, timeout = _remote_config()
++    if _url_origin(url) is None:
++        raise EmbeddingProviderError("BIBLIOTHEQUE_EMBEDDING_BASE_URL must be a valid http(s) URL")
++    headers = {"Content-Type": "application/json"}
++    if api_key:
++        headers["Authorization"] = f"Bearer {api_key}"
++    opener = urllib.request.build_opener(_NoCrossOriginRedirectHandler())
++    out: list[np.ndarray] = []
++    expected_dim: int | None = None
++    for i in range(0, len(texts), batch_size):
++        batch = texts[i:i + batch_size]
++        payload = json.dumps({
++            "model": model,
++            "input": batch,
++            "encoding_format": "float",
++        }).encode("utf-8")
++        req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
++        try:
++            with opener.open(req, timeout=timeout) as resp:
++                body = json.loads(resp.read().decode("utf-8"))
++        except EmbeddingProviderError:
++            raise
++        except urllib.error.HTTPError as ex:
++            raise EmbeddingProviderError(f"remote embedding endpoint returned HTTP {ex.code}") from None
++        except urllib.error.URLError as ex:
++            raise EmbeddingProviderError(f"remote embedding request failed: {ex.reason}") from None
++        except (http.client.HTTPException, OSError, TimeoutError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as ex:
++            raise EmbeddingProviderError(f"remote embedding request failed: {type(ex).__name__}") from None
++        if not isinstance(body, dict):
++            raise EmbeddingProviderError("remote embedding returned non-object JSON response")
++        data = body.get("data")
++        if not isinstance(data, list) or len(data) != len(batch):
++            raise EmbeddingProviderError(
++                f"remote embedding returned {len(data) if isinstance(data, list) else 'invalid'} "
++                f"vectors for {len(batch)} inputs"
++            )
++        by_index: dict[int, dict] = {}
++        for item in data:
++            if not isinstance(item, dict):
++                raise EmbeddingProviderError("remote embedding returned non-object item")
++            idx = item.get("index")
++            if isinstance(idx, bool) or not isinstance(idx, int) or not (0 <= idx < len(batch)) or idx in by_index:
++                raise EmbeddingProviderError("remote embedding returned invalid or duplicate response index")
++            by_index[idx] = item
++        for idx in range(len(batch)):
++            raw_vec = by_index[idx].get("embedding")
++            if not isinstance(raw_vec, list) or not raw_vec:
++                raise EmbeddingProviderError("remote embedding returned empty or non-list vector")
++            try:
++                vec = np.asarray(raw_vec, dtype=np.float32)
++            except (TypeError, ValueError, OverflowError):
++                raise EmbeddingProviderError("remote embedding returned non-numeric vector") from None
++            if vec.ndim != 1 or vec.size == 0:
++                raise EmbeddingProviderError("remote embedding returned invalid vector shape")
++            if not bool(np.all(np.isfinite(vec))):
++                raise EmbeddingProviderError("remote embedding returned non-finite vector")
++            if expected_dim is None:
++                expected_dim = int(vec.size)
++            elif int(vec.size) != expected_dim:
++                raise EmbeddingProviderError(
++                    f"remote embedding returned inconsistent dimensions: expected {expected_dim}, got {vec.size}"
++                )
++            norm = float(np.linalg.norm(vec))
++            if norm == 0.0 or not np.isfinite(norm):
++                raise EmbeddingProviderError("remote embedding returned zero or non-finite vector")
++            out.append(vec / norm)
++    return out
++
++
+ _REAL = os.path.expanduser("~/.cache/bibliotheque/onnx-real")
+ 
+ 
+@@ -205,7 +334,8 @@ def snap_dir() -> str:
+     return _materialize(src) if _external_escapes(src) else src
+ 
+ 
+-def _sess(model_path: str) -> ort.InferenceSession:
++def _sess(model_path: str):
++    import onnxruntime as ort
+     so = ort.SessionOptions()
+     so.enable_mem_pattern = False  # memory law
+     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+@@ -219,21 +349,22 @@ def _processor():
+     # from_pretrained(repo_id, local_files_only=True) fails on a cold bootstrap
+     # ("Can't load feature extractor ... preprocessor_config.json") with every file
+     # sitting on disk. The snapshot dir is the same one snap_dir() uses (~480MB).
++    from transformers import EmbeddingGemma2Processor
+     return EmbeddingGemma2Processor.from_pretrained(_snapshot_dir(), local_files_only=True)
+ 
+ 
+ @lru_cache(maxsize=4)
+-def _trunk() -> ort.InferenceSession:
++def _trunk():
+     return _sess(os.path.join(snap_dir(), MODEL_FILES["trunk"]))
+ 
+ 
+ @lru_cache(maxsize=2)
+-def _vis() -> ort.InferenceSession:
++def _vis():
+     return _sess(os.path.join(snap_dir(), MODEL_FILES["vision"]))
+ 
+ 
+ @lru_cache(maxsize=2)
+-def _aud() -> ort.InferenceSession:
++def _aud():
+     return _sess(os.path.join(snap_dir(), MODEL_FILES["audio"]))
+ 
+ 
+@@ -259,6 +390,13 @@ def _finish(feeds: dict) -> np.ndarray:
+ 
+ 
+ def embed_query(q: str) -> np.ndarray:
++    if is_remote():
++        q_clean = q.strip()
++        if not q_clean:
++            raise ValueError("empty query")
++        _, _, _, q_prefix, _, _, _ = _remote_config()
++        text = (q_prefix + q_clean) if q_prefix else q_clean
++        return _remote_embed([text])[0]
+     q = (QUERY_PREFIX + q.strip()).strip()
+     p = _processor()(text=[q], return_tensors="np")
+     return _finish(_cap_tokens({"input_ids": p["input_ids"].astype(np.int64),
+@@ -266,7 +404,24 @@ def embed_query(q: str) -> np.ndarray:
+                     "image_features": Z, "video_features": Z, "audio_features": Z}))
+ 
+ 
++def embed_docs(raws: list[str]) -> list[np.ndarray]:
++    if not raws:
++        return []
++    if is_remote():
++        _, _, _, _, d_prefix, _, _ = _remote_config()
++        prepared: list[str] = []
++        for raw in raws:
++            stripped = raw.strip()
++            if not stripped:
++                raise ValueError("empty text chunk")
++            prepared.append(d_prefix + stripped if d_prefix else stripped)
++        return _remote_embed(prepared)
++    return [embed_doc(raw) for raw in raws]
++
++
+ def embed_doc(raw: str) -> np.ndarray:
++    if is_remote():
++        return embed_docs([raw])[0]
+     raw = (DOC_PREFIX + raw.strip()).strip()
+     if raw == DOC_PREFIX.strip():
+         raise ValueError("empty text chunk")
+@@ -281,6 +436,8 @@ def embed_plain(raw: str) -> np.ndarray:
+     raw = raw.strip()
+     if not raw:
+         raise ValueError("empty text chunk")
++    if is_remote():
++        return _remote_embed([raw])[0]
+     p = _processor()(text=[raw], return_tensors="np")
+     return _finish(_cap_tokens({"input_ids": p["input_ids"].astype(np.int64),
+                     "attention_mask": p["attention_mask"].astype(np.int64),
+@@ -288,6 +445,9 @@ def embed_plain(raw: str) -> np.ndarray:
+ 
+ 
+ def embed_image(path: str) -> np.ndarray:
++    if is_remote():
++        raise NotImplementedError("image embedding is unavailable in remote text-only mode")
++    from PIL import Image
+     img = Image.open(path).convert("RGB")
+     # ponytail: oversized images blow up the soft-token patch grid → onnxruntime
+     # arena abort (observed: 14 TB single-buffer request kills the process).
+@@ -307,6 +467,8 @@ def embed_image(path: str) -> np.ndarray:
+ 
+ 
+ def embed_audio(path: str) -> np.ndarray:
++    if is_remote():
++        raise NotImplementedError("audio embedding is unavailable in remote text-only mode")
+     with wave.open(path, "rb") as w:
+         a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+     p = _processor()(audio=[a], sampling_rate=16000, return_tensors="np")
+@@ -321,14 +483,20 @@ def embed_audio(path: str) -> np.ndarray:
+ 
+ 
+ def embedder_stamp() -> str:
+-    """Identity of the currently-loadable embedder: pinned revision + trunk size.
++    """Identity of the currently-loadable embedder: pinned revision + trunk size,
++    or config-derived remote model + prefix hash when remote mode is active.
+ 
+-    Size, not hash: hashing the ~480MB trunk on every status call is waste, while
+-    the size still catches a hand-swapped model directory and a revision bump
+-    rewrites the string anyway. upgrade: sha256 if a size-collision matters.
+     Never raises: a headless/cold lane must keep serving status; store.embedder_status
+     reports engine=None there instead of a verdict.
+     """
++    if is_remote():
++        model = os.environ.get("BIBLIOTHEQUE_EMBEDDING_MODEL", "").strip()
++        if not model:
++            return "remote@unresolved"
++        q_prefix = os.environ.get("BIBLIOTHEQUE_QUERY_PREFIX", "")
++        d_prefix = os.environ.get("BIBLIOTHEQUE_DOC_PREFIX", "")
++        phash = hashlib.sha256(f"{q_prefix}\0{d_prefix}".encode("utf-8")).hexdigest()[:12]
++        return f"remote:{model}:{phash}"
+     try:
+         from .model_pin import REVISION
+         trunk = os.path.join(snap_dir(), MODEL_FILES["trunk"])
+diff --git a/core/ingest.py b/core/ingest.py
+index 2fbc90b..fc31620 100644
+--- a/core/ingest.py
++++ b/core/ingest.py
+@@ -12,6 +12,7 @@ import io
+ import os
+ import re
+ import shutil
++import stat
+ import subprocess
+ import sys
+ import tempfile
+@@ -21,7 +22,20 @@ from html.parser import HTMLParser
+ import numpy as np
+ 
+ from . import store
+-from .engine import embed_audio, embed_doc, embed_image
++from .engine import (
++    EmbeddingDimensionMismatchError,
++    EmbeddingProviderError,
++    embed_audio,
++    embed_doc,
++    embed_docs,
++    embed_image,
++    is_remote,
++)
++
++def _embed_text_batch(raws: list[str]) -> list[np.ndarray]:
++    if is_remote():
++        return embed_docs(raws)
++    return [embed_doc(raw) for raw in raws]
+ 
+ import email
+ import email.header
+@@ -64,7 +78,7 @@ class ConverterError(RuntimeError):
+ # rag-sources.yaml exclusions, mirrored verbatim (fleet corpus parity)
+ EXCLUDE_PATTERNS = (
+     "*/.obsidian/*", "*/.trash/*", "*/.hub/*", "*/cache/*", "*/cache_documents/*",
+-    "*/agent-state-exports-flat/*", "*/.DS_Store", "*.tmp", "*.bak", "*.partial",
++    "*/agent-state-exports-flat/*", "*/.DS_Store", "*/._*", "*.tmp", "*.bak", "*.partial",
+     "*.db", "*.db-wal", "*.db-shm", "*.enc",
+ )
+ 
+@@ -660,6 +674,10 @@ def thumb256(path: str) -> bytes | None:
+         buf = io.BytesIO()
+         img.save(buf, format="PNG")
+         return buf.getvalue()
++    except OSError as ex:
++        if ex.errno is not None:
++            raise
++        return None
+     except Exception:
+         return None
+ 
+@@ -670,6 +688,28 @@ def cache_dir() -> str:
+     return d
+ 
+ 
++def _is_missing(path: str) -> bool:
++    """Return True only on confirmed ENOENT (never on EACCES/EIO)."""
++    try:
++        os.lstat(path)
++        return False
++    except FileNotFoundError:
++        return True
++    except OSError:
++        return False
++
++
++def _is_missing_or_symlink(path: str) -> bool:
++    """Return True only when path is confirmed missing (ENOENT) or a symlink."""
++    try:
++        st = os.lstat(path)
++        return stat.S_ISLNK(st.st_mode)
++    except FileNotFoundError:
++        return True
++    except OSError:
++        return False
++
++
+ def _fingerprint(path: str) -> str:
+     """mtime+size signature for incremental skip (no content reads)."""
+     try:
+@@ -689,14 +729,17 @@ def index_file(c, path: str, incremental: bool = True,
+     kind = "text" if ext else kind_of(path)
+     if kind is None:
+         return 0, [{"uri": path, "code": "unsupported_ext"}]
++    if is_remote() and kind in ("image", "audio", "video"):
++        return 0, [{"uri": path, "code": "unsupported_remote_media"}]
+     uri = os.path.abspath(path)
++    fp_before = _fingerprint(path)
+     if incremental:
+-        fp = _fingerprint(path)
+         row = c.execute("SELECT fp FROM fingerprints WHERE uri = ?", (uri,)).fetchone()
+-        if row and fp and row[0] == fp:
++        if row and fp_before and row[0] == fp_before:
+             return -1, []  # unchanged since last ingest — skip, no re-embed
+     rows: list[dict] = []
+     extra_skips: list[dict] = []  # non-fatal warnings on a successfully indexed file (frame_cap)
++    label = f"{os.path.basename(path)} — {os.path.basename(os.path.dirname(path))}"
+     try:
+         if e in SUBS_EXT or e in TEXT_EXT or e in EMAIL_MSG_EXT or e in EMAIL_MBOX_EXT:
+             size = os.path.getsize(path)
+@@ -707,9 +750,12 @@ def index_file(c, path: str, incremental: bool = True,
+                 chunks = subs_chunks(f.read())
+             if not chunks:
+                 return 0, [{"uri": path, "code": "empty"}]
+-            for s, e2, text in chunks:
++            vecs = _embed_text_batch([text for _, _, text in chunks] + [label])
++            for (s, e2, text), vec in zip(chunks, vecs[:-1]):
+                 rows.append({"uri": uri, "kind": "text", "span_start": s, "span_end": e2,
+-                             "snippet": text, "vec": embed_doc(text), "thumb": None})
++                             "snippet": text, "vec": vec, "thumb": None})
++            rows.append({"uri": uri, "kind": "text", "span_start": -1.0, "span_end": -1.0,
++                         "snippet": label, "vec": vecs[-1], "thumb": None})
+         elif e in TEXT_EXT or e in DOC_ANYDOC_EXT or e in DOC_HTML_EXT or e in DOC_RST_EXT \
+                 or e in DOC_PDF_EXT or e in EMAIL_MSG_EXT or e in EMAIL_MBOX_EXT:
+             if e in EMAIL_MSG_EXT or e in EMAIL_MBOX_EXT:
+@@ -724,15 +770,24 @@ def index_file(c, path: str, incremental: bool = True,
+             chunks = text_chunks(raw)
+             if not chunks:
+                 return 0, [{"uri": path, "code": "empty"}]
+-            for s, e2, text in chunks:
++            vecs = _embed_text_batch([text for _, _, text in chunks] + [label])
++            for (s, e2, text), vec in zip(chunks, vecs[:-1]):
+                 rows.append({"uri": uri, "kind": "text", "span_start": s, "span_end": e2,
+-                             "snippet": text, "vec": embed_doc(text), "thumb": None})
++                             "snippet": text, "vec": vec, "thumb": None})
++            rows.append({"uri": uri, "kind": "text", "span_start": -1.0, "span_end": -1.0,
++                         "snippet": label, "vec": vecs[-1], "thumb": None})
+         elif kind == "image":
+             thumb = thumb256(path)
+             if thumb is None:
+                 return 0, [{"uri": path, "code": "corrupt_format"}]
++            try:
++                vec = embed_image(path)
++            except ValueError as ex:
++                if "image too large" in str(ex).lower():
++                    return 0, [{"uri": path, "code": "too_large", "detail": str(ex)[:200]}]
++                raise
+             rows.append({"uri": uri, "kind": "image", "span_start": 0.0, "span_end": 0.0,
+-                         "snippet": os.path.basename(path), "vec": embed_image(path),
++                         "snippet": os.path.basename(path), "vec": vec,
+                          "thumb": thumb})
+         elif kind == "audio":
+             try:
+@@ -748,7 +803,17 @@ def index_file(c, path: str, incremental: bool = True,
+                 pass  # no/undecodable audio stream in the container — frames cover the file
+                 # (embedder/model failures are RuntimeError/TimeoutExpired: they propagate
+                 # so the whole file fails loudly and re-ingests after the infra heals)
++    except EmbeddingProviderError:
++        raise
++    except FileNotFoundError as ex:
++        if _is_missing(path):
++            return 0, [{"uri": path, "code": "vanished"}]
++        return 0, [{"uri": path, "code": "read_error", "detail": str(ex)[:200]}]
++    except OSError as ex:
++        return 0, [{"uri": path, "code": "read_error", "detail": str(ex)[:200]}]
+     except ConverterError as ex:
++        if ex.code == "read_error" and _is_missing(path):
++            return 0, [{"uri": path, "code": "vanished"}]
+         return 0, [{"uri": path, "code": ex.code, "detail": str(ex)[:200]}]
+     except ImportError as ex:
+         # Engine deps gone (no torch/torchvision, stale model cache): every file
+@@ -763,11 +828,24 @@ def index_file(c, path: str, incremental: bool = True,
+     # Label row: filename + parent dir as its own embedded text row, so exact
+     # producer-label lookups ("C6", "narration_take3") resolve in BOTH lanes
+     # (dogfood structural miss). span_start=-1 avoids collision w/ content spans.
+-    label_rows_kind = rows[0]["kind"] if rows else "text"  # label rides the file's kind: kind=audio filters include it
+-    label = f"{os.path.basename(path)} — {os.path.basename(os.path.dirname(path))}"
+-    rows.append({"uri": uri, "kind": label_rows_kind, "span_start": -1.0, "span_end": -1.0,
+-                 "snippet": label, "vec": embed_doc(label), "thumb": None})
+-    store.upsert_uri(c, uri, rows, fp=_fingerprint(path))
++    if not any(r["span_start"] == -1.0 for r in rows):
++        label_rows_kind = rows[0]["kind"] if rows else "text"  # label rides the file's kind: kind=audio filters include it
++        rows.append({"uri": uri, "kind": label_rows_kind, "span_start": -1.0, "span_end": -1.0,
++                     "snippet": label, "vec": embed_doc(label), "thumb": None})
++    dim = int(np.asarray(rows[0]["vec"]).size)
++    if any(int(np.asarray(r["vec"]).size) != dim for r in rows):
++        raise EmbeddingProviderError("inconsistent embedding dimensions within file")
++    stored_dim = store.get_meta(c, "vec_dim")
++    if stored_dim is not None and int(stored_dim) != dim:
++        raise EmbeddingDimensionMismatchError(
++            f"store vector dimension mismatch: store={stored_dim}, active={dim}"
++        )
++    fp_after = _fingerprint(path)
++    if not fp_after and _is_missing(path):
++        return 0, [{"uri": path, "code": "vanished"}]
++    if not fp_before or fp_after != fp_before:
++        return 0, [{"uri": path, "code": "read_error", "detail": "file changed during indexing"}]
++    store.upsert_uri(c, uri, rows, fp=fp_before)
+     return len(rows), extra_skips
+ 
+ 
+@@ -786,7 +864,7 @@ def reap_missing(c, d: str) -> list[str]:
+             continue
+         if uri != base and not uri.startswith(base + os.sep):
+             continue
+-        if not os.path.exists(uri):
++        if _is_missing_or_symlink(uri):
+             gone.append(uri)
+     for uri in gone:
+         c.execute("DELETE FROM assets WHERE uri = ?", (uri,))
+@@ -797,30 +875,85 @@ def reap_missing(c, d: str) -> list[str]:
+     return gone
+ 
+ 
+-def index_dir(c, d: str, incremental: bool = True) -> dict:
++def index_dir(c, d: str, incremental: bool = True, kept_uris: set[str] | None = None) -> dict:
+     """Walk d, index every supported file. Per-file errors collected, never fatal."""
+     processed = skipped = added = unchanged = warned = 0
+     converter_unavailable = 0
++    fatal_skips = 0
+     skip_entries: list[dict] = []
+-    for dirpath, dirnames, filenames in os.walk(d, followlinks=False):  # explicit: no symlink loops
++    real_root = os.path.realpath(d)
++    abs_root = os.path.abspath(d)
++
++    def _on_walk_error(ex: OSError) -> None:
++        if isinstance(ex, FileNotFoundError):
++            missing = os.path.abspath(ex.filename) if isinstance(ex.filename, str) else None
++            if (
++                missing is not None
++                and missing not in (abs_root, real_root)
++                and os.path.isdir(real_root)
++                and os.path.realpath(d) == real_root
++            ):
++                nonlocal skipped
++                skipped += 1
++                skip_entries.append({"uri": ex.filename, "code": "vanished"})
++                return
++        raise ex
++
++    for dirpath, dirnames, filenames in os.walk(d, followlinks=False, onerror=_on_walk_error):  # explicit: no symlink loops
+         dirnames[:] = sorted(x for x in dirnames if not x.startswith("."))
+         for fn in sorted(filenames):
+             p = os.path.join(dirpath, fn)
++            if excluded(p, d):
++                continue
+             mchild = maildir_child(dirpath) and not fn.startswith(".")
+-            if kind_of(p) is None and not mchild:
++            if kind_of(p) is None and not mchild and not os.path.islink(p):
+                 continue
+-            if excluded(p, d):
++            real_p = os.path.realpath(p)
++            try:
++                confined = os.path.commonpath([real_root, real_p]) == real_root
++            except ValueError:
++                confined = False
++            if not confined:
++                skipped += 1
++                skip_entries.append({"uri": p, "code": "symlink_outside_root"})
+                 continue
+-            n, skip = index_file(c, p, incremental=incremental,
++            if excluded(real_p, real_root):
++                continue
++            try:
++                st = os.stat(real_p)
++            except FileNotFoundError:
++                skipped += 1
++                skip_entries.append({"uri": p, "code": "vanished"})
++                continue
++            except OSError:
++                skipped += 1
++                fatal_skips += 1
++                skip_entries.append({"uri": p, "code": "read_error"})
++                continue
++            if not stat.S_ISREG(st.st_mode):
++                skipped += 1
++                skip_entries.append({"uri": p, "code": "non_regular_file"})
++                continue
++            if kind_of(real_p) is None and not mchild:
++                continue
++            n, skip = index_file(c, real_p, incremental=incremental,
+                                  ext="eml" if mchild else None)
+             converter_unavailable += sum(
+                 entry.get("code") == "converter_unavailable" for entry in skip)
++            fatal_skips += sum(
++                entry.get("code") in ("read_error", "engine_unavailable", "converter_unavailable", "timeout")
++                for entry in skip
++            )
+             if n == -1:
+                 unchanged += 1
++                if kept_uris is not None:
++                    kept_uris.add(os.path.abspath(real_p))
+             else:
+                 if n:
+                     added += n
+                     processed += 1
++                    if kept_uris is not None:
++                        kept_uris.add(os.path.abspath(real_p))
+                     if skip:
+                         warned += 1
+                 elif skip:
+@@ -837,4 +970,5 @@ def index_dir(c, d: str, incremental: bool = True) -> dict:
+             "skips_total": skipped + warned, "warnings": warned,
+             "skips_truncated": skipped + warned > 20,
+             "converter_unavailable": converter_unavailable,
++            "fatal_skips": fatal_skips,
+             "reaped": len(reaped), "reaped_uris": reaped[:20]}
+\ No newline at end of file
+diff --git a/core/search.py b/core/search.py
+index 549bf74..1d92ec9 100644
+--- a/core/search.py
++++ b/core/search.py
+@@ -15,13 +15,17 @@ def search(root: str, query: str, k: int = 5, kind: str | None = None,
+     qvec = embed_query(query)
+     c = store.connect(root)
+     try:
+-        store.stamp_touch(c)  # first touch claims (or verifies) the embedder stamp
+-        semantic = store.search(c, qvec, k=max(k, 10), kind=kind,
+-                                include_thumbnails=include_thumbnails)
+-        keyword = store.keyword_search(c, query, k=max(k, 10), kind=kind,
+-                                       include_thumbnails=include_thumbnails)
+-        blended = store.rrf_blend(semantic, keyword, k=k)
+-        # semantic-only corpora (no fts rows, e.g. legacy stores) fall back cleanly
+-        return blended if blended else semantic
++        c.execute("BEGIN")
++        try:
++            store.check_embedder_compat(c, vec_dim=int(qvec.size), read_only=True)
++            semantic = store.search(c, qvec, k=max(k, 10), kind=kind,
++                                    include_thumbnails=include_thumbnails)
++            keyword = store.keyword_search(c, query, k=max(k, 10), kind=kind,
++                                           include_thumbnails=include_thumbnails)
++            blended = store.rrf_blend(semantic, keyword, k=k)
++            # semantic-only corpora (no fts rows, e.g. legacy stores) fall back cleanly
++            return blended if blended else semantic
++        finally:
++            c.rollback()
+     finally:
+         c.close()
+diff --git a/core/store.py b/core/store.py
+index c4dd66b..0e4e88a 100644
+--- a/core/store.py
++++ b/core/store.py
+@@ -131,6 +131,9 @@ def upsert_uri(c: sqlite3.Connection, uri: str, rows: list[dict], fp: str | None
+         )
+         if fp:
+             c.execute("INSERT INTO fingerprints(uri, fp) VALUES(?,?)", (uri, fp))
++        if rows and get_meta(c, "vec_dim") is None:
++            dim = int(np.asarray(rows[0]["vec"], dtype=np.float32).reshape(-1).size)
++            c.execute("INSERT OR REPLACE INTO store_meta(key, value) VALUES('vec_dim', ?)", (str(dim),))
+         c.commit()
+     except Exception:
+         c.rollback()
+@@ -299,7 +302,7 @@ def stamp_touch(c: sqlite3.Connection) -> None:
+     try:
+         from .engine import embedder_stamp
+         stamp = embedder_stamp()
+-        if stamp == "eg2@unresolved":
++        if stamp in ("eg2@unresolved", "remote@unresolved"):
+             # model-less lane: never claim the sentinel — claiming it would make
+             # every real embedder look "stale" (that mismatch never overwrites).
+             return
+@@ -308,6 +311,41 @@ def stamp_touch(c: sqlite3.Connection) -> None:
+         pass
+ 
+ 
++def check_embedder_compat(c: sqlite3.Connection, vec_dim: int | None = None,
++                          read_only: bool = False) -> None:
++    """Raise ValueError if the store's embedder stamp or vector dimension conflicts
++    with the active embedder. Never writes metadata when read_only=True."""
++    from .engine import embedder_stamp
++    stamp = embedder_stamp()
++    if stamp == "remote@unresolved":
++        raise ValueError(f"embedder configuration is incomplete ({stamp})")
++    if stamp == "eg2@unresolved":
++        # Preserve upstream stamp_touch behavior for model-less local eg2 lanes.
++        return
++    prior = get_meta(c, "embedder")
++    if prior is not None and prior != stamp:
++        raise ValueError(
++            f"store embedder stamp mismatch: store={prior!r}, active={stamp!r}; "
++            "run scripts/reindex.py to migrate this corpus"
++        )
++    if not read_only and prior is None:
++        set_meta(c, "embedder", stamp)
++    if vec_dim is not None:
++        prior_dim = get_meta(c, "vec_dim")
++        if prior_dim is not None and int(prior_dim) != int(vec_dim):
++            raise ValueError(
++                f"store vector dimension mismatch: store={prior_dim}, active={vec_dim}; "
++                "run scripts/reindex.py --full to rebuild this corpus"
++            )
++        if prior_dim is None:
++            row = c.execute("SELECT length(vec) FROM assets LIMIT 1").fetchone()
++            if row and row[0] and row[0] // 4 != int(vec_dim):
++                raise ValueError(
++                    f"store vector dimension mismatch: store={row[0] // 4}, active={vec_dim}; "
++                    "run scripts/reindex.py --full to rebuild this corpus"
++                )
++
++
+ def embedder_status(c: sqlite3.Connection) -> dict:
+     """Which embedder made this store's vectors vs which is loadable now."""
+     out: dict = {"store": get_meta(c, "embedder")}
+diff --git a/core/tools.py b/core/tools.py
+index b359c01..e39ba32 100644
+--- a/core/tools.py
++++ b/core/tools.py
+@@ -37,8 +37,8 @@ def tool_search(query: str, k: int = 5, root: str | None = None,
+ def tool_ingest_dir(path: str, root: str | None = None, **_x) -> dict:
+     root = _root(root)
+     c = store.connect(root)
+-    store.stamp_touch(c)  # first touch claims (or verifies) the embedder stamp
+     try:
++        store.check_embedder_compat(c)
+         result = ing.index_dir(c, path)
+         if bookmarks_enabled(_PKG_DIR):
+             # Opt-in bookmarks source: snapshot browser bookmarks into
+@@ -91,6 +91,7 @@ def tool_add_source(source: str, root: str | None = None, **_x) -> dict:
+         return {"code": "not_found", "source": source}
+     c = store.connect(root)
+     try:
++        store.check_embedder_compat(c)
+         if os.path.isdir(p):
+             return ing.index_dir(c, p)
+         # index_file returns -1 for "unchanged" — an internal sentinel index_dir
+@@ -105,8 +106,12 @@ def tool_status(root: str | None = None, **_x) -> dict:
+     root = _root(root)
+     c = store.connect(root)
+     try:
+-        s = store.stats(c)
+-        s["embedder"] = store.embedder_status(c)
++        c.execute("BEGIN")
++        try:
++            s = store.stats(c)
++            s["embedder"] = store.embedder_status(c)
++        finally:
++            c.rollback()
+     finally:
+         c.close()
+     s["root"] = root
+diff --git a/scripts/reindex.py b/scripts/reindex.py
+index e5b5d5a..e354fd3 100644
+--- a/scripts/reindex.py
++++ b/scripts/reindex.py
+@@ -17,18 +17,36 @@ would be a lie — status stays stale until the remaining roots are re-walked.
+ Direct-run: python3 scripts/reindex.py [--root ROOT] PATH [PATH ...]
+ """
+ import argparse
++import json
+ import os
++import shutil
++import signal
++import sqlite3
+ import sys
+ 
++try:
++    import fcntl
++except ImportError:
++    fcntl = None
++
+ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ sys.path.insert(0, REPO)
+ 
+ from core import ingest as ing  # noqa: E402
+ from core import store  # noqa: E402
+-from core.engine import embedder_stamp  # noqa: E402
++from core.engine import EmbeddingDimensionMismatchError, EmbeddingProviderError, embedder_stamp  # noqa: E402
+ from core.tools import DEFAULT_ROOT  # noqa: E402
+ 
+ 
++def _write_stage_meta(path: str, payload: dict) -> None:
++    tmp = f"{path}.tmp.{os.getpid()}"
++    with open(tmp, "w", encoding="utf-8") as fh:
++        json.dump(payload, fh, sort_keys=True)
++        fh.flush()
++        os.fsync(fh.fileno())
++    os.replace(tmp, path)
++
++
+ def main() -> int:
+     ap = argparse.ArgumentParser(description="Re-embed the given source roots "
+                                              "with the currently-loaded embedder.")
+@@ -36,41 +54,260 @@ def main() -> int:
+                                              "store does not remember them)")
+     ap.add_argument("--root", default=None, help="corpus root (default: config/env)"
+                     )
++    ap.add_argument("--replace", action="store_true",
++                    help="allow replacing existing URIs outside the supplied source roots")
++    ap.add_argument("--full", action="store_true",
++                    help="force a full rebuild instead of reusing unchanged fingerprints when the embedder stamp matches")
++    ap.add_argument("--summary-only", action="store_true",
++                    help="print aggregate counts only without per-file skip or removal paths")
+     a = ap.parse_args()
++    def _on_term(_signum, _frame):
++        raise SystemExit(143)
++    signal.signal(signal.SIGTERM, _on_term)
+     root = a.root or DEFAULT_ROOT
+     roots = [os.path.expanduser(p) for p in a.paths]
+-    bad = [p for p in roots if not os.path.exists(p)]
++    bad = [p for p in roots if not os.path.isdir(p) or os.path.islink(p.rstrip(os.sep) or os.sep)]
+     if bad:
+-        print("no such path:", ", ".join(bad), file=sys.stderr)
++        print("expected non-symlink directory path(s):", ", ".join(bad), file=sys.stderr)
+         return 1
+-    c = store.connect(root)
++    real_roots = [os.path.realpath(p) for p in roots]
++    corpus_dir = os.path.join(root, ".corpus")
++    os.makedirs(corpus_dir, exist_ok=True)
++    lock_fd = open(os.path.join(corpus_dir, ".reindex.lock"), "a+")
++    stage_root = os.path.join(corpus_dir, ".reindex-stage")
++    stage_c = None
++    cleanup_stage = False
+     try:
+-        # Nothing is deleted before the roots check: a typo'd run must not
+-        # fingerprint-wipe a healthy store.
+-        c.execute("DELETE FROM fingerprints")
+-        c.commit()
++        if fcntl is not None:
++            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
++        # Reclaim legacy random staging directories from older versions.
++        for entry in os.listdir(corpus_dir):
++            if entry.startswith(".reindex-stage-"):
++                shutil.rmtree(os.path.join(corpus_dir, entry), ignore_errors=True)
++        stamp = embedder_stamp()
++        live_db = store.db_path(root)
++        had_existing_rows = False
++        existing_stamp = None
++        incremental_mode = False
++        resumed_stage = False
++        stage_meta_path = os.path.join(stage_root, "stage-meta.json")
++        expected_stage_meta = {
++            "stamp": stamp,
++            "roots": sorted(set(real_roots)),
++            "replace": bool(a.replace),
++        }
++        try:
++            os.lstat(live_db)
++            live_db_exists = True
++        except FileNotFoundError:
++            live_db_exists = False
++        if live_db_exists:
++            existing_c = store.connect(root)
++            try:
++                existing_uris = [
++                    row[0]
++                    for row in existing_c.execute("SELECT DISTINCT uri FROM assets").fetchall()
++                    if isinstance(row[0], str) and os.path.isabs(row[0])
++                ]
++                had_existing_rows = bool(existing_uris)
++                existing_stamp = store.get_meta(existing_c, "embedder")
++                if not a.replace:
++                    uncovered = [
++                        u for u in existing_uris
++                        if not any(u == r or u.startswith(r + os.sep) for r in real_roots)
++                    ]
++                    if uncovered:
++                        print(
++                            f"reindex refused: {len(uncovered)} existing URI(s) outside the supplied "
++                            "roots would be discarded; pass all roots or --replace to rebuild.",
++                            file=sys.stderr,
++                        )
++                        return 1
++            finally:
++                existing_c.close()
++
++        # Resume a matching prior staging store unless --full was requested.
++        if (not a.full) and os.path.exists(stage_meta_path) and os.path.exists(store.db_path(stage_root)):
++            stage_meta = None
++            try:
++                with open(stage_meta_path, encoding="utf-8") as fh:
++                    stage_meta = json.load(fh)
++            except (FileNotFoundError, json.JSONDecodeError):
++                stage_meta = None
++            if stage_meta == expected_stage_meta:
++                cand_c = None
++                try:
++                    cand_c = store.connect(stage_root)
++                    cached_uris = cand_c.execute(
++                        "SELECT COUNT(DISTINCT uri) FROM assets"
++                    ).fetchone()[0]
++                    stage_c = cand_c
++                    cand_c = None
++                    resumed_stage = True
++                    incremental_mode = True
++                    print(
++                        f"resuming staged reindex from prior interrupted run "
++                        f"({cached_uris} cached file(s))",
++                        file=sys.stderr,
++                    )
++                except sqlite3.OperationalError:
++                    if cand_c is not None:
++                        cand_c.close()
++                    raise
++                except sqlite3.DatabaseError:
++                    if cand_c is not None:
++                        cand_c.close()
++                    stage_c = None
++
++        if stage_c is None:
++            if os.path.exists(stage_root):
++                shutil.rmtree(stage_root)
++            os.makedirs(stage_root, exist_ok=False)
++            stage_c = store.connect(stage_root)
++            if live_db_exists and (not a.full) and (not a.replace) and existing_stamp == stamp:
++                existing_c = store.connect(root)
++                try:
++                    existing_c.backup(stage_c)
++                finally:
++                    existing_c.close()
++                incremental_mode = True
++            elif had_existing_rows and existing_stamp != stamp:
++                print(
++                    f"embedder stamp changed ({existing_stamp!r} -> {stamp!r}); performing full rebuild",
++                    file=sys.stderr,
++                )
++            _write_stage_meta(stage_meta_path, expected_stage_meta)
+         total_added = 0
+-        for p in roots:
+-            res = ing.index_dir(c, p)
++        total_processed = 0
++        total_unchanged = 0
++        total_skipped = 0
++        total_fatal_skips = 0
++        total_reaped = 0
++        kept_uris: set[str] = set()
++        for p in real_roots:
++            res = ing.index_dir(stage_c, p, incremental=incremental_mode, kept_uris=kept_uris)
+             total_added += res["added"]
+-            print(f"[{p}]", res)
+-        # The one-fact check per URI: fingerprints were wiped at the start, so a
+-        # stored URI without one was never visited by this walk.
+-        uncovered = c.execute(
+-            "SELECT COUNT(*) FROM assets WHERE uri NOT IN (SELECT uri FROM fingerprints)"
+-        ).fetchone()[0]
+-        if uncovered:
+-            print(f"WARNING: {uncovered} URI(s) outside the supplied roots still carry "
+-                  "old-embedder vectors; stamp NOT rewritten (status stays stale until "
+-                  "they are re-walked).", file=sys.stderr)
+-            print(f"reindex partial: {total_added} rows added; no embedder stamp written")
++            total_processed += res["processed"]
++            total_unchanged += res.get("unchanged", 0)
++            total_skipped += res["skipped"]
++            total_fatal_skips += res.get("fatal_skips", 0)
++            total_reaped += res.get("reaped", 0)
++            if a.summary_only:
++                print(
++                    f"[{p}] processed={res['processed']} added={res['added']} "
++                    f"unchanged={res.get('unchanged', 0)} skipped={res['skipped']} "
++                    f"fatal_skips={res.get('fatal_skips', 0)} reaped={res.get('reaped', 0)}"
++                )
++            else:
++                print(f"[{p}]", res)
++        if incremental_mode:
++            # Reconcile staged URIs under walked roots against files confirmed
++            # unchanged or freshly indexed (catches truncated, corrupt, excluded,
++            # or symlinked-parent files that still exist on disk).
++            stale = [
++                row[0]
++                for row in stage_c.execute("SELECT DISTINCT uri FROM assets").fetchall()
++                if isinstance(row[0], str)
++                and os.path.isabs(row[0])
++                and any(row[0] == r or row[0].startswith(r + os.sep) for r in real_roots)
++                and row[0] not in kept_uris
++            ]
++            for uri in stale:
++                stage_c.execute("DELETE FROM assets WHERE uri = ?", (uri,))
++                stage_c.execute("DELETE FROM kw_fts WHERE uri = ?", (uri,))
++                stage_c.execute("DELETE FROM fingerprints WHERE uri = ?", (uri,))
++            if stale:
++                stage_c.commit()
++                total_reaped += len(stale)
++        if total_fatal_skips > 0:
++            print(
++                f"reindex failed: {total_fatal_skips} file(s) failed to read or extract; "
++                "live store left unchanged.",
++                file=sys.stderr,
++            )
++            return 1
++        if total_processed == 0 and total_unchanged == 0 and total_skipped > 0:
++            print(
++                f"reindex failed: 0 files indexed and {total_skipped} skipped; "
++                "live store left unchanged.",
++                file=sys.stderr,
++            )
++            return 1
++        staged_rows = stage_c.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
++        if staged_rows == 0 and had_existing_rows and not a.replace:
++            print(
++                "reindex refused: staged corpus is empty while live store has indexed documents; "
++                "pass --replace to clear.",
++                file=sys.stderr,
++            )
++            return 1
++        widths = [
++            row[0]
++            for row in stage_c.execute("SELECT DISTINCT length(vec) FROM assets").fetchall()
++            if row[0] is not None
++        ]
++        if len(widths) > 1:
++            cleanup_stage = True
++            print(
++                f"reindex failed: inconsistent vector widths in staged store ({widths}); "
++                "live store left unchanged.",
++                file=sys.stderr,
++            )
++            return 1
++        for p in real_roots:
++            if not os.path.isdir(p) or os.path.realpath(p) != p:
++                print(
++                    "reindex failed: source root became unavailable during indexing; "
++                    "live store left unchanged.",
++                    file=sys.stderr,
++                )
++                return 1
++        expected_dim = str(widths[0] // 4) if widths else None
++        if (
++            incremental_mode
++            and not resumed_stage
++            and total_added == 0
++            and total_reaped == 0
++            and store.get_meta(stage_c, "vec_dim") == expected_dim
++        ):
++            cleanup_stage = True
++            print(f"reindex complete: no changes ({total_unchanged} unchanged); embedder stamp -> {stamp}")
+             return 0
+-        stamp = embedder_stamp()
+-        store.set_meta(c, "embedder", stamp)
+-        print(f"reindex complete: {total_added} rows added; embedder stamp -> {stamp}")
++        store.set_meta(stage_c, "embedder", stamp)
++        if expected_dim is not None:
++            store.set_meta(stage_c, "vec_dim", expected_dim)
++        else:
++            stage_c.execute("DELETE FROM store_meta WHERE key = 'vec_dim'")
++            stage_c.commit()
++        live_c = store.connect(root)
++        try:
++            stage_c.backup(live_c)
++        finally:
++            live_c.close()
++        stage_c.close()
++        stage_c = None
++        cleanup_stage = True
++        print(
++            f"reindex complete: {total_added} rows added, {total_unchanged} unchanged, "
++            f"{total_reaped} removed; embedder stamp -> {stamp}"
++        )
+         return 0
++    except EmbeddingDimensionMismatchError as ex:
++        cleanup_stage = True
++        print(f"reindex failed: {ex}; live store left unchanged.", file=sys.stderr)
++        return 1
++    except (EmbeddingProviderError, OSError, sqlite3.OperationalError) as ex:
++        detail = f"{type(ex).__name__} (errno {ex.errno})" if (a.summary_only and isinstance(ex, OSError)) else str(ex)
++        print(f"reindex failed: {detail}; live store left unchanged.", file=sys.stderr)
++        return 1
+     finally:
+-        c.close()
++        if stage_c is not None:
++            stage_c.close()
++        if cleanup_stage and stage_root is not None:
++            shutil.rmtree(stage_root, ignore_errors=True)
++        if fcntl is not None:
++            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
++        lock_fd.close()
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/tests/test_remote_reindex.py b/tests/test_remote_reindex.py
+new file mode 100644
+index 0000000..3ea5a33
+--- /dev/null
++++ b/tests/test_remote_reindex.py
+@@ -0,0 +1,571 @@
++#!/usr/bin/env python3
++"""Unit tests for remote text embeddings, resumable staged reindex, and ENOENT handling."""
++from __future__ import annotations
++
++import builtins
++import errno
++import http.server
++import json
++import os
++import shutil
++import sqlite3
++import sys
++import tempfile
++import threading
++import unittest
++from pathlib import Path
++from unittest import mock
++
++import numpy as np
++
++REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++if REPO not in sys.path:
++    sys.path.insert(0, REPO)
++SCRIPTS = os.path.join(REPO, "scripts")
++if SCRIPTS not in sys.path:
++    sys.path.insert(0, SCRIPTS)
++
++from core import engine, ingest, store  # noqa: E402
++import reindex  # noqa: E402
++
++
++def _unit_vec(dim: int = 4, val: float = 1.0) -> np.ndarray:
++    v = np.zeros(dim, dtype=np.float32)
++    v[0] = val
++    return v
++
++
++class RemoteReindexTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self._td = tempfile.TemporaryDirectory(prefix="bib-reindex-")
++        self.tmp = Path(self._td.name)
++        self.docs = self.tmp / "docs"
++        self.docs.mkdir()
++        (self.docs / "a.txt").write_text(
++            "alpha document content long enough to exceed min_content_chars threshold"
++        )
++        (self.docs / "b.txt").write_text(
++            "beta document content long enough to exceed min_content_chars threshold"
++        )
++        # Broken internal symlink -> nonfatal vanished
++        os.symlink(str(self.docs / "does-not-exist.txt"), str(self.docs / "broken.txt"))
++        # Broken external symlink -> rejected as symlink_outside_root
++        os.symlink(str(self.tmp / "outside-missing.txt"), str(self.docs / "ext-broken.txt"))
++
++        self._env_patch = mock.patch.dict(
++            os.environ,
++            {
++                "BIBLIOTHEQUE_EMBEDDING_BASE_URL": "http://127.0.0.1:9",
++                "BIBLIOTHEQUE_EMBEDDING_MODEL": "test-model",
++            },
++        )
++        self._env_patch.start()
++
++    def tearDown(self) -> None:
++        self._env_patch.stop()
++        self._td.cleanup()
++
++    def _run_reindex(self, root: Path, *extra_args: str, embed_docs_fn) -> int:
++        with mock.patch.object(ingest, "embed_docs", side_effect=embed_docs_fn), \
++             mock.patch.object(ingest, "embed_doc", return_value=_unit_vec(4)), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(root), *extra_args]):
++            return reindex.main()
++
++    def test_resumable_staging_and_zero_new_file_publish(self) -> None:
++        root = self.tmp / "store"
++        calls: list[list[str]] = []
++        fail_beta = [True]
++
++        def fake_embed(texts):
++            calls.append(list(texts))
++            if fail_beta[0] and any("beta" in t for t in texts):
++                raise engine.EmbeddingProviderError("simulated timeout")
++            return [_unit_vec(4) for _ in texts]
++
++        rc1 = self._run_reindex(root, str(self.docs), embed_docs_fn=fake_embed)
++        self.assertEqual(rc1, 1)
++        self.assertFalse(os.path.exists(store.db_path(str(root))))
++        self.assertTrue((root / ".corpus" / ".reindex-stage" / "stage-meta.json").is_file())
++
++        # Retry resumes staging: only b.txt is embedded (1 call), a.txt is skipped as cached.
++        calls.clear()
++        fail_beta[0] = False
++        rc2 = self._run_reindex(root, str(self.docs), embed_docs_fn=fake_embed)
++        self.assertEqual(rc2, 0)
++        self.assertEqual(len(calls), 1)
++        self.assertFalse((root / ".corpus" / ".reindex-stage").exists())
++
++        c = store.connect(str(root))
++        try:
++            uris = sorted(os.path.basename(r[0]) for r in c.execute("SELECT DISTINCT uri FROM assets").fetchall())
++            meta_keys = sorted(r[0] for r in c.execute("SELECT key FROM store_meta").fetchall())
++        finally:
++            c.close()
++        self.assertEqual(uris, ["a.txt", "b.txt"])
++        self.assertEqual(meta_keys, ["embedder", "vec_dim"])
++
++        # Resumed staging with 0 new files (failing file removed before retry) still publishes.
++        root2 = self.tmp / "store-zero"
++        fail_beta[0] = True
++        self.assertEqual(self._run_reindex(root2, str(self.docs), embed_docs_fn=fake_embed), 1)
++        (self.docs / "b.txt").unlink()
++        calls.clear()
++        self.assertEqual(self._run_reindex(root2, str(self.docs), embed_docs_fn=fake_embed), 0)
++        self.assertEqual(len(calls), 0)
++        c2 = store.connect(str(root2))
++        try:
++            uris2 = [os.path.basename(r[0]) for r in c2.execute("SELECT DISTINCT uri FROM assets").fetchall()]
++        finally:
++            c2.close()
++        self.assertEqual(uris2, ["a.txt"])
++
++    def test_full_and_stamp_mismatch_discard_interrupted_stage(self) -> None:
++        calls: list[list[str]] = []
++        fail_beta = [True]
++
++        def fake_embed(texts):
++            calls.append(list(texts))
++            if fail_beta[0] and any("beta" in t for t in texts):
++                raise engine.EmbeddingProviderError("simulated timeout")
++            return [_unit_vec(4) for _ in texts]
++
++        # --full discards an interrupted stage and re-embeds both files.
++        root_full = self.tmp / "store-full"
++        self.assertEqual(self._run_reindex(root_full, str(self.docs), embed_docs_fn=fake_embed), 1)
++        fail_beta[0] = False
++        calls.clear()
++        self.assertEqual(self._run_reindex(root_full, "--full", str(self.docs), embed_docs_fn=fake_embed), 0)
++        self.assertEqual(len(calls), 2)
++
++        # Mismatched embedder model discards interrupted stage and re-embeds both files.
++        root_m = self.tmp / "store-mismatch"
++        fail_beta[0] = True
++        self.assertEqual(self._run_reindex(root_m, str(self.docs), embed_docs_fn=fake_embed), 1)
++        fail_beta[0] = False
++        calls.clear()
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_EMBEDDING_MODEL": "test-model-v2"}):
++            self.assertEqual(self._run_reindex(root_m, str(self.docs), embed_docs_fn=fake_embed), 0)
++        self.assertEqual(len(calls), 2)
++
++    def test_dimension_mismatch_invalidates_stage_for_clean_retry(self) -> None:
++        root = self.tmp / "store-dim"
++        mode = ["mismatch"]
++
++        def fake_embed(texts):
++            if mode[0] == "mismatch":
++                dim = 4 if any("alpha" in t for t in texts) else 8
++                return [_unit_vec(dim) for _ in texts]
++            return [_unit_vec(8) for _ in texts]
++
++        rc1 = self._run_reindex(root, str(self.docs), embed_docs_fn=fake_embed)
++        self.assertEqual(rc1, 1)
++        self.assertFalse((root / ".corpus" / ".reindex-stage").exists())
++
++        mode[0] = "dim8"
++        with mock.patch.object(ingest, "embed_docs", side_effect=fake_embed), \
++             mock.patch.object(ingest, "embed_doc", return_value=_unit_vec(8)), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(root), str(self.docs)]):
++            rc2 = reindex.main()
++        self.assertEqual(rc2, 0)
++
++    def test_failed_stage_reset_live_eio_and_sqlite_operational_error(self) -> None:
++        root = self.tmp / "store-err"
++        fail_beta = [True]
++
++        def fake_embed(texts):
++            if fail_beta[0] and any("beta" in t for t in texts):
++                raise engine.EmbeddingProviderError("simulated timeout")
++            return [_unit_vec(4) for _ in texts]
++
++        # Seed an interrupted stage.
++        self.assertEqual(self._run_reindex(root, str(self.docs), embed_docs_fn=fake_embed), 1)
++        fail_beta[0] = False
++
++        # Failed rmtree (respecting ignore_errors) must fail visibly.
++        def failing_rmtree(path, ignore_errors=False, *a, **kw):
++            if not ignore_errors:
++                raise PermissionError(13, "denied", path)
++
++        with mock.patch.object(shutil, "rmtree", side_effect=failing_rmtree):
++            self.assertEqual(self._run_reindex(root, "--full", str(self.docs), embed_docs_fn=fake_embed), 1)
++
++        # Transient OperationalError on stage open fails visibly and preserves stage.
++        orig_connect = store.connect
++
++        def op_err_connect(r):
++            if r.endswith(".reindex-stage"):
++                raise sqlite3.OperationalError("database is locked")
++            return orig_connect(r)
++
++        with mock.patch.object(store, "connect", side_effect=op_err_connect):
++            self.assertEqual(self._run_reindex(root, str(self.docs), embed_docs_fn=fake_embed), 1)
++        self.assertTrue((root / ".corpus" / ".reindex-stage" / "stage-meta.json").is_file())
++
++        # Publish a live store, then inject transient EIO on live_db lstat/stat.
++        self.assertEqual(self._run_reindex(root, str(self.docs), embed_docs_fn=fake_embed), 0)
++        live_p = store.db_path(str(root))
++        orig_lstat = os.lstat
++        orig_stat = os.stat
++
++        def eio_lstat(p, *a, **kw):
++            if p == live_p:
++                raise OSError(5, "I/O error", p)
++            return orig_lstat(p, *a, **kw)
++
++        def eio_stat(p, *a, **kw):
++            if p == live_p:
++                raise OSError(5, "I/O error", p)
++            return orig_stat(p, *a, **kw)
++
++        with mock.patch.object(os, "lstat", side_effect=eio_lstat), \
++             mock.patch.object(os, "stat", side_effect=eio_stat):
++            self.assertEqual(self._run_reindex(root, str(self.docs), embed_docs_fn=fake_embed), 1)
++
++    def test_eacces_wave_filename_and_walk_error_classification(self) -> None:
++        root = self.tmp / "store-acc"
++        c = store.connect(str(root))
++        try:
++            # EACCES after embedding must be read_error, not vanished.
++            a_path = str(self.docs / "a.txt")
++            orig_lstat = os.lstat
++            orig_stat = os.stat
++            orig_fp = ingest._fingerprint
++
++            def deny_a(fn):
++                def _wrapped(p, *a, **kw):
++                    if p == a_path:
++                        raise PermissionError(13, "denied", p)
++                    return fn(p, *a, **kw)
++                return _wrapped
++
++            with mock.patch.object(ingest, "embed_docs", return_value=[_unit_vec(4), _unit_vec(4)]), \
++                 mock.patch.object(ingest, "_fingerprint", side_effect=lambda p: "" if p == a_path else orig_fp(p)), \
++                 mock.patch.object(os, "lstat", side_effect=deny_a(orig_lstat)), \
++                 mock.patch.object(os, "stat", side_effect=deny_a(orig_stat)):
++                _, skips = ingest.index_file(c, a_path, incremental=False)
++            self.assertEqual([s["code"] for s in skips], ["read_error"])
++
++            # PermissionError on wave.txt must be read_error, not corrupt_format.
++            wave_path = str(self.docs / "wave.txt")
++            Path(wave_path).write_text("wave content long enough to exceed min_content_chars threshold")
++            orig_open = builtins.open
++
++            def deny_wave(p, *a, **kw):
++                if p == wave_path:
++                    raise PermissionError(13, "Permission denied", p)
++                return orig_open(p, *a, **kw)
++
++            with mock.patch.object(builtins, "open", side_effect=deny_wave):
++                _, skips_wave = ingest.index_file(c, wave_path, incremental=False)
++            self.assertEqual([s["code"] for s in skips_wave], ["read_error"])
++            os.unlink(wave_path)
++
++            # Vanished child dir in os.walk is nonfatal; PermissionError stays fatal.
++            orig_walk = os.walk
++
++            def walk_vanished_child(top, *a, **kw):
++                onerr = kw.get("onerror")
++                if onerr:
++                    onerr(FileNotFoundError(2, "No such file or directory", os.path.join(top, "gone-dir")))
++                return orig_walk(top, *a, **kw)
++
++            with mock.patch.object(ingest, "embed_docs", side_effect=lambda texts: [_unit_vec(4) for _ in texts]), \
++                 mock.patch.object(os, "walk", side_effect=walk_vanished_child):
++                res = ingest.index_dir(c, str(self.docs))
++            self.assertEqual(res["fatal_skips"], 0)
++            skip_codes = {e["code"] for e in res["skipped_detail"]}
++            self.assertIn("vanished", skip_codes)
++            self.assertIn("symlink_outside_root", skip_codes)
++
++            def walk_perm_err(top, *a, **kw):
++                onerr = kw.get("onerror")
++                if onerr:
++                    onerr(PermissionError(13, "Permission denied", os.path.join(top, "secret-dir")))
++                return iter(())
++
++            with mock.patch.object(os, "walk", side_effect=walk_perm_err):
++                with self.assertRaises(PermissionError):
++                    ingest.index_dir(c, str(self.docs))
++
++            # macOS AppleDouble dotfiles (._*) and symlinks to them are excluded before os.stat.
++            ad_pdf = self.docs / "._report.pdf"
++            ad_ds = self.docs / "._.DS_Store"
++            ad_alias = self.docs / "alias.pdf"
++            ad_pdf.write_bytes(b"\x00\x05\x16\x07")
++            ad_ds.write_bytes(b"\x00\x05\x16\x07")
++            os.symlink(str(ad_pdf), str(ad_alias))
++            orig_stat_ad = os.stat
++
++            def deny_appledouble(p, *a, **kw):
++                if os.path.basename(str(p)).startswith("._"):
++                    raise PermissionError(13, "denied", p)
++                return orig_stat_ad(p, *a, **kw)
++
++            with mock.patch.object(ingest, "embed_docs", side_effect=lambda texts: [_unit_vec(4) for _ in texts]), \
++                 mock.patch.object(os, "stat", side_effect=deny_appledouble):
++                res_ad = ingest.index_dir(c, str(self.docs))
++            self.assertEqual(res_ad["fatal_skips"], 0)
++            ad_alias.unlink()
++            ad_pdf.unlink()
++            ad_ds.unlink()
++        finally:
++            c.close()
++
++    def test_replace_protection_disappearing_root_and_embedder_compat(self) -> None:
++        root = self.tmp / "store-roots"
++        docs2 = self.tmp / "docs2"
++        docs2.mkdir()
++        (docs2 / "c.txt").write_text(
++            "gamma document content long enough to exceed min_content_chars threshold"
++        )
++        fake_embed = lambda texts: [_unit_vec(4) for _ in texts]
++
++        # Index both roots, then try reindexing only docs2 without --replace -> refused.
++        self.assertEqual(
++            self._run_reindex(root, str(self.docs), str(docs2), embed_docs_fn=fake_embed),
++            0,
++        )
++        self.assertEqual(
++            self._run_reindex(root, str(docs2), embed_docs_fn=fake_embed),
++            1,
++        )
++        # With --replace -> succeeds and keeps only docs2.
++        self.assertEqual(
++            self._run_reindex(root, "--replace", str(docs2), embed_docs_fn=fake_embed),
++            0,
++        )
++        c = store.connect(str(root))
++        try:
++            uris = [os.path.basename(r[0]) for r in c.execute("SELECT DISTINCT uri FROM assets").fetchall()]
++            self.assertEqual(uris, ["c.txt"])
++            # check_embedder_compat(read_only=True) rejects dimension mismatch without writing meta.
++            with self.assertRaisesRegex(ValueError, "vector dimension mismatch"):
++                store.check_embedder_compat(c, vec_dim=8, read_only=True)
++            with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_EMBEDDING_MODEL": "other-model"}):
++                with self.assertRaisesRegex(ValueError, "embedder stamp mismatch"):
++                    store.check_embedder_compat(c, vec_dim=4, read_only=True)
++        finally:
++            c.close()
++
++        # Disappearing source root during walk refuses publication and preserves live store.
++        orig_isdir = os.path.isdir
++        seen_walk = [False]
++        orig_index_dir = ingest.index_dir
++
++        def index_dir_then_drop(conn, d, **kw):
++            res = orig_index_dir(conn, d, **kw)
++            seen_walk[0] = True
++            return res
++
++        def isdir_drops_after_walk(p):
++            if seen_walk[0] and os.path.realpath(str(p)) == os.path.realpath(str(docs2)):
++                return False
++            return orig_isdir(p)
++
++        with mock.patch.object(ingest, "index_dir", side_effect=index_dir_then_drop), \
++             mock.patch.object(os.path, "isdir", side_effect=isdir_drops_after_walk):
++            self.assertEqual(self._run_reindex(root, str(docs2), embed_docs_fn=fake_embed), 1)
++
++        # Unavailable converter (e.g. AnyDoc) on a modified CSV must abort and preserve live store.
++        csv_doc = docs2 / "data.csv"
++        csv_doc.write_text("col1,col2\nalpha,beta gamma delta epsilon zeta eta theta iota\n", encoding="utf-8")
++        with mock.patch.object(ingest, "_anydoc_text", return_value="col1 col2 alpha beta gamma delta epsilon zeta eta theta iota"):
++            self.assertEqual(self._run_reindex(root, str(docs2), embed_docs_fn=fake_embed), 0)
++        csv_doc.write_text("col1,col2\nmodified,beta gamma delta epsilon zeta eta theta iota kappa\n", encoding="utf-8")
++        with mock.patch.object(ingest, "_anydoc_text", side_effect=ingest.ConverterError("converter_unavailable", "anydoc missing")):
++            self.assertEqual(self._run_reindex(root, str(docs2), embed_docs_fn=fake_embed), 1)
++        c3 = store.connect(str(root))
++        try:
++            uris3 = sorted(os.path.basename(r[0]) for r in c3.execute("SELECT DISTINCT uri FROM assets").fetchall())
++        finally:
++            c3.close()
++        self.assertEqual(uris3, ["c.txt", "data.csv"])
++        with mock.patch.object(ingest, "_anydoc_text", return_value="col1 col2 modified beta gamma delta epsilon zeta eta theta iota kappa"):
++            self.assertEqual(self._run_reindex(root, str(docs2), embed_docs_fn=fake_embed), 0)
++
++    def test_local_image_read_error_preserves_index_and_oversized_image_is_too_large(self) -> None:
++        root = self.tmp / "img-store"
++        docs = self.tmp / "img-docs"
++        docs.mkdir()
++        note = docs / "note.txt"
++        note.write_text("alpha document content long enough to exceed min_content_chars threshold", encoding="utf-8")
++        pic = docs / "pic.png"
++        pic.write_bytes(b"fake-png-bytes")
++        huge = docs / "huge.png"
++        huge.write_bytes(b"fake-huge-png")
++
++        def fake_embed_image(path: str) -> np.ndarray:
++            if os.path.basename(path) == "huge.png":
++                raise ValueError("image too large to embed: (17000, 100)")
++            return _unit_vec(4, 1.0)
++
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_EMBEDDING_BASE_URL": ""}), \
++             mock.patch.object(ingest, "embed_image", side_effect=fake_embed_image), \
++             mock.patch.object(ingest, "thumb256", return_value=b"PNG"), \
++             mock.patch.object(ingest, "embed_doc", return_value=_unit_vec(4, 1.0)), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(root), str(docs)]):
++            # Oversized image is skipped as non-fatal too_large; note.txt and pic.png publish.
++            self.assertEqual(reindex.main(), 0)
++
++        c = store.connect(str(root))
++        try:
++            uris = sorted(os.path.basename(r[0]) for r in c.execute("SELECT DISTINCT uri FROM assets").fetchall())
++        finally:
++            c.close()
++        self.assertEqual(uris, ["note.txt", "pic.png"])
++
++        # Modify pic.png and inject a filesystem EACCES inside thumb256 -> fatal read_error, live store intact.
++        pic.write_bytes(b"fake-png-bytes-modified")
++        def fail_pic_thumb(path: str) -> bytes | None:
++            if os.path.basename(path) == "pic.png":
++                raise PermissionError(errno.EACCES, "Permission denied", path)
++            return b"PNG"
++
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_EMBEDDING_BASE_URL": ""}), \
++             mock.patch.object(ingest, "embed_image", side_effect=fake_embed_image), \
++             mock.patch.object(ingest, "thumb256", side_effect=fail_pic_thumb), \
++             mock.patch.object(ingest, "embed_doc", return_value=_unit_vec(4, 1.0)), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(root), str(docs)]):
++            self.assertEqual(reindex.main(), 1)
++
++        # Direct thumb256() check: real OS errors (errno != None) propagate;
++        # Pillow decoding OSError (errno is None) still returns None -> corrupt_format.
++        fake_pil = type(sys)("PIL")
++        fake_image = type(sys)("PIL.Image")
++        fake_image.open = mock.Mock(side_effect=PermissionError(errno.EACCES, "Permission denied", str(pic)))
++        fake_pil.Image = fake_image
++        with mock.patch.dict(sys.modules, {"PIL": fake_pil, "PIL.Image": fake_image}):
++            with self.assertRaises(PermissionError):
++                ingest.thumb256(str(pic))
++            fake_image.open = mock.Mock(side_effect=OSError("image file is truncated"))
++            self.assertIsNone(ingest.thumb256(str(pic)))
++
++        c2 = store.connect(str(root))
++        try:
++            uris2 = sorted(os.path.basename(r[0]) for r in c2.execute("SELECT DISTINCT uri FROM assets").fetchall())
++        finally:
++            c2.close()
++        self.assertEqual(uris2, ["note.txt", "pic.png"])
++
++
++class RemoteEngineHttpTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self.received_batches: list[list[str]] = []
++        self.received_auth: list[str | None] = []
++        self.handler_fn = None
++
++        outer = self
++
++        class _Handler(http.server.BaseHTTPRequestHandler):
++            def do_POST(self):
++                length = int(self.headers.get("Content-Length") or 0)
++                body = json.loads(self.rfile.read(length).decode("utf-8"))
++                outer.received_batches.append(body.get("input", []))
++                outer.received_auth.append(self.headers.get("Authorization"))
++                status, headers, payload = outer.handler_fn(self.path, body)
++                self.send_response(status)
++                for k, v in headers.items():
++                    self.send_header(k, v)
++                raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
++                self.send_header("Content-Length", str(len(raw)))
++                self.end_headers()
++                self.wfile.write(raw)
++
++            def log_message(self, fmt, *args):
++                pass
++
++        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
++        self.port = self.srv.server_address[1]
++        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
++        self.thread.start()
++        self.base_url = f"http://127.0.0.1:{self.port}/v1"
++
++    def tearDown(self) -> None:
++        self.srv.shutdown()
++        self.srv.server_close()
++
++    def test_remote_batching_prefixes_reordering_and_normalization(self) -> None:
++        def ok_handler(_path, body):
++            items = body["input"]
++            # Return items in reverse order to verify index-based reordering + L2 normalization.
++            data = [
++                {"index": i, "embedding": [3.0, 4.0] if i % 2 == 0 else [0.0, 5.0]}
++                for i in reversed(range(len(items)))
++            ]
++            return 200, {"Content-Type": "application/json"}, {"data": data}
++
++        self.handler_fn = ok_handler
++        env = {
++            "BIBLIOTHEQUE_EMBEDDING_BASE_URL": self.base_url,
++            "BIBLIOTHEQUE_EMBEDDING_MODEL": "demo-embed",
++            "BIBLIOTHEQUE_EMBEDDING_API_KEY": "secret-token",
++            "BIBLIOTHEQUE_QUERY_PREFIX": "query: ",
++            "BIBLIOTHEQUE_DOC_PREFIX": "doc: ",
++            "BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE": "2",
++        }
++        with mock.patch.dict(os.environ, env):
++            vecs = engine.embed_docs(["one", "two", "three"])
++            self.assertEqual(len(vecs), 3)
++            self.assertEqual(self.received_batches, [["doc: one", "doc: two"], ["doc: three"]])
++            self.assertEqual(self.received_auth, ["Bearer secret-token", "Bearer secret-token"])
++            self.assertAlmostEqual(float(np.linalg.norm(vecs[0])), 1.0, places=5)
++            self.assertAlmostEqual(float(vecs[0][0]), 0.6, places=5)
++            self.assertAlmostEqual(float(vecs[1][1]), 1.0, places=5)
++
++            qvec = engine.embed_query("hello")
++            self.assertEqual(self.received_batches[-1], ["query: hello"])
++            self.assertAlmostEqual(float(np.linalg.norm(qvec)), 1.0, places=5)
++            self.assertTrue(engine.embedder_stamp().startswith("remote:demo-embed:"))
++
++            with self.assertRaises(NotImplementedError):
++                engine.embed_image("/tmp/x.png")
++            with self.assertRaises(NotImplementedError):
++                engine.embed_audio("/tmp/x.wav")
++
++    def test_remote_security_redirects_errors_and_malformed_vectors(self) -> None:
++        base_env = {
++            "BIBLIOTHEQUE_EMBEDDING_BASE_URL": self.base_url,
++            "BIBLIOTHEQUE_EMBEDDING_MODEL": "demo-embed",
++            "BIBLIOTHEQUE_EMBEDDING_API_KEY": "tok",
++        }
++
++        # Reject multiline/NUL API key and non-http(s) base URL.
++        with mock.patch.dict(os.environ, {**base_env, "BIBLIOTHEQUE_EMBEDDING_API_KEY": "bad\nkey"}):
++            with self.assertRaisesRegex(engine.EmbeddingProviderError, "control characters"):
++                engine.embed_docs(["hi"])
++        with mock.patch.dict(os.environ, {**base_env, "BIBLIOTHEQUE_EMBEDDING_BASE_URL": "file:///etc/passwd"}):
++            with self.assertRaisesRegex(engine.EmbeddingProviderError, r"http\(s\)"):
++                engine.embed_docs(["hi"])
++
++        # Cross-origin redirect must be rejected.
++        self.handler_fn = lambda _p, _b: (307, {"Location": "http://example.invalid/v1/embeddings"}, b"")
++        with mock.patch.dict(os.environ, base_env):
++            with self.assertRaisesRegex(engine.EmbeddingProviderError, "different origin"):
++                engine.embed_docs(["hi"])
++
++        # HTTP error must not leak provider response body.
++        self.handler_fn = lambda _p, _b: (502, {"Content-Type": "text/plain"}, b"SUPER_SECRET_BACKEND_TRACE")
++        with mock.patch.dict(os.environ, base_env):
++            with self.assertRaises(engine.EmbeddingProviderError) as ctx:
++                engine.embed_docs(["hi"])
++            self.assertIn("HTTP 502", str(ctx.exception))
++            self.assertNotIn("SUPER_SECRET_BACKEND_TRACE", str(ctx.exception))
++
++        # Reject NaN/Inf, zero-norm, duplicate/bool indices, and mismatched dimensions.
++        bad_payloads = [
++            {"data": [{"index": 0, "embedding": [float("nan"), 1.0]}]},
++            {"data": [{"index": 0, "embedding": [0.0, 0.0]}]},
++            {"data": [{"index": True, "embedding": [1.0, 0.0]}]},
++            {"data": [{"index": 0, "embedding": [1.0, 0.0]}, {"index": 0, "embedding": [1.0, 0.0]}]},
++            {"data": [{"index": 0, "embedding": [1.0, 0.0]}, {"index": 1, "embedding": [1.0, 0.0, 0.0]}]},
++        ]
++        with mock.patch.dict(os.environ, base_env):
++            for payload in bad_payloads:
++                inputs = ["a"] if len(payload["data"]) == 1 else ["a", "b"]
++                self.handler_fn = lambda _p, _b, pl=payload: (200, {"Content-Type": "application/json"}, pl)
++                with self.assertRaises(engine.EmbeddingProviderError, msg=f"accepted {payload!r}"):
++                    engine.embed_docs(inputs)
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.54.0 (Apple Git-157)
+

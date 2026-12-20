@@ -1,0 +1,6 @@
+# Exclude private sidecar .env files and local state from the build context.
+*
+!Dockerfile
+!entrypoint.py
+!patches
+!patches/*.patch

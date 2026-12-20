@@ -145,41 +145,43 @@ test-build:
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-test NETWORK_PREFIX=10.203 COMPUTER_USE_ENABLED=false $(COMPOSE) -f compose.yaml build tor teep hermes executor webapp-proxy x402_treazury
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-test NETWORK_PREFIX=10.203 COMPUTER_USE_ENABLED=true $(COMPOSE) -f compose.yaml build executor
 
+TEST_SIDECAR_ENV = SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=none SIDECAR_INTEGRATIONS_LAN_ENDPOINTS=none ENABLED_SIDECARS=
+
 test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml build tor teep hermes executor x402_treazury; fi
-	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=none SIDECAR_INTEGRATIONS_LAN_ENDPOINTS=none python3 scripts/preflight.py private-hermes-test --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(TEST_SIDECAR_ENV) python3 scripts/preflight.py private-hermes-test --skip-ports
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 -u tests/smoke.py
 
 webapp-test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-webapp-test NETWORK_PREFIX=10.203 $(COMPOSE) -f compose.yaml build tor hermes executor webapp-proxy x402_treazury; fi
-	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-webapp-test NETWORK_PREFIX=10.203 python3 scripts/preflight.py private-hermes-webapp-test --funnel --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-webapp-test NETWORK_PREFIX=10.203 $(TEST_SIDECAR_ENV) python3 scripts/preflight.py private-hermes-webapp-test --funnel --skip-ports
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=10.203 python3 -u tests/webapp_smoke.py
 
 # Explicit public-network Tor image, outage, and recovery qualification.
 webapp-live-test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-webapp-test NETWORK_PREFIX=10.203 $(COMPOSE) -f compose.yaml build tor hermes executor webapp-proxy x402_treazury; fi
-	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-webapp-test NETWORK_PREFIX=10.203 python3 scripts/preflight.py private-hermes-webapp-test --funnel --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-webapp-test NETWORK_PREFIX=10.203 $(TEST_SIDECAR_ENV) python3 scripts/preflight.py private-hermes-webapp-test --funnel --skip-ports
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=10.203 python3 -u tests/webapp_smoke.py --live-egress
 
 onion-test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-onion-test NETWORK_PREFIX=10.203 $(COMPOSE) -f compose.yaml build tor hermes executor webapp-proxy x402_treazury; fi
-	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-onion-test NETWORK_PREFIX=10.203 python3 scripts/preflight.py private-hermes-onion-test --funnel --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-onion-test NETWORK_PREFIX=10.203 $(TEST_SIDECAR_ENV) python3 scripts/preflight.py private-hermes-onion-test --funnel --skip-ports
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=10.203 python3 -u tests/onion_smoke.py
 
 # Explicitly publishes a temporary authenticated onion service for qualification.
 onion-live-test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-onion-test NETWORK_PREFIX=10.203 $(COMPOSE) -f compose.yaml build tor hermes executor webapp-proxy x402_treazury; fi
-	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-onion-test NETWORK_PREFIX=10.203 python3 scripts/preflight.py private-hermes-onion-test --funnel --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-onion-test NETWORK_PREFIX=10.203 $(TEST_SIDECAR_ENV) python3 scripts/preflight.py private-hermes-onion-test --funnel --skip-ports
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=10.203 python3 -u tests/onion_smoke.py --live
 
 computer-use-test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-computer-use-test COMPUTER_USE_ENABLED=true NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml build tor teep hermes executor x402_treazury; fi
-	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-computer-use-test COMPUTER_USE_ENABLED=true NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 scripts/preflight.py private-hermes-computer-use-test --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-computer-use-test COMPUTER_USE_ENABLED=true NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(TEST_SIDECAR_ENV) python3 scripts/preflight.py private-hermes-computer-use-test --skip-ports
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) COMPUTER_USE_ENABLED=true python3 -u tests/computer_use_smoke.py
 
 browser-use-test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-browser-use-test COMPUTER_USE_ENABLED=true NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml build tor teep hermes executor x402_treazury; fi
-	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-browser-use-test COMPUTER_USE_ENABLED=true NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 scripts/preflight.py private-hermes-browser-use-test --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-browser-use-test COMPUTER_USE_ENABLED=true NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(TEST_SIDECAR_ENV) python3 scripts/preflight.py private-hermes-browser-use-test --skip-ports
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) COMPUTER_USE_ENABLED=true python3 -u tests/browser_use_smoke.py
 
 storage-test: $(TEST_CHECK)
@@ -192,12 +194,12 @@ backup-test: $(TEST_CHECK)
 
 x402_treazury-test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-x402-treazury-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml build tor teep hermes executor x402_treazury; fi
-	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-x402-treazury-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 scripts/preflight.py private-hermes-x402-treazury-test --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-x402-treazury-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(TEST_SIDECAR_ENV) python3 scripts/preflight.py private-hermes-x402-treazury-test --skip-ports
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 -u tests/x402_treazury_smoke.py
 
 plugins-test: $(TEST_CHECK)
 	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-plugins-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml build tor hermes x402_treazury; fi
-	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-plugins-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 scripts/preflight.py private-hermes-plugins-test --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-plugins-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(TEST_SIDECAR_ENV) python3 scripts/preflight.py private-hermes-plugins-test --skip-ports
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 -u tests/plugins_smoke.py
 
 images-test: $(TEST_CHECK)

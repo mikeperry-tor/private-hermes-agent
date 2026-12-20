@@ -149,7 +149,11 @@ class ShutdownTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / 'scripts'))
         import stack
         import os
-        with patch.dict(os.environ, {'TAILSCALE_FUNNEL_ENABLED':'bad', 'TEEP_HOST_PORT':'invalid'}), patch.object(sys,'argv',['stack.py','down']), patch.object(stack,'settings',side_effect=AssertionError('Unrelated settings validation')), patch.object(stack,'stop_funnel',side_effect=RuntimeError('test reset failure')), patch.object(stack,'remove_networks') as cleanup, patch.object(stack,'run') as run:
+        def fake_capture(cmd):
+            if 'config' in cmd:
+                return json.dumps({'name': 'private-hermes'})
+            return ''
+        with patch.dict(os.environ, {'TAILSCALE_FUNNEL_ENABLED':'bad', 'TEEP_HOST_PORT':'invalid', 'ENABLED_SIDECARS':''}), patch.object(sys,'argv',['stack.py','down']), patch.object(stack,'settings',side_effect=AssertionError('Unrelated settings validation')), patch.object(stack,'stop_funnel',side_effect=RuntimeError('test reset failure')), patch.object(stack,'capture',side_effect=fake_capture), patch.object(stack,'remove_networks') as cleanup, patch.object(stack,'run') as run:
             with self.assertRaises(RuntimeError):
                 # Shutdown behavior must not acquire the operator's real lock.
                 stack.main_unlocked()
@@ -171,7 +175,7 @@ class ShutdownTests(unittest.TestCase):
             teep_key_path = root / 'config/teep/api_key'
             # Ordering tests isolate host bind validation, covered separately in
             # test_bind_sources.py; a clean checkout has no operator state.
-            with patch.object(sys,'argv',['stack.py','up']), patch.object(stack,'ROOT',root), patch.object(stack,'settings',return_value=(Settings.read(values()), [])) as settings, patch.object(stack,'render') as render, patch.object(stack,'stop_funnel') as disable, patch.object(stack,'run') as run, patch.object(stack,'Controller'), patch.object(stack,'initialize_setup') as provision, patch.object(stack, 'ensure_research_config_dir') as seed, patch.object(stack, 'require_inference_key') as key, patch.object(stack, 'prepare_launch'), patch.object(stack, 'check_engine'), patch.object(stack, 'check_bind_sources'), patch.object(sys.modules['deployment'], 'engine', return_value='docker'), patch.dict('os.environ'):
+            with patch.object(sys,'argv',['stack.py','up']), patch.object(stack,'ROOT',root), patch.object(stack,'settings',return_value=(Settings.read(values()), [])) as settings, patch.object(stack,'render') as render, patch.object(stack,'stop_funnel') as disable, patch.object(stack,'run') as run, patch.object(stack,'Controller'), patch.object(stack,'initialize_setup') as provision, patch.object(stack, 'ensure_research_config_dir') as seed, patch.object(stack, 'require_inference_key') as key, patch.object(stack, 'prepare_launch'), patch.object(stack, 'check_engine'), patch.object(stack, 'check_bind_sources'), patch.object(sys.modules['deployment'], 'engine', return_value='docker'), patch.dict('os.environ', {'ENABLED_SIDECARS': ''}):
                 events = []
                 run.side_effect = lambda command, **kwargs: events.append(command)
                 seed.side_effect = lambda *args: events.append(['ensure-config-dir'])
@@ -259,7 +263,7 @@ class ShutdownTests(unittest.TestCase):
                     patch.object(stack, 'ensure_research_config_dir'), \
                     patch.object(stack, 'require_inference_key'), \
                     patch.object(stack, 'check_bind_sources'), \
-                    patch.object(stack, 'prepare_launch'), patch.object(stack, 'check_engine'), patch.object(sys.modules['deployment'], 'engine', return_value='docker'), patch.dict('os.environ'), \
+                    patch.object(stack, 'prepare_launch'), patch.object(stack, 'check_engine'), patch.object(sys.modules['deployment'], 'engine', return_value='docker'), patch.dict('os.environ', {'ENABLED_SIDECARS': ''}), \
                     patch.object(stack, 'run') as run:
                 with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}), \
                         patch.object(stack.shared_permissions, 'prepare'):

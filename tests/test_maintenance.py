@@ -26,14 +26,18 @@ BAD = dict(WEBAPP_TERMINAL_ENVIRONMENT='invalid', WEBAPP_EXTERNAL_CONTENT='inval
 
 class MaintenanceScopeTests(unittest.TestCase):
     def test_managed_down_includes_profiled_namespace_users_and_preserves_volumes(self):
+        def fake_capture(cmd):
+            if 'config' in cmd:
+                return json.dumps({'name': 'private-hermes'})
+            return ''
         with patch.object(sys, 'argv', ['stack.py', 'down']), \
                 patch.object(stack, 'maintenance_compose', return_value=['compose']), \
-                patch.object(stack, 'stop_funnel') as funnel, patch.object(stack, 'run') as run, \
-                patch.object(stack, 'remove_networks') as networks:
+                patch.object(stack, 'stop_funnel') as funnel, patch.object(stack, 'capture', side_effect=fake_capture), \
+                patch.object(stack, 'run') as run, patch.object(stack, 'remove_networks') as networks:
             stack.main_unlocked()
         command = ['compose', '--profile', '*']
         funnel.assert_called_once_with(command)
-        run.assert_called_once_with(command + ['down', '--timeout', '-1'])
+        self.assertEqual(run.call_args_list[-1].args[0], command + ['down', '--timeout', '-1'])
         networks.assert_called_once_with(command)
 
 

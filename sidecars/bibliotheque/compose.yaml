@@ -1,0 +1,70 @@
+# Opt-in Compose overlay for bibliotheque HTTP MCP on sidecar-egress-net.
+#
+# Before `make up`:
+# 1. Allowlist {"ip": "10.203.84.3", "port": 8601} (adjusting 10.203 for
+#    NETWORK_PREFIX) in config/network/mcp-allowlist.json.
+# 2. If using a remote embedding server, grant its host TCP port (or
+#    TEEP_HOST_PORT on Docker Desktop) in SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS
+#    in root .env (skip this step for built-in local EmbeddingGemma-2).
+#
+# Build with:  ./scripts/sidecars.py bibliotheque build
+# Index with:  ./scripts/sidecars.py bibliotheque reindex /data/pdfs
+# Launch with: ./scripts/sidecars.py bibliotheque up
+# Stop with:   ./scripts/sidecars.py bibliotheque down
+
+services:
+  bibliotheque:
+    image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-bibliotheque:local
+    build:
+      context: sidecars/bibliotheque
+      dockerfile: Dockerfile
+      args:
+        BIBLIOTHEQUE_REMOTE_EMBEDDINGS: "${BIBLIOTHEQUE_REMOTE_EMBEDDINGS:-1}"
+    network_mode: service:sidecar-egress-net
+    depends_on:
+      sidecar-egress-net:
+        condition: service_healthy
+    user: "10006:10006"
+    init: true
+    env_file:
+      - path: sidecars/bibliotheque/.env
+        required: false
+    environment:
+      BIBLIOTHEQUE_HTTP_HOST: "${NETWORK_PREFIX:-10.203}.84.3"
+      BIBLIOTHEQUE_HTTP_PORT: "8601"
+      BIBLIOTHEQUE_ROOT: "/var/lib/bibliotheque"
+      BIBLIOTHEQUE_REINDEX_PATH: "/data/pdfs"
+      BIBLIOTHEQUE_READ_ONLY: "1"
+      BIBLIOTHEQUE_PDF_EXTRACTOR: "anymd"
+      BIBLIOTHEQUE_VECTOR_BACKEND: "${BIBLIOTHEQUE_VECTOR_BACKEND:-sqlite-vec}"
+      HOME: "/tmp"
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      ALL_PROXY: ""
+      http_proxy: ""
+      https_proxy: ""
+      all_proxy: ""
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - type: bind
+        source: ${BIBLIOTHEQUE_DOCS_DIR:-./data/documents}
+        target: /data/pdfs
+        read_only: true
+        bind:
+          create_host_path: false
+      - bibliotheque-data:/var/lib/bibliotheque
+      # sidecar-egress-net drops engine DNS, so queries route through Tor.
+      - type: bind
+        source: ./config/network/sidecar-resolv.conf
+        target: /etc/resolv.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+
+volumes:
+  bibliotheque-data: {}

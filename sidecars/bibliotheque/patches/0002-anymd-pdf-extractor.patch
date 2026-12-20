@@ -1,0 +1,374 @@
+From 9f87dc0d0bbd448d422cd03f7e091ccab86817e4 Mon Sep 17 00:00:00 2001
+From: Private Hermes <dev@private-hermes.local>
+Date: Sat, 19 Dec 2026 17:48:07 +0000
+Subject: [PATCH 2/4] feat(pdf): add opt-in anymd PDF extractor in pdf_worker
+
+---
+ core/ingest.py                    | 116 +++++++++++++++-
+ tests/test_anymd_pdf_extractor.py | 223 ++++++++++++++++++++++++++++++
+ 2 files changed, 338 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test_anymd_pdf_extractor.py
+
+diff --git a/core/ingest.py b/core/ingest.py
+index f9e5297..84dc19c 100644
+--- a/core/ingest.py
++++ b/core/ingest.py
+@@ -421,14 +421,128 @@ def _anydoc_text(path: str) -> str:
+         raise ConverterError("corrupt_format", "anydoc worker emitted invalid UTF-8") from ex
+ 
+ 
++_ANYMD_COMMENT_RE = re.compile(
++    r"<!--\s*(?:page\s+\d+|Every page shown|These pages have).*?-->",
++    re.IGNORECASE | re.DOTALL,
++)
++_ANYMD_OCR_ERROR_RE = re.compile(
++    r"^\s*<!--\s*OCR (?:failed:|needs\b).*?-->\s*$",
++    re.IGNORECASE | re.MULTILINE | re.DOTALL,
++)
++
++
++def _anymd_ocr_mode() -> str:
++    mode = os.environ.get("BIBLIOTHEQUE_OCR_MODE", "off").strip().lower() or "off"
++    if mode not in ("off", "tesseract"):
++        raise ConverterError(
++            "read_error",
++            f"unsupported BIBLIOTHEQUE_OCR_MODE={mode!r}; expected 'off' or 'tesseract'",
++        )
++    return mode
++
++
++def _pdf_timeout() -> float:
++    import math
++    raw = os.environ.get("BIBLIOTHEQUE_PDF_TIMEOUT", "120").strip()
++    if not raw:
++        return 120.0
++    try:
++        val = float(raw)
++    except ValueError as ex:
++        raise ConverterError("read_error", f"invalid BIBLIOTHEQUE_PDF_TIMEOUT={raw!r}") from ex
++    if not math.isfinite(val) or val <= 0:
++        raise ConverterError("read_error", f"BIBLIOTHEQUE_PDF_TIMEOUT must be finite and > 0 (got {raw!r})")
++    return val
++
++
++def _run_anymd_process(cmd: list[str], env: dict[str, str], timeout: float) -> subprocess.CompletedProcess:
++    import signal
++    with tempfile.TemporaryDirectory(prefix="bib-anymd-") as tmpdir:
++        run_env = dict(env)
++        run_env["TMPDIR"] = tmpdir
++        run_env["TEMP"] = tmpdir
++        run_env["TMP"] = tmpdir
++        proc = subprocess.Popen(
++            cmd,
++            stdout=subprocess.PIPE,
++            stderr=subprocess.PIPE,
++            env=run_env,
++            start_new_session=(os.name == "posix"),
++        )
++        try:
++            stdout, stderr = proc.communicate(timeout=timeout)
++        except subprocess.TimeoutExpired:
++            if os.name == "posix":
++                try:
++                    os.killpg(proc.pid, signal.SIGKILL)
++                except ProcessLookupError:
++                    pass
++            else:
++                proc.kill()
++            try:
++                proc.communicate(timeout=5)
++            except Exception:
++                proc.wait()
++            raise
++        return subprocess.CompletedProcess(cmd, proc.returncode, stdout=stdout, stderr=stderr)
++
++
++def _anymd_pdf_text(path: str) -> str:
++    if not os.access(path, os.R_OK):
++        raise ConverterError("read_error", "permission denied")
++    ocr_mode = _anymd_ocr_mode()
++    timeout = _pdf_timeout()
++    env = {
++        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
++        "HOME": "/tmp",
++        "ANYMD_NO_PRO_HINT": "1",
++    }
++    cmd = ["anymd", "--images", "none"]
++    if ocr_mode == "off":
++        cmd.append("--no-ocr")
++    else:
++        cmd.extend(["--ocr", "tesseract"])
++    cmd.extend(["--", path])
++    try:
++        r = _run_anymd_process(cmd, env=env, timeout=timeout)
++    except FileNotFoundError as ex:
++        raise ConverterError("engine_unavailable", f"anymd binary not found: {ex}") from ex
++    except subprocess.TimeoutExpired as ex:
++        raise ConverterError("timeout", f"pdf extraction exceeded {timeout:g}s") from ex
++    except OSError as ex:
++        raise ConverterError("read_error", f"{type(ex).__name__}: {ex}") from ex
++    if r.returncode < 0:
++        raise ConverterError("read_error", f"anymd terminated with signal {-r.returncode}")
++    if r.returncode != 0:
++        err = r.stderr.decode("utf-8", "replace").strip()[:200] or f"anymd exited {r.returncode}"
++        raise ConverterError("corrupt_format", err)
++    text = r.stdout.decode("utf-8", "replace")
++    if ocr_mode == "tesseract" and _ANYMD_OCR_ERROR_RE.search(text):
++        raise ConverterError("read_error", "anymd reported OCR failure or missing OCR dependency")
++    text = _ANYMD_COMMENT_RE.sub("", text).strip()
++    from .pdf_worker import invalid_glyph
++    bad = sum(invalid_glyph(ch) for ch in text)
++    if bad > 4 and bad * 100 > len(text):
++        raise ConverterError("corrupt_format", f"dense undefined PDF glyph mapping: {bad}/{len(text)}")
++    return "".join("\ufffd" if invalid_glyph(ch) else ch for ch in text)
++
++
+ def doc_text(path: str) -> str:
+-    """Extract a document through pypdf, anydoc, or the stdlib markup lanes.
++    """Extract a document through pypdf, anymd, anydoc, or the stdlib markup lanes.
+ 
+     Returns "" when extraction yields nothing (caller records `empty`).
+     Raises ConverterError with a stable outcome code on failure.
+     """
+     e = ext_of(path)
+     if e in DOC_PDF_EXT:
++        extractor = os.environ.get("BIBLIOTHEQUE_PDF_EXTRACTOR", "pypdf").strip().lower()
++        if extractor == "anymd":
++            return _anymd_pdf_text(path)
++        if extractor not in ("", "pypdf"):
++            raise ConverterError(
++                "read_error",
++                f"unsupported BIBLIOTHEQUE_PDF_EXTRACTOR={extractor!r}; expected 'pypdf' or 'anymd'",
++            )
+         worker = os.path.join(os.path.dirname(__file__), "pdf_worker.py")
+         try:
+             r = _run_converter([sys.executable, worker, path],
+diff --git a/tests/test_anymd_pdf_extractor.py b/tests/test_anymd_pdf_extractor.py
+new file mode 100644
+index 0000000..c2536ad
+--- /dev/null
++++ b/tests/test_anymd_pdf_extractor.py
+@@ -0,0 +1,223 @@
++#!/usr/bin/env python3
++"""Unit tests for the opt-in anymd PDF extractor in core.ingest."""
++from __future__ import annotations
++
++import os
++import shutil
++import subprocess
++import sys
++import tempfile
++import time
++import unittest
++from pathlib import Path
++from unittest import mock
++
++REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++if REPO not in sys.path:
++    sys.path.insert(0, REPO)
++
++from core import ingest  # noqa: E402
++
++
++class AnymdPdfExtractorTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self._td = tempfile.TemporaryDirectory(prefix="bib-anymd-")
++        self.pdf = Path(self._td.name) / "-leading-dash.pdf"
++        self.pdf.write_bytes(b"%PDF-1.4\n")
++
++    def tearDown(self) -> None:
++        self._td.cleanup()
++
++    def test_anymd_dispatch_env_scrubbing_and_comment_stripping(self) -> None:
++        seen: dict = {}
++
++        def fake_run(cmd, env, timeout):
++            seen["cmd"] = cmd
++            seen["env"] = env
++            seen["timeout"] = timeout
++            out = (
++                "<!-- page 1 -->\nHello world\n"
++                "<!-- Every page shown -->\n"
++                "<!-- OCR failed: literal quoted text in a native PDF -->\n"
++                "Second paragraph\n"
++            ).encode("utf-8")
++            return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr=b"")
++
++        env = {
++            "BIBLIOTHEQUE_PDF_EXTRACTOR": "anymd",
++            "BIBLIOTHEQUE_OCR_MODE": "off",
++            "BIBLIOTHEQUE_EMBEDDING_API_KEY": "must-not-leak",
++            "BIBLIOTHEQUE_HTTP_TOKEN": "http-secret",
++        }
++        with mock.patch.dict(os.environ, env), \
++             mock.patch.object(ingest, "_run_anymd_process", side_effect=fake_run):
++            text = ingest.doc_text(str(self.pdf))
++
++        self.assertIn("Hello world", text)
++        self.assertIn("Second paragraph", text)
++        self.assertIn("literal quoted text", text)
++        self.assertEqual(seen["cmd"], ["anymd", "--images", "none", "--no-ocr", "--", str(self.pdf)])
++        self.assertEqual(seen["env"]["ANYMD_NO_PRO_HINT"], "1")
++        self.assertNotIn("BIBLIOTHEQUE_EMBEDDING_API_KEY", seen["env"])
++        self.assertNotIn("BIBLIOTHEQUE_HTTP_TOKEN", seen["env"])
++
++    def test_invalid_extractor_and_failure_classifications(self) -> None:
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "unknown"}):
++            with self.assertRaises(ingest.ConverterError) as ctx:
++                ingest.doc_text(str(self.pdf))
++            self.assertEqual(ctx.exception.code, "read_error")
++
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "anymd", "BIBLIOTHEQUE_OCR_MODE": "off"}):
++            with mock.patch.object(os, "access", return_value=False):
++                with self.assertRaises(ingest.ConverterError) as ctx:
++                    ingest.doc_text(str(self.pdf))
++                self.assertEqual(ctx.exception.code, "read_error")
++
++            with mock.patch.object(ingest, "_run_anymd_process", side_effect=FileNotFoundError("anymd")):
++                with self.assertRaises(ingest.ConverterError) as ctx:
++                    ingest.doc_text(str(self.pdf))
++                self.assertEqual(ctx.exception.code, "engine_unavailable")
++
++            with mock.patch.object(ingest, "_run_anymd_process", side_effect=subprocess.TimeoutExpired(["anymd"], 120)):
++                with self.assertRaises(ingest.ConverterError) as ctx:
++                    ingest.doc_text(str(self.pdf))
++                self.assertEqual(ctx.exception.code, "timeout")
++
++            sig_proc = subprocess.CompletedProcess(["anymd"], -9, stdout=b"", stderr=b"")
++            with mock.patch.object(ingest, "_run_anymd_process", return_value=sig_proc):
++                with self.assertRaises(ingest.ConverterError) as ctx:
++                    ingest.doc_text(str(self.pdf))
++                self.assertEqual(ctx.exception.code, "read_error")
++
++            bad_proc = subprocess.CompletedProcess(["anymd"], 1, stdout=b"", stderr=b"corrupt pdf")
++            with mock.patch.object(ingest, "_run_anymd_process", return_value=bad_proc):
++                with self.assertRaises(ingest.ConverterError) as ctx:
++                    ingest.doc_text(str(self.pdf))
++                self.assertEqual(ctx.exception.code, "corrupt_format")
++
++        # Under tesseract mode, single-line and multiline OCR failed/needs diagnostics fail closed.
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "anymd", "BIBLIOTHEQUE_OCR_MODE": "tesseract"}):
++            for diag in (
++                b"<!-- page 1 -->\n<!-- OCR failed: tesseract crashed -->\n",
++                b"<!-- page 1 -->\n<!-- OCR failed: Error opening data file\nPlease check TESSDATA_PREFIX -->\n",
++                b"<!-- page 1 -->\n<!-- OCR needs tesseract installed -->\n",
++            ):
++                proc = subprocess.CompletedProcess(["anymd"], 0, stdout=diag, stderr=b"")
++                with mock.patch.object(ingest, "_run_anymd_process", return_value=proc):
++                    with self.assertRaises(ingest.ConverterError) as ctx:
++                        ingest.doc_text(str(self.pdf))
++                    self.assertEqual(ctx.exception.code, "read_error")
++
++    def test_invalid_glyph_rejection_and_sparse_replacement(self) -> None:
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "anymd"}):
++            dense = subprocess.CompletedProcess(["anymd"], 0, stdout=("\x01" * 10 + "ab").encode("utf-8"), stderr=b"")
++            with mock.patch.object(ingest, "_run_anymd_process", return_value=dense):
++                with self.assertRaises(ingest.ConverterError) as ctx:
++                    ingest.doc_text(str(self.pdf))
++                self.assertEqual(ctx.exception.code, "corrupt_format")
++
++            sparse = subprocess.CompletedProcess(["anymd"], 0, stdout=("hello \x01 " + "a" * 200).encode("utf-8"), stderr=b"")
++            with mock.patch.object(ingest, "_run_anymd_process", return_value=sparse):
++                text = ingest.doc_text(str(self.pdf))
++            self.assertIn("\ufffd", text)
++            self.assertNotIn("\x01", text)
++
++    def test_non_pdf_formats_stay_on_upstream_anydoc_lane(self) -> None:
++        csv_path = Path(self._td.name) / "sample.csv"
++        csv_path.write_text("name,value\nalpha,42\n", encoding="utf-8")
++        env = {
++            "BIBLIOTHEQUE_PDF_EXTRACTOR": "anymd",
++            "BIBLIOTHEQUE_OCR_MODE": "bogus",
++            "BIBLIOTHEQUE_PDF_TIMEOUT": "invalid",
++        }
++        with mock.patch.dict(os.environ, env), \
++             mock.patch.object(ingest, "_anydoc_text", return_value="anydoc csv") as m_anydoc:
++            self.assertEqual(ingest.doc_text(str(csv_path)), "anydoc csv")
++        m_anydoc.assert_called_once_with(str(csv_path))
++
++    def test_ocr_mode_dispatch_and_timeout_validation(self) -> None:
++        for bad_env in (
++            {"BIBLIOTHEQUE_OCR_MODE": "bogus"},
++            {"BIBLIOTHEQUE_OCR_MODE": "remote"},
++            {"BIBLIOTHEQUE_PDF_TIMEOUT": "nan"},
++            {"BIBLIOTHEQUE_PDF_TIMEOUT": "inf"},
++            {"BIBLIOTHEQUE_PDF_TIMEOUT": "0"},
++            {"BIBLIOTHEQUE_PDF_TIMEOUT": "-5"},
++            {"BIBLIOTHEQUE_PDF_TIMEOUT": "abc"},
++        ):
++            with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "anymd", **bad_env}):
++                with self.assertRaises(ingest.ConverterError) as ctx:
++                    ingest.doc_text(str(self.pdf))
++                self.assertEqual(ctx.exception.code, "read_error")
++
++        seen: dict = {}
++
++        def fake_run(cmd, env, timeout):
++            seen["cmd"] = cmd
++            seen["env"] = env
++            seen["timeout"] = timeout
++            return subprocess.CompletedProcess(cmd, 0, stdout=b"scanned text", stderr=b"")
++
++        env_tess = {
++            "BIBLIOTHEQUE_PDF_EXTRACTOR": "anymd",
++            "BIBLIOTHEQUE_OCR_MODE": "tesseract",
++            "BIBLIOTHEQUE_PDF_TIMEOUT": "300",
++            "BIBLIOTHEQUE_EMBEDDING_API_KEY": "embed-secret",
++            "BIBLIOTHEQUE_HTTP_TOKEN": "http-secret",
++        }
++        with mock.patch.dict(os.environ, env_tess), \
++             mock.patch.object(ingest, "_run_anymd_process", side_effect=fake_run):
++            self.assertEqual(ingest.doc_text(str(self.pdf)), "scanned text")
++        self.assertEqual(seen["cmd"], ["anymd", "--images", "none", "--ocr", "tesseract", "--", str(self.pdf)])
++        self.assertEqual(seen["timeout"], 300.0)
++        self.assertNotIn("BIBLIOTHEQUE_EMBEDDING_API_KEY", seen["env"])
++        self.assertNotIn("BIBLIOTHEQUE_HTTP_TOKEN", seen["env"])
++
++    def test_timeout_kills_process_group_and_cleans_tmpdir(self) -> None:
++        if os.name != "posix":
++            self.skipTest("process-group kill test is POSIX-only")
++        pid_file = Path(self._td.name) / "grandchild.pid"
++        tmp_record = Path(self._td.name) / "tmpdir.path"
++        script = (
++            f'printf "%s" "$TMPDIR" > "{tmp_record}"; '
++            'touch "$TMPDIR/rendered-page.png"; '
++            f'sleep 30 & echo $! > "{pid_file}"; '
++            'wait'
++        )
++        with self.assertRaises(subprocess.TimeoutExpired):
++            ingest._run_anymd_process(["sh", "-c", script], env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")}, timeout=0.3)
++
++        recorded_tmp = tmp_record.read_text().strip()
++        self.assertTrue(recorded_tmp)
++        self.assertFalse(os.path.exists(recorded_tmp))
++        if pid_file.exists() and pid_file.read_text().strip():
++            gpid = int(pid_file.read_text().strip())
++            time.sleep(0.05)
++            try:
++                os.waitpid(gpid, os.WNOHANG)
++            except ChildProcessError:
++                pass
++            alive = True
++            try:
++                os.kill(gpid, 0)
++            except ProcessLookupError:
++                alive = False
++            if alive and os.path.isfile(f"/proc/{gpid}/status"):
++                status_text = Path(f"/proc/{gpid}/status").read_text(encoding="utf-8", errors="replace")
++                if "State:\tZ" in status_text:
++                    alive = False
++            self.assertFalse(alive, f"grandchild {gpid} still running after process-group kill")
++
++    def test_real_anymd_binary_extracts_fixture_pdf(self) -> None:
++        if not shutil.which("anymd"):
++            self.skipTest("anymd binary not installed on host")
++        fixture = os.path.join(REPO, "tests", "fixtures", "pdf", "fixtures", "text-basic.pdf")
++        if not os.path.isfile(fixture):
++            self.skipTest("upstream PDF fixture not present")
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "anymd", "BIBLIOTHEQUE_OCR_MODE": "off"}):
++            text = ingest.doc_text(fixture)
++        self.assertTrue(len(text) > 20)
++
++
++if __name__ == "__main__":
++    unittest.main()

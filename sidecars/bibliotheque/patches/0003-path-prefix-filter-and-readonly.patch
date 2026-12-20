@@ -1,0 +1,659 @@
+From b62185cbbadd977dcae7906c7b1218d9ed26e7d5 Mon Sep 17 00:00:00 2001
+From: Private Hermes <dev@private-hermes.local>
+Date: Sat, 19 Dec 2026 17:48:38 +0000
+Subject: [PATCH 3/4] feat(search): add exact-boundary path_prefix filter and
+ read-only MCP mode
+
+---
+ core/search.py                    |  13 +-
+ core/store.py                     | 213 +++++++++++++++++++++++++++++-
+ core/tools.py                     |  20 ++-
+ scripts/mcp_server.py             |  34 ++++-
+ tests/test_browse_and_readonly.py | 209 +++++++++++++++++++++++++++++
+ tests/test_http_protocol.py       |   4 +-
+ tests/test_stdio_protocol.py      |   8 +-
+ 7 files changed, 484 insertions(+), 17 deletions(-)
+ create mode 100644 tests/test_browse_and_readonly.py
+
+diff --git a/core/search.py b/core/search.py
+index 1d92ec9..5af06e3 100644
+--- a/core/search.py
++++ b/core/search.py
+@@ -8,7 +8,7 @@ from .engine import embed_query
+ 
+ 
+ def search(root: str, query: str, k: int = 5, kind: str | None = None,
+-           include_thumbnails: bool = True) -> list[dict]:
++           include_thumbnails: bool = True, path_prefix: str | None = None) -> list[dict]:
+     """Hybrid: semantic (EG2 cosine) + keyword (FTS5 BM25) fused by RRF.
+ 
+     """
+@@ -18,10 +18,17 @@ def search(root: str, query: str, k: int = 5, kind: str | None = None,
+         c.execute("BEGIN")
+         try:
+             store.check_embedder_compat(c, vec_dim=int(qvec.size), read_only=True)
++            resolved_prefix = None
++            if path_prefix is not None and path_prefix != "":
++                resolved_prefix = store.resolve_path_prefix(c, path_prefix)
++                if resolved_prefix is None:
++                    return []
+             semantic = store.search(c, qvec, k=max(k, 10), kind=kind,
+-                                    include_thumbnails=include_thumbnails)
++                                    include_thumbnails=include_thumbnails,
++                                    path_prefix=resolved_prefix)
+             keyword = store.keyword_search(c, query, k=max(k, 10), kind=kind,
+-                                           include_thumbnails=include_thumbnails)
++                                           include_thumbnails=include_thumbnails,
++                                           path_prefix=resolved_prefix)
+             blended = store.rrf_blend(semantic, keyword, k=k)
+             # semantic-only corpora (no fts rows, e.g. legacy stores) fall back cleanly
+             return blended if blended else semantic
+diff --git a/core/store.py b/core/store.py
+index 0e4e88a..d63ff22 100644
+--- a/core/store.py
++++ b/core/store.py
+@@ -11,6 +11,7 @@ from __future__ import annotations
+ import base64
+ import heapq
+ import os
++import posixpath
+ import re
+ import sqlite3
+ 
+@@ -165,8 +166,189 @@ def _sanitize_fts_query(query: str) -> str:
+     return " OR ".join(f'"{t}"*' for t in terms)
+ 
+ 
++def _normalize_posix_path(path: str) -> str:
++    norm = posixpath.normpath(path)
++    if norm.startswith("//"):
++        norm = "/" + norm.lstrip("/")
++    return norm
++
++
++def _default_browse_root(c: sqlite3.Connection) -> str | None:
++    """Resolve the default filesystem root for browsing and relative path_prefix.
++
++    Prefers configured BIBLIOTHEQUE_REINDEX_PATH (for example `/data/pdfs`) so
++    relative paths stay aligned with companion readers like anymd even when only
++    one subdirectory is indexed; falls back to the common parent of indexed
++    POSIX paths when unconfigured.
++    """
++    env_root = os.environ.get("BIBLIOTHEQUE_REINDEX_PATH", "").strip()
++    if (
++        env_root
++        and env_root.startswith("/")
++        and "\x00" not in env_root
++        and ".." not in env_root.split("/")
++    ):
++        return _normalize_posix_path(env_root)
++    rows = c.execute("SELECT DISTINCT uri FROM assets WHERE uri LIKE '/%'").fetchall()
++    if not rows:
++        return None
++    parents = [posixpath.dirname(r[0]) or "/" for r in rows]
++    return _normalize_posix_path(posixpath.commonpath(parents))
++
++
++def resolve_path_prefix(c: sqlite3.Connection, path_prefix: str | None) -> str | None:
++    """Normalize absolute or relative path_prefix against the indexed root.
++
++    Returns None when path_prefix is empty/None or when a relative path_prefix
++    has no configured or indexed filesystem root. Rejects '..' segments and NUL
++    bytes.
++    """
++    if path_prefix is None:
++        return None
++    if not isinstance(path_prefix, str):
++        raise ValueError("path_prefix must be a string")
++    if not path_prefix:
++        return None
++    if "\x00" in path_prefix:
++        raise ValueError("path_prefix must not contain NUL bytes")
++    if ".." in path_prefix.split("/"):
++        raise ValueError("path_prefix must not contain '..' segments")
++    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://.+", path_prefix):
++        return path_prefix
++    if path_prefix.startswith("/"):
++        return _normalize_posix_path(path_prefix)
++    base = _default_browse_root(c)
++    if base is None:
++        return None
++    return _normalize_posix_path(posixpath.join(base, path_prefix))
++
++
++def _path_prefix_clause(column: str, path_prefix: str | None) -> tuple[str, list]:
++    """Build an index-friendly exact-boundary range predicate for a path prefix.
++
++    Uses ASCII `'/' + 1 == '0'` so `(uri >= prefix + '/' AND uri < prefix + '0')`
++    uses the `assets_uri_span` B-tree index without LIKE wildcard or sibling-prefix
++    bugs (e.g. `/docs/ai` never matches `/docs/airplanes/foo.pdf`).
++    """
++    if path_prefix is None:
++        return "", []
++    raw = path_prefix
++    if not raw:
++        return "", []
++    clean = raw.rstrip("/")
++    if not clean:
++        return f"({column} >= ? AND {column} < ?)", ["/", "0"]
++    return f"({column} = ? OR ({column} >= ? AND {column} < ?))", [clean, clean + "/", clean + "0"]
++
++
++_VALID_KINDS = ("text", "image", "audio", "video")
++
++
++def browse(c: sqlite3.Connection, path_prefix: str | None = None,
++           depth: int = 1, limit: int = 200, offset: int = 0,
++           kind: str | None = None) -> dict:
++    """List indexed directories (with recursive file counts) and files up to depth."""
++    if isinstance(depth, bool) or not isinstance(depth, int) or not 1 <= depth <= 6:
++        raise ValueError("depth must be an integer between 1 and 6")
++    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
++        raise ValueError("limit must be an integer between 1 and 1000")
++    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
++        raise ValueError("offset must be a non-negative integer")
++    if kind is not None and kind not in _VALID_KINDS:
++        raise ValueError(f"unsupported kind {kind!r}")
++
++    if path_prefix is not None and path_prefix != "":
++        base = resolve_path_prefix(c, path_prefix)
++    else:
++        base = _default_browse_root(c)
++
++    if base is None:
++        return {
++            "base": None,
++            "depth": depth,
++            "offset": offset,
++            "next_offset": None,
++            "directories": [],
++            "files": [],
++            "total_directories": 0,
++            "total_files": 0,
++            "truncated": False,
++        }
++
++    where = []
++    args: list = []
++    if kind:
++        where.append("kind = ?")
++        args.append(kind)
++    p_sql, p_args = _path_prefix_clause("uri", base)
++    if p_sql:
++        where.append(p_sql)
++        args.extend(p_args)
++
++    sql = (
++        "SELECT uri, MIN(kind) FROM assets"
++        + (" WHERE " + " AND ".join(where) if where else "")
++        + " GROUP BY uri ORDER BY uri"
++    )
++
++    base_clean = "" if base == "/" else base.rstrip("/")
++    base_prefix = "/" if base == "/" else base_clean + "/"
++    dir_counts: dict[str, int] = {}
++    file_buf: list[dict] = []
++    file_cap = offset + limit
++    total_files = 0
++
++    for uri, file_kind in c.execute(sql, tuple(args)):
++        if uri == base:
++            if total_files < file_cap:
++                file_buf.append({"uri": uri, "kind": file_kind})
++            total_files += 1
++            continue
++        if not uri.startswith(base_prefix):
++            continue
++        rel = uri[len(base_prefix):]
++        parts = [p for p in rel.split("/") if p]
++        if not parts:
++            continue
++        for i in range(1, min(len(parts) - 1, depth) + 1):
++            dir_path = f"{base_clean}/{'/'.join(parts[:i])}"
++            dir_counts[dir_path] = dir_counts.get(dir_path, 0) + 1
++        if len(parts) <= depth:
++            if total_files < file_cap:
++                file_buf.append({"uri": uri, "kind": file_kind})
++            total_files += 1
++
++    total_dirs = len(dir_counts)
++    dir_start = min(offset, total_dirs)
++    dir_end = min(offset + limit, total_dirs)
++    shown_dirs = [
++        {"path": p, "file_count": dir_counts[p]}
++        for p in sorted(dir_counts)[dir_start:dir_end]
++    ]
++    remaining = limit - len(shown_dirs)
++    file_start = max(0, offset - total_dirs)
++    shown_files = file_buf[file_start:file_start + remaining] if remaining > 0 else []
++    shown_count = len(shown_dirs) + len(shown_files)
++    total_entries = total_dirs + total_files
++    truncated = (offset + shown_count) < total_entries
++    next_offset = (offset + shown_count) if truncated else None
++
++    return {
++        "base": base,
++        "depth": depth,
++        "offset": offset,
++        "next_offset": next_offset,
++        "directories": shown_dirs,
++        "files": shown_files,
++        "total_directories": total_dirs,
++        "total_files": total_files,
++        "truncated": truncated,
++    }
++
++
+ def keyword_search(c: sqlite3.Connection, query: str, k: int = 5,
+-                   kind: str | None = None, include_thumbnails: bool = True) -> list[dict]:
++                   kind: str | None = None, include_thumbnails: bool = True,
++                   path_prefix: str | None = None) -> list[dict]:
+     """FTS5 BM25 hits, same result shape as search(). Empty query → []."""
+     if not query.strip():
+         return []
+@@ -176,13 +358,27 @@ def keyword_search(c: sqlite3.Connection, query: str, k: int = 5,
+     # One JOIN replaces a DISTINCT-uri subquery over all of assets plus a
+     # per-hit lookup (10 extra queries at k=10 on a 770MB db).
+     thumb_col = ", a.thumb" if include_thumbnails else ""
++    where = ["kw_fts MATCH ?"]
++    args: list = [fts_q]
++    if kind:
++        where.append("a.kind = ?")
++        args.append(kind)
++    resolved_prefix = None
++    if path_prefix is not None and path_prefix != "":
++        resolved_prefix = resolve_path_prefix(c, path_prefix)
++        if resolved_prefix is None:
++            return []
++    p_sql, p_args = _path_prefix_clause("a.uri", resolved_prefix)
++    if p_sql:
++        where.append(p_sql)
++        args.extend(p_args)
++    args.append(k)
+     sql = ("SELECT a.uri, a.span_start, a.kind, a.span_end, a.snippet" + thumb_col +
+            " FROM kw_fts JOIN assets a"
+            " ON a.uri = kw_fts.uri AND a.kind = kw_fts.kind"
+            " AND a.span_start = kw_fts.span_start"
+-           " WHERE kw_fts MATCH ?" + (" AND a.kind = ?" if kind else "") +
++           " WHERE " + " AND ".join(where) +
+            " ORDER BY bm25(kw_fts) LIMIT ?")
+-    args: list = [fts_q] + ([kind] if kind else []) + [k]
+     try:
+         hits = c.execute(sql, args).fetchall()
+     except sqlite3.OperationalError:
+@@ -221,7 +417,7 @@ def rrf_blend(semantic: list[dict], keyword: list[dict], k: int = 5,
+ 
+ 
+ def search(c: sqlite3.Connection, qvec: np.ndarray, k: int = 5, kind: str | None = None,
+-           include_thumbnails: bool = True) -> list[dict]:
++           include_thumbnails: bool = True, path_prefix: str | None = None) -> list[dict]:
+     """Top-k cosine hits. Scans vectors as a stream, hydrates only the winners.
+ 
+     # ponytail: still a full brute-force scan (no ANN index) — ~0.4s at 71k rows.
+@@ -232,6 +428,15 @@ def search(c: sqlite3.Connection, qvec: np.ndarray, k: int = 5, kind: str | None
+     if kind:
+         where.append("kind = ?")
+         params.append(kind)
++    resolved_prefix = None
++    if path_prefix is not None and path_prefix != "":
++        resolved_prefix = resolve_path_prefix(c, path_prefix)
++        if resolved_prefix is None:
++            return []
++    p_sql, p_args = _path_prefix_clause("uri", resolved_prefix)
++    if p_sql:
++        where.append(p_sql)
++        params.extend(p_args)
+     sql = "SELECT rowid, vec FROM assets" \
+         + (" WHERE " + " AND ".join(where) if where else "")
+     # heapq.nlargest evaluates the key once per row, so nothing but the top-k
+diff --git a/core/tools.py b/core/tools.py
+index e39ba32..01a8aea 100644
+--- a/core/tools.py
++++ b/core/tools.py
+@@ -29,9 +29,25 @@ def _root(root: str | None) -> str:
+ 
+ def tool_search(query: str, k: int = 5, root: str | None = None,
+                 include_thumbnails: bool = True, kind: str | None = None,
+-                **_x) -> dict:
++                path_prefix: str | None = None, **_x) -> dict:
+     return {"results": se.search(_root(root), query, k=k, kind=kind,
+-                                 include_thumbnails=include_thumbnails)}
++                                 include_thumbnails=include_thumbnails,
++                                 path_prefix=path_prefix)}
++
++
++def tool_browse(path_prefix: str | None = None, depth: int = 1,
++                limit: int = 200, offset: int = 0, kind: str | None = None,
++                root: str | None = None, **_x) -> dict:
++    c = store.connect(_root(root))
++    try:
++        c.execute("BEGIN")
++        try:
++            return store.browse(c, path_prefix=path_prefix, depth=depth,
++                                limit=limit, offset=offset, kind=kind)
++        finally:
++            c.rollback()
++    finally:
++        c.close()
+ 
+ 
+ def tool_ingest_dir(path: str, root: str | None = None, **_x) -> dict:
+diff --git a/scripts/mcp_server.py b/scripts/mcp_server.py
+index a8c7f09..93c2bf5 100644
+--- a/scripts/mcp_server.py
++++ b/scripts/mcp_server.py
+@@ -42,9 +42,9 @@ def _bootstrap_env() -> bool:
+ 
+ 
+ def _table():
+-    """The 5-tool table: (name, description, handler, params, required)."""
++    """The tool table: (name, description, handler, params, required)."""
+     from core import tools as T
+-    return [
++    all_tools = [
+         ("bibliotheque_search",
+          "Search documents and media by meaning: text, images, audio. Ranked hits "
+          "with snippets, scores, spans, and image thumbnails.",
+@@ -53,8 +53,21 @@ def _table():
+           "k": {"type": "integer", "default": 5},
+           "kind": {"type": "string", "enum": ["text", "image", "audio", "video"]},
+           "include_thumbnails": {"type": "boolean", "default": True},
++          "path_prefix": {"type": "string", "description": "optional absolute or root-relative folder or file path prefix to scope search"},
+           },
+          ["query"]),
++        ("bibliotheque_browse",
++         "List indexed directories (with recursive file counts) and files under "
++         "an optional path_prefix up to depth. Returns absolute paths usable with "
++         "bibliotheque_search and companion document readers.",
++         T.tool_browse,
++         {"path_prefix": {"type": "string", "description": "optional absolute or root-relative folder prefix (defaults to the indexed root)"},
++          "depth": {"type": "integer", "default": 1, "minimum": 1, "maximum": 6, "description": "directory levels to expand (1-6)"},
++          "limit": {"type": "integer", "default": 200, "minimum": 1, "maximum": 1000, "description": "max total directories and files returned"},
++          "offset": {"type": "integer", "default": 0, "minimum": 0, "description": "pagination offset across sorted directories then files"},
++          "kind": {"type": "string", "enum": ["text", "image", "audio", "video"]},
++          },
++         []),
+         ("bibliotheque_ingest_dir",
+          "Bulk-index a directory of documents and media (pdf, office, notes, "
+          "subtitles, images, audio). Per-file errors are collected, never fatal.",
+@@ -73,6 +86,23 @@ def _table():
+          "Bibliothèque corpus status: row counts by kind, corpus root, adapters.",
+          T.tool_status, {}, []),
+     ]
++    if os.environ.get("BIBLIOTHEQUE_READ_ONLY", "").strip().lower() in ("1", "true", "yes", "on"):
++        def _restrict(fn, allowed_keys):
++            def _wrapped(**kwargs):
++                extra = sorted(set(kwargs) - allowed_keys)
++                if extra:
++                    raise ValueError(
++                        f"unsupported argument(s) in read-only mode: {', '.join(extra)}"
++                    )
++                return fn(**kwargs)
++            return _wrapped
++
++        return [
++            (name, desc, _restrict(fn, set(params)), params, req)
++            for (name, desc, fn, params, req) in all_tools
++            if name in ("bibliotheque_search", "bibliotheque_browse", "bibliotheque_status")
++        ]
++    return all_tools
+ 
+ 
+ def _read_message():
+diff --git a/tests/test_browse_and_readonly.py b/tests/test_browse_and_readonly.py
+new file mode 100644
+index 0000000..280907c
+--- /dev/null
++++ b/tests/test_browse_and_readonly.py
+@@ -0,0 +1,209 @@
++#!/usr/bin/env python3
++"""Unit tests for bibliotheque_browse, path_prefix filtering, and read-only MCP mode."""
++from __future__ import annotations
++
++import os
++import sys
++import tempfile
++import unittest
++from unittest import mock
++
++import numpy as np
++
++REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++if REPO not in sys.path:
++    sys.path.insert(0, REPO)
++SCRIPTS = os.path.join(REPO, "scripts")
++if SCRIPTS not in sys.path:
++    sys.path.insert(0, SCRIPTS)
++
++from core import search as se  # noqa: E402
++from core import store, tools  # noqa: E402
++import mcp_server  # noqa: E402
++
++
++def _vec(values: list[float]) -> np.ndarray:
++    v = np.asarray(values, dtype=np.float32)
++    return v / np.linalg.norm(v)
++
++
++class BrowseAndReadOnlyTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self._td = tempfile.TemporaryDirectory(prefix="bib-browse-")
++        self.root = self._td.name
++        self._env_patch = mock.patch.dict(
++            os.environ,
++            {
++                "BIBLIOTHEQUE_ROOT": self.root,
++                "BIBLIOTHEQUE_REINDEX_PATH": "/data/pdfs",
++                "BIBLIOTHEQUE_READ_ONLY": "1",
++                "BIBLIOTHEQUE_EMBEDDING_BASE_URL": "http://127.0.0.1:9",
++                "BIBLIOTHEQUE_EMBEDDING_MODEL": "test-model",
++            },
++        )
++        self._env_patch.start()
++        self._orig_default_root = tools.DEFAULT_ROOT
++        tools.DEFAULT_ROOT = self.root
++
++        self.c = store.connect(self.root)
++        rows = [
++            ("/data/pdfs/README.md", "text", 0.0, 10.0, "root readme", _vec([1, 0, 0, 0])),
++            ("/data/pdfs/docs/clean.txt", "text", 0.0, 10.0, "trailing token", _vec([0, 1, 0, 0])),
++            ("/data/pdfs/docs /spaced.txt", "text", 0.0, 10.0, "trailing token", _vec([0, 1, 0, 0])),
++            ("/data/pdfs/papers/2025/a.pdf", "text", 0.0, 10.0, "quantum alpha", _vec([0, 0, 1, 0])),
++            ("/data/pdfs/papers/2025/b.pdf", "text", 0.0, 10.0, "quantum beta", _vec([0, 0, 1, 0])),
++            ("/data/pdfs/papers/diagram.png", "image", 0.0, 1.0, "diagram", _vec([0, 0, 0, 1])),
++            ("/data/pdfs/notes/todo.txt", "text", 0.0, 10.0, "quantum note", _vec([0, 0, 1, 0])),
++        ]
++        for uri, kind, s, e, snip, vec in rows:
++            self.c.execute(
++                "INSERT INTO assets(uri, kind, span_start, span_end, snippet, thumb, vec) "
++                "VALUES(?,?,?,?,?,NULL,?)",
++                (uri, kind, s, e, snip, store.enc(vec)),
++            )
++            self.c.execute(
++                "INSERT INTO kw_fts(uri, span_start, kind, text) VALUES(?,?,?,?)",
++                (uri, s, kind, snip),
++            )
++        from core.engine import embedder_stamp
++        store.set_meta(self.c, "embedder", embedder_stamp())
++        store.set_meta(self.c, "vec_dim", "4")
++        self.c.commit()
++
++    def tearDown(self) -> None:
++        self.c.close()
++        tools.DEFAULT_ROOT = self._orig_default_root
++        self._env_patch.stop()
++        self._td.cleanup()
++
++    def test_browse_depth_kind_and_pagination(self) -> None:
++        b_root = tools.tool_browse()
++        self.assertEqual(b_root["base"], "/data/pdfs")
++        self.assertEqual(
++            [d["path"] for d in b_root["directories"]],
++            ["/data/pdfs/docs", "/data/pdfs/docs ", "/data/pdfs/notes", "/data/pdfs/papers"],
++        )
++        self.assertEqual(b_root["files"], [{"uri": "/data/pdfs/README.md", "kind": "text"}])
++
++        b_rel = tools.tool_browse(path_prefix="papers", depth=1)
++        b_abs = tools.tool_browse(path_prefix="/data/pdfs/papers/", depth=1)
++        self.assertEqual(b_rel, b_abs)
++        self.assertEqual(b_rel["directories"], [{"path": "/data/pdfs/papers/2025", "file_count": 2}])
++        self.assertEqual(b_rel["files"], [{"uri": "/data/pdfs/papers/diagram.png", "kind": "image"}])
++
++        b_d2 = tools.tool_browse(depth=2)
++        self.assertEqual(
++            [d["path"] for d in b_d2["directories"]],
++            ["/data/pdfs/docs", "/data/pdfs/docs ", "/data/pdfs/notes", "/data/pdfs/papers", "/data/pdfs/papers/2025"],
++        )
++        self.assertEqual(
++            [f["uri"] for f in b_d2["files"]],
++            [
++                "/data/pdfs/README.md",
++                "/data/pdfs/docs /spaced.txt",
++                "/data/pdfs/docs/clean.txt",
++                "/data/pdfs/notes/todo.txt",
++                "/data/pdfs/papers/diagram.png",
++            ],
++        )
++
++        # Pagination walks all 4 directories then README.md across 3 pages.
++        p1 = tools.tool_browse(depth=1, limit=2, offset=0)
++        self.assertTrue(p1["truncated"])
++        self.assertEqual(p1["next_offset"], 2)
++        p2 = tools.tool_browse(depth=1, limit=2, offset=p1["next_offset"])
++        self.assertTrue(p2["truncated"])
++        self.assertEqual(p2["next_offset"], 4)
++        p3 = tools.tool_browse(depth=1, limit=2, offset=p2["next_offset"])
++        self.assertFalse(p3["truncated"])
++        self.assertIsNone(p3["next_offset"])
++        self.assertEqual(p3["files"], [{"uri": "/data/pdfs/README.md", "kind": "text"}])
++
++        # Kind filtering.
++        b_img = tools.tool_browse(path_prefix="papers", kind="image")
++        self.assertEqual(b_img["directories"], [])
++        self.assertEqual(b_img["files"], [{"uri": "/data/pdfs/papers/diagram.png", "kind": "image"}])
++
++        # Exact file URI as path_prefix returns that file directly.
++        b_file = tools.tool_browse(path_prefix="/data/pdfs/README.md")
++        self.assertEqual(b_file["files"], [{"uri": "/data/pdfs/README.md", "kind": "text"}])
++
++        # Empty corpus without BIBLIOTHEQUE_REINDEX_PATH returns base=None cleanly.
++        with tempfile.TemporaryDirectory(prefix="bib-empty-") as empty_dir:
++            c_empty = store.connect(empty_dir)
++            try:
++                with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_REINDEX_PATH": ""}):
++                    b_empty = store.browse(c_empty)
++                self.assertIsNone(b_empty["base"])
++                self.assertEqual(b_empty["directories"], [])
++                self.assertEqual(b_empty["files"], [])
++            finally:
++                c_empty.close()
++
++        # Parameter validation (bounds and bools).
++        for kw in (
++            {"depth": 0}, {"depth": 7}, {"depth": True},
++            {"limit": 0}, {"limit": 1001}, {"limit": False},
++            {"offset": -1}, {"offset": True},
++            {"kind": "invalid"},
++        ):
++            with self.assertRaises(ValueError, msg=f"accepted {kw!r}"):
++                tools.tool_browse(**kw)
++
++    def test_whitespace_preservation_and_relative_hybrid_search(self) -> None:
++        # Trailing space preserved in browse, direct keyword_search, and hybrid search.
++        b_spaced = tools.tool_browse(path_prefix="/data/pdfs/docs ")
++        self.assertEqual(b_spaced["base"], "/data/pdfs/docs ")
++        self.assertEqual(b_spaced["files"], [{"uri": "/data/pdfs/docs /spaced.txt", "kind": "text"}])
++
++        # Sibling-prefix boundary: /data/pdfs/docs must not match /data/pdfs/docs /spaced.txt.
++        kw_clean = [h["uri"] for h in store.keyword_search(self.c, "trailing", path_prefix="/data/pdfs/docs")]
++        kw_spaced = [h["uri"] for h in store.keyword_search(self.c, "trailing", path_prefix="/data/pdfs/docs ")]
++        self.assertEqual(kw_clean, ["/data/pdfs/docs/clean.txt"])
++        self.assertEqual(kw_spaced, ["/data/pdfs/docs /spaced.txt"])
++
++        # Direct keyword_search relative vs absolute path_prefix.
++        kw_rel = sorted(h["uri"] for h in store.keyword_search(self.c, "quantum", path_prefix="papers/2025"))
++        kw_abs = sorted(h["uri"] for h in store.keyword_search(self.c, "quantum", path_prefix="/data/pdfs/papers/2025"))
++        self.assertEqual(kw_rel, ["/data/pdfs/papers/2025/a.pdf", "/data/pdfs/papers/2025/b.pdf"])
++        self.assertEqual(kw_rel, kw_abs)
++
++        with mock.patch.object(se, "embed_query", return_value=_vec([0, 1, 0, 0])):
++            hits_spaced = se.search(self.root, "trailing", path_prefix="/data/pdfs/docs ")
++        self.assertEqual([h["uri"] for h in hits_spaced], ["/data/pdfs/docs /spaced.txt"])
++
++        # Relative vs absolute hybrid search match identically.
++        with mock.patch.object(se, "embed_query", return_value=_vec([0, 0, 1, 0])):
++            rel_hits = sorted(h["uri"] for h in se.search(self.root, "quantum", path_prefix="papers/2025"))
++            abs_hits = sorted(h["uri"] for h in se.search(self.root, "quantum", path_prefix="/data/pdfs/papers/2025"))
++        self.assertEqual(rel_hits, ["/data/pdfs/papers/2025/a.pdf", "/data/pdfs/papers/2025/b.pdf"])
++        self.assertEqual(rel_hits, abs_hits)
++
++        for bad in ("../etc", "../foo://bar"):
++            with self.assertRaisesRegex(ValueError, r"\.\."):
++                tools.tool_browse(path_prefix=bad)
++        with self.assertRaisesRegex(ValueError, "NUL"):
++            tools.tool_browse(path_prefix="/data/pdfs/\x00bad")
++
++    def test_read_only_mcp_table_and_argument_restriction(self) -> None:
++        table = mcp_server._table()
++        self.assertEqual(
++            [t[0] for t in table],
++            ["bibliotheque_search", "bibliotheque_browse", "bibliotheque_status"],
++        )
++        handlers = {t[0]: t[2] for t in table}
++        with self.assertRaisesRegex(ValueError, "unsupported argument"):
++            handlers["bibliotheque_browse"](root="/tmp/other")
++        with self.assertRaisesRegex(ValueError, "unsupported argument"):
++            handlers["bibliotheque_status"](root="/tmp/other")
++        with self.assertRaisesRegex(ValueError, "unsupported argument"):
++            handlers["bibliotheque_search"](query="test", root="/tmp/other")
++
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_READ_ONLY": "0"}):
++            full_names = [t[0] for t in mcp_server._table()]
++        self.assertIn("bibliotheque_ingest_dir", full_names)
++        self.assertIn("bibliotheque_browse", full_names)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_http_protocol.py b/tests/test_http_protocol.py
+index 18b1260..a743087 100644
+--- a/tests/test_http_protocol.py
++++ b/tests/test_http_protocol.py
+@@ -94,8 +94,8 @@ def main():
+         st, d = srv.post({"jsonrpc": "2.0", "id": 11, "method": "tools/list",
+                           "params": {"_meta": {_VER_KEY: _MODERN}}})
+         r = (d or {}).get("result", {})
+-        check("modern tools/list: 4 tools + resultType + ttlMs",
+-              st == 200 and len(r.get("tools", [])) == 4
++        check("modern tools/list: 5 tools + resultType + ttlMs",
++              st == 200 and len(r.get("tools", [])) == 5
+               and r.get("resultType") == "complete" and "ttlMs" in r)
+ 
+         st, d = srv.post({"jsonrpc": "2.0", "id": 12, "method": "ping",
+diff --git a/tests/test_stdio_protocol.py b/tests/test_stdio_protocol.py
+index 748d220..82bc826 100644
+--- a/tests/test_stdio_protocol.py
++++ b/tests/test_stdio_protocol.py
+@@ -57,9 +57,9 @@ def main():
+ 
+         tl = s.rpc("tools/list", rid=11, params={"_meta": {_VER_KEY: _MODERN}})
+         r = tl.get("result", {})
+-        check("modern tools/list: resultType+ttlMs+4 tools",
++        check("modern tools/list: resultType+ttlMs+5 tools",
+               r.get("resultType") == "complete" and "ttlMs" in r
+-              and len(r.get("tools", [])) == 4)
++              and len(r.get("tools", [])) == 5)
+ 
+         ping = s.rpc("ping", rid=12, params={"_meta": {_VER_KEY: _MODERN}})
+         check("modern ping ok", ping.get("result") == {})
+@@ -85,8 +85,8 @@ def main():
+ 
+         tl2 = s.rpc("tools/list", rid=22)
+         r = tl2.get("result", {})
+-        check("legacy tools/list: 4 tools, NO modern fields",
+-              len(r.get("tools", [])) == 4
++        check("legacy tools/list: 5 tools, NO modern fields",
++              len(r.get("tools", [])) == 5
+               and "resultType" not in r and "cacheScope" not in r)
+ 
+         unk = s.rpc("tools/call", rid=23, params={"name": "nope", "arguments": {}})

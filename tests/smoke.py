@@ -36,6 +36,7 @@ def compose_command(project, funnel=False, extra=('tests/compose.yaml',), networ
     return ['env', f'COMPOSE_PROJECT_NAME={project}', f'NETWORK_PREFIX={prefix}',
             'SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=none',
             'SIDECAR_INTEGRATIONS_LAN_ENDPOINTS=none',
+            'ENABLED_SIDECARS=',
             *compose_base(), '-p', project, *compose_files(funnel, extra=extra)]
 
 

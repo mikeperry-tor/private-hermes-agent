@@ -1,4 +1,6 @@
 /.env
+/sidecars/*/.env
+/sidecars/custom/
 /.operation.lock
 /config/
 /.executor-projects-*/
