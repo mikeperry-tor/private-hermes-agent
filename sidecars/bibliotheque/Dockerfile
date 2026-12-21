@@ -14,25 +14,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=anymd /usr/local/bin/anymd /usr/local/bin/anymd
-COPY --chmod=0755 entrypoint.py /usr/local/bin/bibliotheque-entrypoint
-COPY patches /tmp/patches
 
 RUN set -eu; \
     git clone --filter=blob:none "${BIBLIOTHEQUE_REPO}" /opt/bibliotheque; \
     git -C /opt/bibliotheque checkout --detach "${BIBLIOTHEQUE_COMMIT}"; \
-    test "$(git -C /opt/bibliotheque rev-parse HEAD)" = "${BIBLIOTHEQUE_COMMIT}"; \
-    for p in \
-      0001-remote-embeddings.patch \
-      0002-anymd-pdf-extractor.patch \
-      0003-path-prefix-filter-and-readonly.patch \
-      0004-sqlite-vec-option.patch; do \
-      test -f "/tmp/patches/${p}" || exit 1; \
-      git -C /opt/bibliotheque apply --check "/tmp/patches/${p}" || exit 1; \
-      git -C /opt/bibliotheque apply "/tmp/patches/${p}" || exit 1; \
-    done; \
-    rm -rf /opt/bibliotheque/.git /tmp/patches; \
-    apt-get purge -y --auto-remove git; \
-    rm -rf /var/lib/apt/lists/*
+    test "$(git -C /opt/bibliotheque rev-parse HEAD)" = "${BIBLIOTHEQUE_COMMIT}"
 
 ARG BIBLIOTHEQUE_REMOTE_EMBEDDINGS=1
 ENV HF_HOME=/opt/bibliotheque/model-cache
@@ -49,6 +35,23 @@ RUN set -eu; \
     groupadd -g 10006 bibliotheque; \
     useradd -u 10006 -g 10006 -M -d /var/lib/bibliotheque -s /usr/sbin/nologin bibliotheque; \
     install -d -o 10006 -g 10006 -m 0750 /var/lib/bibliotheque
+
+COPY --chmod=0755 entrypoint.py /usr/local/bin/bibliotheque-entrypoint
+COPY patches /tmp/patches
+
+RUN set -eu; \
+    for p in \
+      0001-remote-embeddings.patch \
+      0002-anymd-pdf-extractor.patch \
+      0003-path-prefix-filter-and-readonly.patch \
+      0004-sqlite-vec-option.patch; do \
+      test -f "/tmp/patches/${p}" || exit 1; \
+      git -C /opt/bibliotheque apply --check "/tmp/patches/${p}" || exit 1; \
+      git -C /opt/bibliotheque apply "/tmp/patches/${p}" || exit 1; \
+    done; \
+    rm -rf /opt/bibliotheque/.git /tmp/patches; \
+    apt-get purge -y --auto-remove git; \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/bibliotheque
 USER 10006:10006
