@@ -329,9 +329,10 @@ placeholders.
   validated IP address, preserves `Host` and TLS SNI, validates every redirect
   hop, strips browser cookies and referrers, and rejects private or IPv6-only
   targets without fallback. In `ask` mode, cross-origin redirects are rejected
-  before contacting the next host. Responses are capped at 25 MiB while
-  streaming, allow 60 seconds per socket operation for Tor latency, cap redirect
-  counts, and send `no-store` with no server-side cache.
+  before contacting the next host. The proxy limits redirects, caps downloads
+  at 25 MiB while streaming, and rejects bodies that differ from the declared
+  `Content-Length`. It allows 60 seconds per socket operation for Tor latency
+  and sends `no-store` without caching images on the server.
 
 ### Previews, media, URL chips, and tools
 

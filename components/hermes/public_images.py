@@ -228,6 +228,8 @@ def fetch_image(url, *, same_origin_only=False):
                 data.extend(chunk)
                 if len(data) > MAX_BYTES:
                     raise ImageRefused(413, 'Image exceeds the native 25 MiB limit')
+            if length is not None and len(data) != length:
+                raise ImageRefused(502, 'Image size does not match Content-Length')
             advertised = response.getheader('Content-Type', '').split(';', 1)[0].strip().lower()
             mime = raster_type(data, advertised)
             return bytes(data), mime
