@@ -1,4 +1,4 @@
-From a8a01640c93dcbb5d46a217939dd117287e4efc3 Mon Sep 17 00:00:00 2001
+From 588305d341c48926345cdae19f38623820eb563f Mon Sep 17 00:00:00 2001
 From: Private Hermes <dev@private-hermes.local>
 Date: Sat, 19 Dec 2026 17:48:38 +0000
 Subject: [PATCH] feat(search): add exact-boundary path_prefix filter and
@@ -6,13 +6,13 @@ Subject: [PATCH] feat(search): add exact-boundary path_prefix filter and
 
 ---
  core/search.py                    |  13 +-
- core/store.py                     | 213 +++++++++++++++++++++++++-
+ core/store.py                     | 213 ++++++++++++++++++++++++-
  core/tools.py                     |  20 ++-
- scripts/mcp_server.py             | 132 ++++++++++++++--
- tests/test_browse_and_readonly.py | 245 ++++++++++++++++++++++++++++++
+ scripts/mcp_server.py             | 151 ++++++++++++++++--
+ tests/test_browse_and_readonly.py | 252 ++++++++++++++++++++++++++++++
  tests/test_http_protocol.py       |   4 +-
  tests/test_stdio_protocol.py      |   8 +-
- 7 files changed, 605 insertions(+), 30 deletions(-)
+ 7 files changed, 631 insertions(+), 30 deletions(-)
  create mode 100644 tests/test_browse_and_readonly.py
 
 diff --git a/core/search.py b/core/search.py
@@ -339,10 +339,10 @@ index e39ba32..01a8aea 100644
  
  def tool_ingest_dir(path: str, root: str | None = None, **_x) -> dict:
 diff --git a/scripts/mcp_server.py b/scripts/mcp_server.py
-index a8c7f09..586c21e 100644
+index a8c7f09..b76f8a8 100644
 --- a/scripts/mcp_server.py
 +++ b/scripts/mcp_server.py
-@@ -41,20 +41,102 @@ def _bootstrap_env() -> bool:
+@@ -41,20 +41,112 @@ def _bootstrap_env() -> bool:
          return False
  
  
@@ -374,9 +374,12 @@ index a8c7f09..586c21e 100644
 +        return (
 +            f"{base} Returned file URIs{root_hint} are corpus paths, not "
 +            "readable via local terminal or read_file tools; pass them to a "
-+            "companion document-reader MCP (such as anymd) if available to "
-+            "read full text or cite page numbers (text search spans are "
-+            "character offsets, not page numbers)."
++            "companion document-reader MCP (such as anymd, when configured "
++            "for the same document corpus) to read full text or cite page "
++            "numbers, and verify matching content before citing. Text spans "
++            "are character offsets into extracted text (not page numbers, and "
++            "offsets may differ from anymd Markdown), seconds for .srt/.vtt "
++            "subtitles, or -1 for filename/folder label matches."
 +        )
 +    return (
 +        "Local multimodal corpus memory: search and "
@@ -394,17 +397,24 @@ index a8c7f09..586c21e 100644
 +    kinds = ["text"] if remote else ["text", "image", "audio", "video"]
 +    search_desc = (
 +        "Search indexed text documents by meaning and keywords. Ranked hits "
-+        "with snippets, scores, and character offsets (span_start/span_end, "
-+        "not page numbers). Returned file URIs are corpus paths (not readable "
-+        "via local terminal or read_file tools); pass them to a companion "
-+        "document-reader MCP (such as anymd) for full text or page citations."
++        "with snippets, scores, and spans (character offsets into extracted "
++        "text, not page numbers, which may differ from anymd Markdown; "
++        "seconds for .srt/.vtt subtitles; -1 for filename/folder label "
++        "matches). Returned file URIs are corpus paths (not readable via "
++        "local terminal or read_file tools); pass them to a companion "
++        "document-reader MCP (such as anymd, when configured for the same "
++        "document corpus) for full text or page citations, and verify "
++        "matching content before citing."
 +        if remote else
 +        "Search documents and media by meaning: text, images, audio, and "
 +        "video. Ranked hits with snippets, scores, spans (character offsets "
-+        "for text, not page numbers), and image thumbnails. Returned file "
++        "into extracted text, not page numbers, which may differ from anymd "
++        "Markdown; seconds for audio/video and .srt/.vtt subtitles; -1 for "
++        "filename/folder label matches), and image thumbnails. Returned file "
 +        "URIs are corpus paths (not readable via local terminal or read_file "
-+        "tools); pass them to a companion document-reader MCP (such as anymd) "
-+        "for full text or page citations."
++        "tools); pass them to a companion document-reader MCP (such as anymd, "
++        "when configured for the same document corpus) for full text or page "
++        "citations, and verify matching content before citing."
 +    )
 +    search_params = {
 +        "query": {"type": "string", "description": "natural-language query"},
@@ -441,8 +451,8 @@ index a8c7f09..586c21e 100644
 +         "List indexed directories (with recursive file counts) and files under "
 +         "an optional path_prefix up to depth. Returned absolute URIs are "
 +         "corpus paths usable with bibliotheque_search and companion "
-+         "document-reader MCPs (such as anymd), not local terminal or "
-+         "read_file tools.",
++         "document-reader MCPs (such as anymd, when configured for the same "
++         "document corpus), not local terminal or read_file tools.",
 +         T.tool_browse,
 +         {"path_prefix": {"type": "string", "description": "optional absolute or root-relative folder prefix (defaults to the indexed root)"},
 +          "depth": {"type": "integer", "default": 1, "minimum": 1, "maximum": 6, "description": "directory levels to expand (1-6)"},
@@ -454,7 +464,7 @@ index a8c7f09..586c21e 100644
          ("bibliotheque_ingest_dir",
           "Bulk-index a directory of documents and media (pdf, office, notes, "
           "subtitles, images, audio). Per-file errors are collected, never fatal.",
-@@ -70,9 +152,28 @@ def _table():
+@@ -70,9 +162,37 @@ def _table():
            },
           ["source"]),
          ("bibliotheque_status",
@@ -476,7 +486,16 @@ index a8c7f09..586c21e 100644
 +            return _wrapped
 +
 +        return [
-+            (name, desc, _restrict(fn, set(params)), params, req)
++            (
++                name,
++                desc,
++                _restrict(
++                    fn,
++                    set(params) | ({"include_thumbnails"} if name == "bibliotheque_search" else set()),
++                ),
++                params,
++                req,
++            )
 +            for (name, desc, fn, params, req) in all_tools
 +            if name in ("bibliotheque_search", "bibliotheque_browse", "bibliotheque_status")
 +        ]
@@ -484,7 +503,7 @@ index a8c7f09..586c21e 100644
  
  
  def _read_message():
-@@ -116,9 +217,11 @@ def _serve(method, rid, req, schemas, handlers, modern):
+@@ -116,9 +236,11 @@ def _serve(method, rid, req, schemas, handlers, modern):
      if method == "initialize":
          requested = (req.get("params") or {}).get("protocolVersion")
          reply = requested if requested in _LEGACY_VERSIONS else "2024-11-05"
@@ -499,7 +518,7 @@ index a8c7f09..586c21e 100644
      elif method == "notifications/initialized":
          return None
      elif method == "tools/list":
-@@ -161,8 +264,7 @@ def route(req, schemas, handlers):
+@@ -161,8 +283,7 @@ def route(req, schemas, handlers):
              "resultType": "complete", "supportedVersions": [_MODERN],
              "capabilities": {"tools": {}},
              "_meta": {"io.modelcontextprotocol/serverInfo": SERVER_INFO},
@@ -511,10 +530,10 @@ index a8c7f09..586c21e 100644
  
 diff --git a/tests/test_browse_and_readonly.py b/tests/test_browse_and_readonly.py
 new file mode 100644
-index 0000000..7e9c140
+index 0000000..b180031
 --- /dev/null
 +++ b/tests/test_browse_and_readonly.py
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,252 @@
 +#!/usr/bin/env python3
 +"""Unit tests for bibliotheque_browse, path_prefix filtering, and read-only MCP mode."""
 +from __future__ import annotations
@@ -741,14 +760,21 @@ index 0000000..7e9c140
 +            instr = res.get("instructions", "")
 +            self.assertNotIn("ingest", instr.lower())
 +            self.assertIn("anymd", instr)
++            self.assertIn("same document corpus", instr)
 +            self.assertIn("character offsets", instr)
++            self.assertIn(".srt/.vtt", instr)
++            self.assertIn("-1", instr)
 +
-+        # Remote text-only mode narrows kind enum to ["text"] and drops include_thumbnails.
++        # Remote text-only mode narrows kind enum to ["text"] and hides include_thumbnails
++        # from discovery while still accepting legacy include_thumbnails=False at runtime.
 +        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_EMBEDDING_BASE_URL": "http://127.0.0.1:9/v1"}):
 +            remote_table = {t[0]: t for t in mcp_server._table()}
-+        self.assertEqual(remote_table["bibliotheque_search"][3]["kind"]["enum"], ["text"])
-+        self.assertEqual(remote_table["bibliotheque_browse"][3]["kind"]["enum"], ["text"])
-+        self.assertNotIn("include_thumbnails", remote_table["bibliotheque_search"][3])
++            self.assertEqual(remote_table["bibliotheque_search"][3]["kind"]["enum"], ["text"])
++            self.assertEqual(remote_table["bibliotheque_browse"][3]["kind"]["enum"], ["text"])
++            self.assertNotIn("include_thumbnails", remote_table["bibliotheque_search"][3])
++            with mock.patch.object(se, "embed_query", return_value=_vec([0, 0, 1, 0])):
++                res = remote_table["bibliotheque_search"][2](query="quantum", include_thumbnails=False)
++            self.assertIn("results", res)
 +
 +        # Local multimodal mode keeps all 4 kinds and include_thumbnails.
 +        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_EMBEDDING_BASE_URL": ""}):

@@ -18,7 +18,8 @@ COPY --from=anymd /usr/local/bin/anymd /usr/local/bin/anymd
 RUN set -eu; \
     git clone --filter=blob:none "${BIBLIOTHEQUE_REPO}" /opt/bibliotheque; \
     git -C /opt/bibliotheque checkout --detach "${BIBLIOTHEQUE_COMMIT}"; \
-    test "$(git -C /opt/bibliotheque rev-parse HEAD)" = "${BIBLIOTHEQUE_COMMIT}"
+    test "$(git -C /opt/bibliotheque rev-parse HEAD)" = "${BIBLIOTHEQUE_COMMIT}"; \
+    rm -rf /opt/bibliotheque/.git
 
 ARG BIBLIOTHEQUE_REMOTE_EMBEDDINGS=1
 ENV HF_HOME=/opt/bibliotheque/model-cache
@@ -40,16 +41,17 @@ COPY --chmod=0755 entrypoint.py /usr/local/bin/bibliotheque-entrypoint
 COPY patches /tmp/patches
 
 RUN set -eu; \
+    cd /opt/bibliotheque; \
     for p in \
       0001-remote-embeddings.patch \
       0002-anymd-pdf-extractor.patch \
       0003-path-prefix-filter-and-readonly.patch \
       0004-sqlite-vec-option.patch; do \
       test -f "/tmp/patches/${p}" || exit 1; \
-      git -C /opt/bibliotheque apply --check "/tmp/patches/${p}" || exit 1; \
-      git -C /opt/bibliotheque apply "/tmp/patches/${p}" || exit 1; \
+      git apply --check "/tmp/patches/${p}" || exit 1; \
+      git apply "/tmp/patches/${p}" || exit 1; \
     done; \
-    rm -rf /opt/bibliotheque/.git /tmp/patches; \
+    rm -rf /tmp/patches; \
     apt-get purge -y --auto-remove git; \
     rm -rf /var/lib/apt/lists/*
 
