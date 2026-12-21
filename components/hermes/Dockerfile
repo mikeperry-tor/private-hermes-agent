@@ -37,6 +37,7 @@ COPY --from=webapp-build /opt/hermes/browser/ /opt/hermes/browser/
 COPY --from=webapp-build /opt/hermes/cron/ /opt/hermes/cron/
 COPY --from=webapp-build /opt/hermes/gateway/ /opt/hermes/gateway/
 COPY --from=webapp-build /opt/hermes/persistence/ /opt/hermes/persistence/
+COPY --from=webapp-build /opt/hermes/pm/recovery.py /opt/hermes/pm/recovery.py
 COPY --from=webapp-build /opt/hermes/plugins/computer_use/ /opt/hermes/plugins/computer_use/
 COPY --from=webapp-build /opt/hermes/plugins/kanban/ /opt/hermes/plugins/kanban/
 COPY --from=webapp-build /opt/hermes/plugins/platforms/google_chat/ /opt/hermes/plugins/platforms/google_chat/

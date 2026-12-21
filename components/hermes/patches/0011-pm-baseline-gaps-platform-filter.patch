@@ -1,0 +1,70 @@
+From aa6031ba5bd22bcff1a89498d5b53ac9e96deb45 Mon Sep 17 00:00:00 2001
+From: Mike Perry <mikeperry-git@untrusted.systems>
+Date: Mon, 21 Dec 2026 21:04:06 +0000
+Subject: [PATCH] fix(pm): filter unsupported platform extras in baseline gap
+ refresh
+
+Container images built with pm.build_env --all-extras --record-selection record
+every non-opt-in extra into the image's shipped facts.json, including extras
+gated out of the container's Python version by [tool.hermes.extras-platforms]
+(for example, neutts on Python 3.14). When upgrading an existing data volume,
+refresh_dependencies() passed those unsupported extras from _baseline_gaps() to
+sync_venv(), which rejected them in _feature_policy() and forced fallback to
+the base image environment without rebuilding plugin dependencies.
+
+Preserve the full _baseline_gaps() list for _image_covers_selection() so
+matching volumes still reuse the image environment, and filter to
+pm.extras.extra_supported() extras for currency checks, sync_venv(), and
+fallback recording. Add regression tests in tests/pm/test_baked_selection.py
+covering both platform-filtered refresh and image reuse.
+---
+ pm/recovery.py | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/pm/recovery.py b/pm/recovery.py
+index 2afe84cfd6..0598e1aad8 100644
+--- a/pm/recovery.py
++++ b/pm/recovery.py
+@@ -200,6 +200,7 @@ def refresh_dependencies(project_root: Path) -> str:
+     from hermes_cli.runtime_state import runtime_lock
+     from pm.client import sync_venv
+     from pm.environments import runtime_facts_path
++    from pm.extras import extra_supported
+     from pm.install import venv_is_current
+     from pm.lock import Facts
+     from pm.paths import repo_root
+@@ -210,11 +211,12 @@ def refresh_dependencies(project_root: Path) -> str:
+     if not runtime_facts_path(root).is_file():
+         return "base"
+     missing = _baseline_gaps(root)
++    sync_missing = [extra for extra in missing if extra_supported(extra, importable=lambda _: False)]
+     # Everything past the recorded selection's own validity ends in the fallback when it raises
+     # (plugin discovery reads every enabled manifest): escaping here would leave the previous
+     # image's generation selected under the new code.
+     try:
+-        if not missing and venv_is_current(project_root=root):
++        if not sync_missing and venv_is_current(project_root=root):
+             return "current"
+         if _image_covers_selection(root, missing):
+             _select_image_environment(root)
+@@ -225,8 +227,8 @@ def refresh_dependencies(project_root: Path) -> str:
+         else:
+             with contextlib.redirect_stdout(sys.stderr):
+                 # The image's baseline, not a user request: it never undoes a `--without`.
+-                sync_venv(missing or None, explicit=True, automatic=missing)
+-            return f"restored {', '.join(missing)}" if missing else "rebuilt"
++                sync_venv(sync_missing or None, explicit=True, automatic=sync_missing)
++            return f"restored {', '.join(sync_missing)}" if sync_missing else "rebuilt"
+     except Exception as exc:
+         print(f"dependency refresh failed: {exc}", file=sys.stderr)
+     with runtime_lock(root, timeout=None):
+@@ -239,5 +241,5 @@ def refresh_dependencies(project_root: Path) -> str:
+         # Never the recorded stamp: nothing built for this selection is selected any more, and a
+         # stamp that still matches would read the image environment as current for good once
+         # the cause clears (a plain restart whose plugin check raised).
+-        facts.record_state("venv", "stale", recorded + [extra for extra in missing if extra not in recorded])
++        facts.record_state("venv", "stale", recorded + [extra for extra in sync_missing if extra not in recorded])
+     return "fallback"
+-- 
+2.54.0 (Apple Git-157)
+
