@@ -1,4 +1,4 @@
-From 588305d341c48926345cdae19f38623820eb563f Mon Sep 17 00:00:00 2001
+From 4c13dc9bc9f8b9d5aeb8b2a2e2c76fcb68ca464f Mon Sep 17 00:00:00 2001
 From: Private Hermes <dev@private-hermes.local>
 Date: Sat, 19 Dec 2026 17:48:38 +0000
 Subject: [PATCH] feat(search): add exact-boundary path_prefix filter and
@@ -8,11 +8,11 @@ Subject: [PATCH] feat(search): add exact-boundary path_prefix filter and
  core/search.py                    |  13 +-
  core/store.py                     | 213 ++++++++++++++++++++++++-
  core/tools.py                     |  20 ++-
- scripts/mcp_server.py             | 151 ++++++++++++++++--
+ scripts/mcp_server.py             | 153 ++++++++++++++++--
  tests/test_browse_and_readonly.py | 252 ++++++++++++++++++++++++++++++
  tests/test_http_protocol.py       |   4 +-
  tests/test_stdio_protocol.py      |   8 +-
- 7 files changed, 631 insertions(+), 30 deletions(-)
+ 7 files changed, 633 insertions(+), 30 deletions(-)
  create mode 100644 tests/test_browse_and_readonly.py
 
 diff --git a/core/search.py b/core/search.py
@@ -339,10 +339,10 @@ index e39ba32..01a8aea 100644
  
  def tool_ingest_dir(path: str, root: str | None = None, **_x) -> dict:
 diff --git a/scripts/mcp_server.py b/scripts/mcp_server.py
-index a8c7f09..b76f8a8 100644
+index a8c7f09..6cb086e 100644
 --- a/scripts/mcp_server.py
 +++ b/scripts/mcp_server.py
-@@ -41,20 +41,112 @@ def _bootstrap_env() -> bool:
+@@ -41,20 +41,114 @@ def _bootstrap_env() -> bool:
          return False
  
  
@@ -373,13 +373,14 @@ index a8c7f09..b76f8a8 100644
 +        root_hint = f" under {docs_root}" if docs_root else ""
 +        return (
 +            f"{base} Returned file URIs{root_hint} are corpus paths, not "
-+            "readable via local terminal or read_file tools; pass them to a "
-+            "companion document-reader MCP (such as anymd, when configured "
-+            "for the same document corpus) to read full text or cite page "
-+            "numbers, and verify matching content before citing. Text spans "
-+            "are character offsets into extracted text (not page numbers, and "
-+            "offsets may differ from anymd Markdown), seconds for .srt/.vtt "
-+            "subtitles, or -1 for filename/folder label matches."
++            "readable via local terminal or read_file tools; when full text "
++            "or page citations are needed, pass them to a companion "
++            "document-reader MCP (such as anymd, if configured for the same "
++            "document corpus) and confirm the retrieved text matches the "
++            "snippet. Text spans are character offsets into extracted text "
++            "(not page numbers, and offsets may differ from anymd Markdown), "
++            "seconds for .srt/.vtt subtitles, or -1 for filename/folder label "
++            "matches."
 +        )
 +    return (
 +        "Local multimodal corpus memory: search and "
@@ -401,10 +402,10 @@ index a8c7f09..b76f8a8 100644
 +        "text, not page numbers, which may differ from anymd Markdown; "
 +        "seconds for .srt/.vtt subtitles; -1 for filename/folder label "
 +        "matches). Returned file URIs are corpus paths (not readable via "
-+        "local terminal or read_file tools); pass them to a companion "
-+        "document-reader MCP (such as anymd, when configured for the same "
-+        "document corpus) for full text or page citations, and verify "
-+        "matching content before citing."
++        "local terminal or read_file tools); when full text or page citations "
++        "are needed, pass them to a companion document-reader MCP (such as "
++        "anymd, if configured for the same document corpus) and confirm the "
++        "retrieved text matches the snippet."
 +        if remote else
 +        "Search documents and media by meaning: text, images, audio, and "
 +        "video. Ranked hits with snippets, scores, spans (character offsets "
@@ -412,9 +413,10 @@ index a8c7f09..b76f8a8 100644
 +        "Markdown; seconds for audio/video and .srt/.vtt subtitles; -1 for "
 +        "filename/folder label matches), and image thumbnails. Returned file "
 +        "URIs are corpus paths (not readable via local terminal or read_file "
-+        "tools); pass them to a companion document-reader MCP (such as anymd, "
-+        "when configured for the same document corpus) for full text or page "
-+        "citations, and verify matching content before citing."
++        "tools); when full text or page citations are needed, pass them to a "
++        "companion document-reader MCP (such as anymd, if configured for the "
++        "same document corpus) and confirm the retrieved text matches the "
++        "snippet."
 +    )
 +    search_params = {
 +        "query": {"type": "string", "description": "natural-language query"},
@@ -464,7 +466,7 @@ index a8c7f09..b76f8a8 100644
          ("bibliotheque_ingest_dir",
           "Bulk-index a directory of documents and media (pdf, office, notes, "
           "subtitles, images, audio). Per-file errors are collected, never fatal.",
-@@ -70,9 +162,37 @@ def _table():
+@@ -70,9 +164,37 @@ def _table():
            },
           ["source"]),
          ("bibliotheque_status",
@@ -503,7 +505,7 @@ index a8c7f09..b76f8a8 100644
  
  
  def _read_message():
-@@ -116,9 +236,11 @@ def _serve(method, rid, req, schemas, handlers, modern):
+@@ -116,9 +238,11 @@ def _serve(method, rid, req, schemas, handlers, modern):
      if method == "initialize":
          requested = (req.get("params") or {}).get("protocolVersion")
          reply = requested if requested in _LEGACY_VERSIONS else "2024-11-05"
@@ -518,7 +520,7 @@ index a8c7f09..b76f8a8 100644
      elif method == "notifications/initialized":
          return None
      elif method == "tools/list":
-@@ -161,8 +283,7 @@ def route(req, schemas, handlers):
+@@ -161,8 +285,7 @@ def route(req, schemas, handlers):
              "resultType": "complete", "supportedVersions": [_MODERN],
              "capabilities": {"tools": {}},
              "_meta": {"io.modelcontextprotocol/serverInfo": SERVER_INFO},
