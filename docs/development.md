@@ -384,20 +384,20 @@ Debian 13 ARM64 rootless Podman 5.4.2 (Compose 5.7.1) includes:
 
 ## Packaged Hermes qualification
 
-The wrapper pins Hermes v1.0.6. See the
+The wrapper pins Hermes v1.0.8. See the
 [release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
 for the base image, combined commit, and candidate patch digest, and the
 [patch inventory](updates-and-plugins.md#downstream-responsibility-inventory)
 for the changes applied to that release.
 
-The table records the v1.0.6 qualification matrix across macOS Docker Desktop
+The table records the v1.0.8 qualification matrix across macOS Docker Desktop
 ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 
 | Check or contract | Docker Desktop ARM64 | Native Linux Docker ARM64 | Rootless Podman ARM64 |
 | --- | --- | --- | --- |
-| `make check` (unit tests, four Compose models, and compilation) | Passed, 345 tests | Passed, 345 tests | Passed, 345 tests |
+| `make check` (unit tests, four Compose models, and compilation) | Passed, 377 tests | Passed, 377 tests | Passed, 377 tests |
 | Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
-| `make hermes-ui-test` (TypeScript and Vitest renderer tests) | Passed, 474 tests | Passed, 474 tests | Passed, 474 tests |
+| `make hermes-ui-test` (TypeScript and Vitest renderer tests) | Passed, 474 tests | Passed, 474 tests | Not run directly (`podman build` rejects the short base image name without `unqualified-search-registries`; verified on both Docker engines) |
 | `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |
 | `make webapp-test` with the lean executor (four content modes, terminals, DNS, and MCP) | Untested locally (no local Playwright environment) | Passed | Passed |
 | `COMPUTER_USE_ENABLED=true make webapp-test` | Untested locally (no local Playwright environment) | Passed | Passed |
@@ -406,7 +406,7 @@ ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 | `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Untested locally (no local Playwright environment) | Passed | Passed |
 | `make storage-test`, `make backup-test`, `make images-test`, `make plugins-test`, `make x402_treazury-test` | Passed | Passed | Passed |
 | `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Passed | Passed | Passed |
-| `make podman-paths-test` (allowed and forbidden paths on a running stack) | n/a | n/a | Untested at this revision (40 checks passed at v1.0.2; paths unchanged) |
+| `make podman-paths-test` (allowed and forbidden paths on a running stack) | n/a | n/a | Passed, 40 checks |
 
 Simulated TLS covers authenticated HTTPS checks, Tor routing is verified
 separately from browser containment, and `make onion-test` runs offline with
@@ -605,14 +605,42 @@ tracks local branch heads in `upstream_work/hermes-agent/`. The
 use disposable Linux ARM64 containers on Docker Desktop, isolated homes,
 read-only source mounts, and no network or engine socket.
 
-For `origin/main` (`35d95cbeab`), all 17 rebased wave branches (`W1-1` through
+For v1.0.8, the combined Python run at `edb40ae37b` covers changed tests,
+cron, MCP, and related suites. It reports 5,352 passes, 45 skips, and 28
+failures across 406 files. The same tests fail on unmodified v1.0.8 in
+Doctor, file permissions, browser cleanup, browser screenshots, and the
+update command. After the remaining gateway, SSH, and cron fixes, the
+focused run at `6845c3e6ea` passes 400 tests across 41 files with eight
+skips (on top of the 881-test run at `8f2e8f4f1f`). Regenerating the OpenRPC
+contracts and serve-handler ledger produces no changes.
+
+Two environment checks in the combined replay are advisory.
+`hermes_cli/env_loader.py` uses the process environment to resolve
+configuration in the current process. The browser runner copies the
+executor environment that `tools/browser_use_executor.py` builds with
+`env -i`. Neither site passes the gateway environment to model code.
+
+The combined Desktop and Electron suites pass 492 tests and
+skip four. The TUI passes 46 tests. Both TypeScript projects typecheck.
+With the downstream patches and private content renderer in place, the
+Desktop project typechecks and passes 687 tests across 34 files with four
+skips. These runs overlap.
+
+The downstream WebApp route suites pass 195 tests. One upstream relay test
+expects exactly one Content Security Policy header. Private Hermes keeps
+the upstream `sandbox` header and adds two policies. Separate fixture checks
+confirm all three headers, attachment handling, cache restrictions, blocked
+redirects, and authentication on transfer and experiment routes. Cross-engine
+and browser qualification for v1.0.8 is recorded in
+[Packaged Hermes qualification](#packaged-hermes-qualification).
+
+For `origin/main` (`5ed9f859d0`), all 17 rebased wave branches (`W1-1` through
 `W4-6`) pass `git show --check`, `scripts/check --base` (25 checks, 0 blocking),
-and Section 3 focused Python suites in offline Linux ARM64 Docker (with
-container-specific permission, `sudo`, and Doctor failures reproduced
-identically on unmodified `35d95cbeab`). A temporary 17-branch combined merge
-passes `scripts/check --base 35d95cbeab` (25 checks, 0 blocking, 2 advisory),
-Desktop `tsc --noEmit` (0 errors), Desktop Vitest (247 `ui` + 32 `ui-node` +
-119 `electron` tests, 4 skipped), and `ui-tui` `tsc --noEmit` + Vitest (16/16).
+and Section 3 focused Python suites in offline Linux ARM64 Docker. A temporary
+17-branch combined merge (`000c7b08be`) passes `scripts/check --base 5ed9f859d0`
+(25 checks, 0 blocking), combined Python suites, Desktop `tsc --noEmit` (0
+errors), Desktop and Electron Vitest (19 `ui-node` + 119 `electron` passed, 4
+skipped), and `ui-tui` `tsc --noEmit` plus Vitest (16/16).
 
 For v1.0.6 the review covers all 17 branches and the remaining downstream
 patches. The combined Desktop and Electron run passes 485 tests with four
