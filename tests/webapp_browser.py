@@ -74,6 +74,16 @@ with sync_playwright() as playwright:
             # invalid inputs exercise admission without creating/importing state.
             assert fetch(page, '/api/ops/transfer/chunk', 'POST', {'offset': -1}).status == 400
             assert fetch(page, '/api/ops/transfer/restore', 'POST', {}).status == 404
+            assert fetch(page, '/api/ops/transfer/pack', 'POST', {}).status == 400
+            assert fetch(page, '/api/ops/transfer/pack/discard', 'POST', {'archive': 'absent.tar'}).status == 404
+            assert fetch(page, '/api/ops/transfer/profiles').status == 200
+            assert fetch(page, '/api/ops/transfer/profiles', 'POST', {}).status == 404
+            assert fetch(page, '/api/ops/transfer/profiles/status?action_id=absent').status == 404
+            assert fetch(page, '/api/ops/transfer/profiles/undo', 'POST', {'action_id': 'absent'}).status == 404
+            experiments = '/api/webapp/experiments/evaluate'
+            assert fetch(page, experiments, 'POST', {}).status == 400
+            response = fetch(page, experiments, 'POST', {'experiments': ['webapp-smoke-v1']})
+            assert response.status == 200 and response.json() == {'variants': {'webapp-smoke-v1': 'control'}}
             assert fetch(page, '/api/peer/health').status == 404
             # Load actual SPA scripts, not just a login redirect.
             page.wait_for_load_state('domcontentloaded')

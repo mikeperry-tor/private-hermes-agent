@@ -134,9 +134,11 @@ executor's workspace. Isolation separates Hermes from executed code.
 
 - Provider credentials and the `hermes-data` volume are not mounted in the
   executor.
-- Hermes can copy approved profile skills, caches, and operator-declared
-  credentials to the executor. An operator can trust project skills by their
-  verified executor checkout. Those skills can read their own supporting files
+- With `terminal.ssh_sync_files` enabled, Hermes can copy approved profile
+  skills, caches, and operator-declared credentials to the executor. Disabling
+  sync also prevents inline commands from staging profile skill files.
+  An operator can still trust project skills by their verified executor
+  checkout. Those skills can read their own supporting files
   and use installed executor dependencies. Hermes does not register their
   requests for profile environment variables, credential files, or packages.
 - The managed project list comes from the applied mounts. Project-aware

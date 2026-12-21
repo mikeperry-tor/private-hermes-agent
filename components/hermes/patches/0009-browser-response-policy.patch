@@ -1,5 +1,5 @@
 diff --git a/hermes_cli/dashboard_auth/login_page.py b/hermes_cli/dashboard_auth/login_page.py
-index 147925e61d..5bd3e419df 100644
+index 27c95375f9..5c976cf84a 100644
 --- a/hermes_cli/dashboard_auth/login_page.py
 +++ b/hermes_cli/dashboard_auth/login_page.py
 @@ -24,9 +24,6 @@ _LOGIN_HTML_TEMPLATE = """\
@@ -22,20 +22,6 @@ index 147925e61d..5bd3e419df 100644
  <style>
    :root {
      --background-base: #170d02;
-diff --git a/hermes_cli/dashboard_auth/middleware.py b/hermes_cli/dashboard_auth/middleware.py
-index d3178caf4a..81da32d373 100644
---- a/hermes_cli/dashboard_auth/middleware.py
-+++ b/hermes_cli/dashboard_auth/middleware.py
-@@ -62,7 +62,8 @@ def _path_is_public(path: str) -> bool:
-     matched exactly so ``/api/status`` never exposes ``/api/status/extension``;
-     :data:`_GATE_PUBLIC_PREFIXES` prefix-matched."""
-     return path in PUBLIC_API_PATHS or path in _GATE_PUBLIC_FILES or any(
--        path == p or path.startswith(p) for p in _GATE_PUBLIC_PREFIXES)
-+        path.startswith(p) if p.endswith("/") else path == p
-+        for p in _GATE_PUBLIC_PREFIXES)
- 
- 
- def _safe_next_target(request: Request) -> str:
 diff --git a/hermes_cli/dashboard_auth/public_paths.py b/hermes_cli/dashboard_auth/public_paths.py
 index a4793ab7e8..233fc94714 100644
 --- a/hermes_cli/dashboard_auth/public_paths.py
@@ -101,10 +87,10 @@ index df5af43039..b1f3f3dda2 100644
          :root {{
              --bg-color: #F8FAFC;
 diff --git a/hermes_cli/web_routers/webapp.py b/hermes_cli/web_routers/webapp.py
-index 15177c1836..d68cff350d 100644
+index e73cb47291..9f7ed85a59 100644
 --- a/hermes_cli/web_routers/webapp.py
 +++ b/hermes_cli/web_routers/webapp.py
-@@ -457,6 +457,7 @@ def _handoff_page(request: Request, title: str, status: str, script: str) -> HTM
+@@ -484,6 +484,7 @@ def _handoff_page(request: Request, title: str, status: str, script: str) -> HTM
          f'<title>{title}</title><p id="status">{status}</p>'
          f'<script nonce="{nonce}">{script}</script>',
          headers={
@@ -113,10 +99,10 @@ index 15177c1836..d68cff350d 100644
              "Referrer-Policy": "no-referrer",
              "Content-Security-Policy": f"default-src 'none'; script-src 'nonce-{nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
-index 7c68afc306..c9e33c2fdf 100644
+index c249ef423f..a61eee81e0 100644
 --- a/hermes_cli/web_server.py
 +++ b/hermes_cli/web_server.py
-@@ -607,6 +607,8 @@ class _LocalOriginCORSMiddleware(CORSMiddleware):
+@@ -629,6 +629,8 @@ class _LocalOriginCORSMiddleware(CORSMiddleware):
  # Without this, an OPTIONS preflight from a cross-origin SPA hits the auth
  # middlewares before CORS can answer, producing 401 instead of 204 + headers.
  app.add_middleware(_LocalOriginCORSMiddleware, allow_methods=["*"], allow_headers=["*"])

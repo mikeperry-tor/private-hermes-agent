@@ -352,7 +352,7 @@ docker run --rm --init --entrypoint "" --network none \
     cp /src/tests/fixtures/session-resume-active-turn.json /opt/hermes/.build/webapp-workspace/tests/fixtures/ &&
     cd /opt/hermes/.build/webapp-workspace/apps/desktop &&
     node --max-old-space-size=4096 node_modules/typescript/bin/tsc -p tsconfig.json --noEmit &&
-    node node_modules/vitest/vitest.mjs run --project ui <DESKTOP_TEST_PATHS...>
+    node node_modules/vitest/vitest.mjs run --project ui --project ui-node <DESKTOP_TEST_PATHS...>
   '
 ```
 
@@ -360,7 +360,7 @@ For branches that touch `apps/desktop/electron/` (such as `W1-4`'s
 `apps/desktop/electron/ssh-connection.test.ts`), also replace
 `/opt/hermes/.build/webapp-workspace/apps/desktop/electron` from
 `/src/apps/desktop/electron` and run Vitest with `--project electron` (or omit
-`--project ui` to run both UI and Electron tests).
+both project filters to include the UI, Node, and Electron tests).
 
 For `ui-tui`:
 

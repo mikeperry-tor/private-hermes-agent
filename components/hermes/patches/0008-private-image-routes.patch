@@ -66,10 +66,10 @@ index c39d68be3e..5ba480ce95 100644
          DEFAULT_GEMINI_LIVE_MODEL,
          list_gemini_live_models,
 diff --git a/hermes_cli/web_routers/files.py b/hermes_cli/web_routers/files.py
-index af0ee22b69..15f4f15462 100644
+index 2598b253cf..6baed0329f 100644
 --- a/hermes_cli/web_routers/files.py
 +++ b/hermes_cli/web_routers/files.py
-@@ -590,90 +590,6 @@ async def get_media(path: str):
+@@ -590,102 +590,6 @@ async def get_media(path: str):
      return {"data_url": f"data:{_MEDIA_CONTENT_TYPES[target.suffix.lower()]};base64,{encoded}"}
  
  
@@ -99,21 +99,42 @@ index af0ee22b69..15f4f15462 100644
 -    """GET ``url``, following up to ``_MEDIA_PROXY_MAX_REDIRECTS`` redirects only while each hop
 -    stays on the allowlist (httpx's ``follow_redirects`` would chase a 30x to any host, e.g. a
 -    link-local metadata or RFC1918 address). A redirect still pending after the cap is returned
--    as-is and fails the caller's 200 check."""
+-    to the same status check as any other non-200 response."""
 -    import httpx
 -
--    async with httpx.AsyncClient(timeout=_MEDIA_PROXY_TIMEOUT_S, follow_redirects=False) as client:
--        response = await client.get(url)
--        for _ in range(_MEDIA_PROXY_MAX_REDIRECTS):
--            location = response.headers.get("location")
--            if response.status_code not in _MEDIA_PROXY_REDIRECT_CODES or not location:
--                break
+-    # Avoid expanding compressed chunks before we can count their bytes.
+-    async with httpx.AsyncClient(
+-        timeout=_MEDIA_PROXY_TIMEOUT_S, follow_redirects=False, headers={"Accept-Encoding": "identity"}
+-    ) as client:
+-        for hop_index in range(_MEDIA_PROXY_MAX_REDIRECTS + 1):
+-            async with client.stream("GET", url) as response:
+-                location = response.headers.get("location")
+-                if (
+-                    response.status_code not in _MEDIA_PROXY_REDIRECT_CODES
+-                    or not location
+-                    or hop_index == _MEDIA_PROXY_MAX_REDIRECTS
+-                ):
+-                    return await _read_proxy_image(response)
 -            url = urllib.parse.urljoin(url, location)
 -            hop = urllib.parse.urlparse(url)
 -            if hop.scheme not in ("http", "https") or not _media_proxy_host_allowed(hop.hostname or ""):
 -                raise HTTPException(status_code=403, detail="Image redirect host not allowed")
--            response = await client.get(url)
--    return response
+-
+-
+-async def _read_proxy_image(response) -> tuple[str, bytearray]:
+-    if response.status_code != 200:
+-        raise HTTPException(status_code=502, detail=f"Image fetch returned HTTP {response.status_code}")
+-    content_type = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
+-    if content_type not in _MEDIA_CONTENT_TYPES.values():
+-        raise HTTPException(status_code=415, detail="Unsupported media type")
+-    if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
+-        raise HTTPException(status_code=502, detail="Unsupported image encoding")
+-    data = bytearray()
+-    async for chunk in response.aiter_bytes():
+-        if len(data) + len(chunk) > _MEDIA_MAX_BYTES:
+-            raise HTTPException(status_code=413, detail="File too large")
+-        data.extend(chunk)
+-    return content_type, data
 -
 -
 -@router.get("/api/media/proxy")
@@ -138,20 +159,11 @@ index af0ee22b69..15f4f15462 100644
 -            raise HTTPException(status_code=415, detail="Unsupported media type")
 -
 -    try:
--        response = await _media_proxy_get(url)
+-        content_type, data = await _media_proxy_get(url)
 -    except HTTPException:
 -        raise
 -    except Exception as exc:
 -        raise HTTPException(status_code=502, detail=f"Image fetch failed: {exc}")
--
--    if response.status_code != 200:
--        raise HTTPException(status_code=502, detail=f"Image fetch returned HTTP {response.status_code}")
--    content_type = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
--    if content_type not in _MEDIA_CONTENT_TYPES.values():
--        raise HTTPException(status_code=415, detail="Unsupported media type")
--    data = response.content
--    if len(data) > _MEDIA_MAX_BYTES:
--        raise HTTPException(status_code=413, detail="File too large")
 -
 -    encoded = base64.b64encode(data).decode("ascii")
 -    return {"data_url": f"data:{content_type};base64,{encoded}"}
@@ -197,10 +209,10 @@ index ad2a583651..1309d592e4 100644
          _linear_issue_preview.validate_issue_ref(workspace, identifier)
          async with _linear_issue_semaphore():
 diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
-index 9b16463545..7c68afc306 100644
+index 54fbe423da..c249ef423f 100644
 --- a/hermes_cli/web_server.py
 +++ b/hermes_cli/web_server.py
-@@ -843,6 +843,9 @@ import hermes_cli.web_routers.uploads as _upload_routes
+@@ -865,6 +865,9 @@ import hermes_cli.web_routers.uploads as _upload_routes
  from fastapi import Depends as _Depends
  from hermes_cli.web_server_surface import private_launch, route_on as _route_on
  

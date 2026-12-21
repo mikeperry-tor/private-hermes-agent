@@ -60,7 +60,7 @@ else:
                  '--version', check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
-    assert '1.0.6' in result.stdout, result.stdout
+    assert '1.0.8' in result.stdout, result.stdout
     result = run('run', '--rm', '--network', 'none', '-e', 'HERMES_UID=10000',
                  '-e', 'HERMES_GID=10000', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied', IMAGE,
                  PYTHON, '-c', 'import os; assert os.getuid()==10000 and os.getgid()==10000')
@@ -213,11 +213,11 @@ class DocumentAudit(HTMLParser):
 
 dummy = SimpleNamespace(name='password', display_name='Password', supports_password=True, interactive_login=True)
 with patch.object(login_page, 'list_session_providers', return_value=[dummy]), \
-     patch.object(login_page, 'list_interactive_providers', return_value=[dummy]):
+     patch.object(login_page, 'list_interactive_entries', return_value=[('password', dummy)]):
     active_login_html = login_page.render_login_html()
 assert 'name="password"' in active_login_html, 'render_login_html() did not render active login template'
 native_choice_html = login_page.render_native_provider_choice_html(
-    providers=[dummy], authorize_path='/auth/native/authorize',
+    providers=[('password', dummy)], authorize_path='/auth/native/authorize',
     code_challenge='challenge', code_challenge_method='S256',
     redirect_uri='http://127.0.0.1/cb', state='state',
 )

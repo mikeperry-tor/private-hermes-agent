@@ -196,3 +196,22 @@ def wait_for_chat_text(page, text, timeout_ms=30000, *, exact=False):
     raise TimeoutError(
         f'Timed out waiting for visible chat text {text!r} (matched={attached}, shell={last_state}, chain={hidden_info})'
     )
+
+
+def scroll_thread_to(locator):
+    """Scroll a transcript element into center view with reader wheel intent so bottom-follow holds."""
+    locator.evaluate("""async (el) => {
+        let scroller = el.parentElement;
+        while (scroller && scroller !== document.documentElement) {
+            const oy = getComputedStyle(scroller).overflowY;
+            if ((oy === 'auto' || oy === 'scroll') && scroller.scrollHeight > scroller.clientHeight + 1) {
+                break;
+            }
+            scroller = scroller.parentElement;
+        }
+        if (scroller && scroller !== document.documentElement) {
+            scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+        }
+        el.scrollIntoView({ block: 'center' });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }""")

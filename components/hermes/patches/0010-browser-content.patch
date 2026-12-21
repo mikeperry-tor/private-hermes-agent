@@ -499,10 +499,10 @@ index 047db7505f..f0cfbb5c84 100644
              <span className="portal-overview-screen-placeholder">
                <Codicon name={screen.tone === 'missing' ? 'cloud-download' : 'device-desktop'} />
 diff --git a/apps/desktop/src/app/context-menu/app-context-menu.tsx b/apps/desktop/src/app/context-menu/app-context-menu.tsx
-index 3928526154..23c09f20c9 100644
+index fa2b554ada..138615db01 100644
 --- a/apps/desktop/src/app/context-menu/app-context-menu.tsx
 +++ b/apps/desktop/src/app/context-menu/app-context-menu.tsx
-@@ -277,7 +277,7 @@ function domImageSection(
+@@ -279,7 +279,7 @@ function domImageSection(
          icon="save"
          key="image-save"
          label={copy.image.saveImageAs}
@@ -512,10 +512,10 @@ index 3928526154..23c09f20c9 100644
      ) : null
    ].filter(Boolean)
 diff --git a/apps/desktop/src/app/context-menu/target.ts b/apps/desktop/src/app/context-menu/target.ts
-index 3eb02202a1..2372fc6ab4 100644
+index 367ed60679..9edb2fce90 100644
 --- a/apps/desktop/src/app/context-menu/target.ts
 +++ b/apps/desktop/src/app/context-menu/target.ts
-@@ -21,6 +21,7 @@ export interface ContextMenuDomTarget {
+@@ -23,6 +23,7 @@ export interface ContextMenuDomTarget {
    linkUrl: string
    /** Source URL of the clicked image, when the click landed on one. */
    imageUrl: string
@@ -523,14 +523,14 @@ index 3eb02202a1..2372fc6ab4 100644
    /** True when the click landed on an `<img>` (imageUrl may still be empty
     *  for a broken image; Copy image works through coordinates either way). */
    onImage: boolean
-@@ -58,6 +59,7 @@ export function resolveDomTarget(element: Element | null): ContextMenuDomTarget
+@@ -107,6 +108,7 @@ export function resolveDomTarget(element: Element | null): ContextMenuDomTarget
      // A placeholder anchor is not a link the menu can act on.
      linkUrl: linkUrl === '#' ? '' : linkUrl,
      imageUrl: image instanceof HTMLImageElement ? image.currentSrc || image.src : '',
 +    imageSuggestedName: image instanceof HTMLImageElement ? image.dataset.privateImageFilename : undefined,
      onImage: Boolean(image),
-     selectionText: window.getSelection()?.toString().trim() ?? ''
-   }
+     selectionText: window.getSelection()?.toString().trim() ?? '',
+     reply: replyMenuTarget(element, window.getSelection()?.toString().trim() ?? '')
 diff --git a/apps/desktop/src/app/library/library-collections.tsx b/apps/desktop/src/app/library/library-collections.tsx
 index d5d84bd5ea..753f9316ef 100644
 --- a/apps/desktop/src/app/library/library-collections.tsx
@@ -550,7 +550,7 @@ index d5d84bd5ea..753f9316ef 100644
        )}
      </span>
 diff --git a/apps/desktop/src/app/library/library-image-view.tsx b/apps/desktop/src/app/library/library-image-view.tsx
-index 6afb026928..f36bc09032 100644
+index 6c1321a4e5..3e0731503c 100644
 --- a/apps/desktop/src/app/library/library-image-view.tsx
 +++ b/apps/desktop/src/app/library/library-image-view.tsx
 @@ -1,3 +1,5 @@
@@ -619,7 +619,7 @@ index 6afb026928..f36bc09032 100644
              <span className="library-lightbox-step">
                <Button
 diff --git a/apps/desktop/src/app/messaging/relay-link.tsx b/apps/desktop/src/app/messaging/relay-link.tsx
-index f6adf01e0b..b9d89b75a4 100644
+index ef954f450e..c11ecf5569 100644
 --- a/apps/desktop/src/app/messaging/relay-link.tsx
 +++ b/apps/desktop/src/app/messaging/relay-link.tsx
 @@ -1,3 +1,4 @@
@@ -627,7 +627,7 @@ index f6adf01e0b..b9d89b75a4 100644
  import { useCallback, useEffect, useRef, useState } from 'react'
  
  import { Badge } from '@/components/ui/badge'
-@@ -341,7 +342,7 @@ export function RelayLinkSetup({
+@@ -342,7 +343,7 @@ export function RelayLinkSetup({
              <span className="text-xs text-muted-foreground">{r.waiting}</span>
            </div>
            {qrDataUrl && (
@@ -637,7 +637,7 @@ index f6adf01e0b..b9d89b75a4 100644
                className="size-48 rounded-lg border border-(--ui-stroke-secondary) bg-white p-1"
                src={qrDataUrl}
 diff --git a/apps/desktop/src/app/messaging/telegram-qr-setup.tsx b/apps/desktop/src/app/messaging/telegram-qr-setup.tsx
-index 4e46220587..4f4a5cde2d 100644
+index 6e8d9fd802..ac9cb91aa1 100644
 --- a/apps/desktop/src/app/messaging/telegram-qr-setup.tsx
 +++ b/apps/desktop/src/app/messaging/telegram-qr-setup.tsx
 @@ -1,3 +1,4 @@
@@ -691,7 +691,7 @@ index 3eedfc0b77..e871e82754 100644
  
        <span className="max-w-40 truncate text-[0.64rem] font-medium text-foreground/50">{name || 'Reference'}</span>
 diff --git a/apps/desktop/src/app/settings/appearance-settings.tsx b/apps/desktop/src/app/settings/appearance-settings.tsx
-index 32f30f697c..051f4fa8f4 100644
+index e00dcc2556..73fdbcf16d 100644
 --- a/apps/desktop/src/app/settings/appearance-settings.tsx
 +++ b/apps/desktop/src/app/settings/appearance-settings.tsx
 @@ -1,3 +1,5 @@
@@ -700,7 +700,7 @@ index 32f30f697c..051f4fa8f4 100644
  import { useStore } from '@nanostores/react'
  import { useQuery } from '@tanstack/react-query'
  import { type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
-@@ -1127,6 +1129,7 @@ function LinkPreviewsRow({ copy }: RowProps) {
+@@ -1128,6 +1130,7 @@ function LinkPreviewsRow({ copy }: RowProps) {
    const { t } = useI18n()
    const a = t.settings.appearance
    const labels = usePortalShell() ? a.redesign : a
@@ -708,7 +708,7 @@ index 32f30f697c..051f4fa8f4 100644
    const embedMode = useStore($embedMode)
    const embedAllowed = useStore($embedAllowed)
  
-@@ -1137,26 +1140,40 @@ function LinkPreviewsRow({ copy }: RowProps) {
+@@ -1138,26 +1141,40 @@ function LinkPreviewsRow({ copy }: RowProps) {
    ] as const satisfies readonly { id: EmbedMode; label: string }[]
  
    return (
@@ -811,22 +811,22 @@ index 9e12fcd708..b55661bb47 100644
 +    activeSectionId === 'voice'
 +      ? fields.filter(([key]) => voiceFieldVisible(key, config, privateVoiceMode))
 +      : fields
-
+ 
    return voiceFiltered.filter(
      ([key]) =>
 @@ -729,6 +734,8 @@ function ConfigSettingsInner({
        : agentModel || subpage === undefined || configSubpageForField(activeSectionId, key) === subpage
    )
-
+ 
 +  const privateVoiceMode = usePrivateVoiceMode()
 +
    const { showModelSettings, showDesktopSettings, showAttachments, portalSafety, showSharedMetrics } =
      useConfigSectionVisibility({ activeSectionId, agentModel, subpage, hasOwner: Boolean(owner) })
-
+ 
 @@ -856,7 +863,14 @@ function ConfigSettingsInner({
      )
    }
-
+ 
 -  const visibleFields = filterConfigVisibleFields(activeSectionId, fields, config, agentModel, unifiedGlobalModel)
 +  const visibleFields = filterConfigVisibleFields(
 +    activeSectionId,
@@ -840,7 +840,7 @@ index 9e12fcd708..b55661bb47 100644
      return renderPage(
        <PortalSafetySettings
 @@ -884,7 +898,14 @@ function ConfigSettingsInner({
-
+ 
    const renderField = ([key, field]: [string, ConfigFieldSchema]) => (
      <div className="scroll-mt-6 rounded-lg" id={`setting-field-${key}`} key={key}>
 -      {key === 'delegation.model' ? (
@@ -878,7 +878,7 @@ index b7d88ef53d..671d16f6d8 100644
 @@ -179,7 +181,23 @@ export function clearsEnabledToolsets(prev: HermesConfigRecord, next: HermesConf
  // page share this rule so every indexed field can actually mount when opened.
  const LIVE_AUTH_KEYS = new Set(Object.values(LIVE_ENGINE_SIGN_IN).map(signIn => signIn.authKey))
-
+ 
 -export function voiceFieldVisible(key: string, config: HermesConfigRecord): boolean {
 +const PRIVATE_VOICE_LIVE_PREFIXES = [
 +  'voice.gpt_live.',
@@ -1085,7 +1085,7 @@ index 9e8c3675d6..f38ffc4ef9 100644
 -    const visibleFields = section.id === 'voice' ? fields.filter(([key]) => voiceFieldVisible(key, config)) : fields
 +    const visibleFields =
 +      section.id === 'voice' ? fields.filter(([key]) => voiceFieldVisible(key, config, privateVoiceMode)) : fields
-
+ 
      return visibleFields.map(([key, field]) => ({
        context,
 diff --git a/apps/desktop/src/app/settings/use-settings-search.ts b/apps/desktop/src/app/settings/use-settings-search.ts
@@ -1094,7 +1094,7 @@ index 1a6c3c86c3..0eba4d4411 100644
 +++ b/apps/desktop/src/app/settings/use-settings-search.ts
 @@ -17,6 +17,7 @@ import { useHermesConfigRecord } from '../hooks/use-config-record'
  import { useOnProfileSwitch } from '../hooks/use-on-profile-switch'
-
+ 
  import { SECTIONS } from './constants'
 +import { usePrivateVoiceMode } from './helpers'
  import { OTHER_SUBPAGES } from './other-subpages'
@@ -1124,7 +1124,7 @@ index 1a6c3c86c3..0eba4d4411 100644
 +          SECTIONS,
 +          privateVoiceMode
 +        )
-
+ 
    const credentialEntries = buildCredentialSearchEntries(
      envVarsFetching || envVarsError ? null : envVars,
 diff --git a/apps/desktop/src/components/Backdrop.tsx b/apps/desktop/src/components/Backdrop.tsx
@@ -1351,7 +1351,7 @@ index 35037adab2..6a2af91123 100644
      <span aria-hidden className="text-[0.8125rem] leading-none">
        🤖
 diff --git a/apps/desktop/src/components/assistant-ui/thread/user-message.tsx b/apps/desktop/src/components/assistant-ui/thread/user-message.tsx
-index a2de6e2f6b..35a88d8bcf 100644
+index 48814b57c5..42e76d0cd9 100644
 --- a/apps/desktop/src/components/assistant-ui/thread/user-message.tsx
 +++ b/apps/desktop/src/components/assistant-ui/thread/user-message.tsx
 @@ -1,3 +1,4 @@
@@ -1359,7 +1359,7 @@ index a2de6e2f6b..35a88d8bcf 100644
  import { ActionBarPrimitive, BranchPickerPrimitive, MessagePrimitive, useAuiState } from '@assistant-ui/react'
  import { useStore } from '@nanostores/react'
  import { type FC, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-@@ -231,7 +232,7 @@ const AgentMessageNote: FC<{ text: string }> = ({ text }) => {
+@@ -242,7 +243,7 @@ const AgentMessageNote: FC<{ text: string }> = ({ text }) => {
      >
        <span className="flex items-center justify-center gap-1.5">
          {avatar ? (
@@ -1699,20 +1699,20 @@ index f59cd4f7e1..869ac3dc7c 100644
          <Loader2 aria-hidden className="h-1/2 w-1/2 animate-spin opacity-60" />
        ) : (
 diff --git a/apps/desktop/src/components/ui/preview-document-frame.tsx b/apps/desktop/src/components/ui/preview-document-frame.tsx
-index 7a477ab7a3..45d68a21cb 100644
+index 08df081323..0b9dc664be 100644
 --- a/apps/desktop/src/components/ui/preview-document-frame.tsx
 +++ b/apps/desktop/src/components/ui/preview-document-frame.tsx
 @@ -1,3 +1,4 @@
 +import { PrivateFrame } from '@/components/ui/private-content'
- import { type IframeHTMLAttributes, useCallback, useEffect, useRef } from 'react'
+ import { type IframeHTMLAttributes, type RefObject, useCallback, useEffect, useRef } from 'react'
  
  import { browserBootstrap, endpointUrl } from '@/lib/browser-transport'
-@@ -23,9 +24,9 @@ export function PreviewDocumentFrame({ srcDoc, sandbox, ...props }: PreviewDocum
+@@ -25,9 +26,9 @@ export function PreviewDocumentFrame({ frameRef, srcDoc, sandbox, ...props }: Pr
    useEffect(send, [send])
  
    if (!browser) {
--    return <iframe {...props} sandbox={sandbox} srcDoc={srcDoc} />
-+    return <PrivateFrame {...props} sandbox={sandbox} srcDoc={srcDoc} />
+-    return <iframe {...props} ref={frame} sandbox={sandbox} srcDoc={srcDoc} />
++    return <PrivateFrame {...props} ref={frame} sandbox={sandbox} srcDoc={srcDoc} />
    }
  
 -  return <iframe {...props} onLoad={send} ref={frame}
@@ -1747,10 +1747,10 @@ index ca9dc9a01c..e36dc8b68a 100644
        data-guest-shell=""
        loading="lazy"
 diff --git a/apps/desktop/src/global.d.ts b/apps/desktop/src/global.d.ts
-index 61c22af5b0..618f1d9577 100644
+index 06deb40717..fd3767451f 100644
 --- a/apps/desktop/src/global.d.ts
 +++ b/apps/desktop/src/global.d.ts
-@@ -431,7 +431,7 @@ declare global {
+@@ -432,7 +432,7 @@ declare global {
          /** The chat the clip belongs to: its `/workspace` is that session's sandbox. */
          sessionId?: string
        }) => Promise<string>
@@ -1863,14 +1863,10 @@ index 7cf0bbce62..ff81dfe28d 100644
 +  expect(api).not.toHaveBeenCalled()
  })
 diff --git a/apps/desktop/src/hooks/use-media-image.ts b/apps/desktop/src/hooks/use-media-image.ts
-index 893da2a478..0405cebddd 100644
+index cc6eed967e..4e231286e8 100644
 --- a/apps/desktop/src/hooks/use-media-image.ts
 +++ b/apps/desktop/src/hooks/use-media-image.ts
-@@ -1,10 +1,9 @@
- import { useStore } from '@nanostores/react'
--import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
-+import { type CSSProperties, useEffect, useMemo, useState } from 'react'
- 
+@@ -4,7 +4,6 @@ import { createContext, type CSSProperties, use, useEffect, useLayoutEffect, use
  import { useComposerScope } from '@/app/chat/composer/scope'
  import { useSessionView } from '@/app/chat/session-view'
  import {
@@ -1878,7 +1874,7 @@ index 893da2a478..0405cebddd 100644
    getMediaImageDimensions,
    isInlineMediaSrc,
    isKnownBrokenMediaImage,
-@@ -85,33 +84,6 @@ export function useMediaImage(
+@@ -117,33 +116,6 @@ export function useMediaImage(
      setState(inheritsPendingFrame ? { ...next, frameStyle: state.frameStyle } : next)
    }
  
@@ -1912,7 +1908,7 @@ index 893da2a478..0405cebddd 100644
    useEffect(() => {
      let cancelled = false
  
-@@ -148,7 +120,6 @@ export function useMediaImage(
+@@ -180,7 +152,6 @@ export function useMediaImage(
    const onError = () => {
      rememberMediaImageFailure(key)
      setState(current => ({ ...current, failed: true, loaded: false }))
@@ -2015,13 +2011,13 @@ index a397e00177..da40887036 100644
  
  const KNOWN_IMAGE_EXTENSION_RE = /\.(?:apng|avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i
 diff --git a/apps/desktop/src/lib/gemini-live.ts b/apps/desktop/src/lib/gemini-live.ts
-index 2fd4969fe3..cd976467b0 100644
+index 1a0ddb9746..b642ff6a33 100644
 --- a/apps/desktop/src/lib/gemini-live.ts
 +++ b/apps/desktop/src/lib/gemini-live.ts
 @@ -1,4 +1,5 @@
  import { type OwnerScope, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
-
+ 
  import { GeminiCaptionFilter } from './gemini-live-captions'
  import { base64FromBytes, bytesFromBase64, float32ToPcm16, resampleLinear } from './live-pcm'
 @@ -13,7 +14,7 @@ import {
@@ -2031,12 +2027,12 @@ index 2fd4969fe3..cd976467b0 100644
 -import { mintLiveGrant, takeLiveGrant } from './voice-live-grant'
 +import { LiveVoicePolicyError, mintLiveGrant, requireLiveVoicePolicy, takeLiveGrant } from './voice-live-grant'
  import { openTalkOverTap, TalkOverHold, type TalkOverTap } from './voice-talk-over'
-
+ 
  /**
 @@ -287,6 +288,12 @@ export class GeminiLiveSession implements VoiceLiveTransport {
        throw new DOMException('Microphone capture is unavailable here', 'NotSupportedError')
      }
-
+ 
 +    if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
 +
 +    if (this.abandoned || this.finalized) {
@@ -2049,15 +2045,15 @@ index 2fd4969fe3..cd976467b0 100644
 @@ -437,6 +444,8 @@ export class GeminiLiveSession implements VoiceLiveTransport {
    }): Promise<void> {
      const minted = await this.mintSession(options)
-
+ 
 +    // Check every dial, including reconnects and quota fallbacks.
 +    if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
      if (this.abandoned) {
        throw new Error('Gemini Live call closed while connecting.')
      }
-@@ -1264,7 +1273,13 @@ export class GeminiLiveSession implements VoiceLiveTransport {
+@@ -1268,7 +1277,13 @@ export class GeminiLiveSession implements VoiceLiveTransport {
            }
-
+ 
            return
 -        } catch {
 +        } catch (error) {
@@ -2083,9 +2079,9 @@ index fb12d08ca3..50a861e28d 100644
 +import { isBrowserHostedDesktop } from '@/lib/platform'
  import { queryClient } from '@/lib/query-client'
  import { useStoresSelector } from '@/lib/use-session-slice'
-
+ 
 @@ -327,8 +329,11 @@ async function fetchPreview(
-
+ 
    try {
      // Passive read: the owner's profile routes it, without the foreground slot an explicit scope takes.
 -    const value = await withLookupSlot(() => {
@@ -2097,14 +2093,14 @@ index fb12d08ca3..50a861e28d 100644
 +      if (signal?.aborted || ambientOwnerChanged(owner, startEpoch, startLocalMode)) {
          throw abortError(signal)
        }
-
+ 
 diff --git a/apps/desktop/src/lib/linear-issue-links.ts b/apps/desktop/src/lib/linear-issue-links.ts
 index e8438e0a2e..90ce32a162 100644
 --- a/apps/desktop/src/lib/linear-issue-links.ts
 +++ b/apps/desktop/src/lib/linear-issue-links.ts
 @@ -9,8 +9,10 @@ import { type QueryKey, queryOptions, useQuery } from '@tanstack/react-query'
  import { useCallback, useMemo } from 'react'
-
+ 
  import { $apiRequestLocalMode, $apiRequestScope } from '@/api/client'
 +import { allowBrowserNativeContent } from '@/components/ui/private-content'
  import { hermesApi } from '@/hermes'
@@ -2112,10 +2108,10 @@ index e8438e0a2e..90ce32a162 100644
 +import { isBrowserHostedDesktop } from '@/lib/platform'
  import { queryClient } from '@/lib/query-client'
  import { useStoresSelector } from '@/lib/use-session-slice'
-
+ 
 @@ -321,8 +323,11 @@ async function fetchPreview(owner: LinearIssueOwner, ref: IssueKeyRef, signal?:
    const startLocalMode = $apiRequestLocalMode.get()
-
+ 
    try {
 -    const value = await withLookupSlot(() => {
 -      if (ambientOwnerChanged(owner, startEpoch, startLocalMode)) {
@@ -2126,7 +2122,7 @@ index e8438e0a2e..90ce32a162 100644
 +      if (signal?.aborted || ambientOwnerChanged(owner, startEpoch, startLocalMode)) {
          throw abortError(signal)
        }
-
+ 
 diff --git a/apps/desktop/src/lib/media.remote.test.ts b/apps/desktop/src/lib/media.remote.test.ts
 index 3a79d04c98..52825d1d60 100644
 --- a/apps/desktop/src/lib/media.remote.test.ts
@@ -2656,13 +2652,13 @@ index 0000000000..f60ed75092
 +  await vi.waitFor(() => expect(api).toHaveBeenCalledWith(expect.objectContaining(owner)))
 +})
 diff --git a/apps/desktop/src/lib/realtime-socket-live.ts b/apps/desktop/src/lib/realtime-socket-live.ts
-index aa438e2da0..de43e2b9a2 100644
+index 9d917dcdc0..b1c9e0232a 100644
 --- a/apps/desktop/src/lib/realtime-socket-live.ts
 +++ b/apps/desktop/src/lib/realtime-socket-live.ts
 @@ -1,4 +1,5 @@
  import { type OwnerScope, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
-
+ 
  import { base64FromBytes, float32ToPcm16 } from './live-pcm'
  import { openRealtimeMic, type RealtimeMic } from './realtime-socket-mic'
 @@ -22,7 +23,7 @@ import {
@@ -2671,13 +2667,13 @@ index aa438e2da0..de43e2b9a2 100644
  } from './voice-live'
 -import { takeLiveGrant } from './voice-live-grant'
 +import { requireLiveVoicePolicy, takeLiveGrant } from './voice-live-grant'
-
+ 
  /**
   * The OpenAI-Realtime-shaped WebSocket engines as the voice of Hermes: Grok
 @@ -187,6 +188,12 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
        throw new DOMException('Microphone capture is unavailable here', 'NotSupportedError')
      }
-
+ 
 +    if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
 +
 +    if (this.finalized) {
@@ -2690,7 +2686,7 @@ index aa438e2da0..de43e2b9a2 100644
 @@ -221,6 +228,12 @@ export class RealtimeSocketLiveSession implements VoiceLiveTransport {
          this.handlers.onAuthFallback?.(fallback)
        }
-
+ 
 +      // Microphone permission can outlast the policy that allowed the grant.
 +      if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
 +      if (this.finalized) {
@@ -2710,13 +2706,13 @@ index 1d5626a423..d4b0d2c287 100644
  import { hermesApiAs, type OwnerScope, ownerScoped, type ResolvedOwner } from '@/api/client'
  import { getApiRequestConnection, getApiRequestProfile, hermesApi } from '@/hermes'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
-
+ 
  /**
   * Client-direct voice: call the active profile's STT/TTS providers straight
 @@ -82,6 +85,12 @@ const CONFIG_TTL_MS = 60_000
  let cached: { key: string; at: number; config: VoiceClientConfig } | null = null
  let inflight: { key: string; promise: Promise<null | VoiceClientConfig> } | null = null
-
+ 
 +// A saved gateway may expose native Desktop provider keys in its voice config.
 +// Only the WebApp serving this page guarantees a relay-only response.
 +function skipVoiceConfig(connectionId: null | string): boolean {
@@ -2728,7 +2724,7 @@ index 1d5626a423..d4b0d2c287 100644
  function scopeKey(owner?: OwnerScope): string {
 @@ -95,6 +104,8 @@ export function clearVoiceClientConfigCache(): void {
  }
-
+ 
  export async function fetchVoiceClientConfig(owner?: OwnerScope): Promise<null | VoiceClientConfig> {
 +  if (skipVoiceConfig(owner?.connectionId || getApiRequestConnection())) return null
 +
@@ -2752,13 +2748,13 @@ index 7e568e0fda..c06f3dbc2e 100644
  import { hermesApiAs, type OwnerScope, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
 +import { allowBrowserNativeContent } from '@/components/ui/private-content'
 +import { isBrowserHostedDesktop } from '@/lib/platform'
-
+ 
  import type { LiveEngineMode, LiveHistoryMessage } from './voice-live'
-
+ 
 @@ -55,12 +57,25 @@ export function noteLiveGrantConfig(revision: string): void {
    }
  }
-
+ 
 +export class LiveVoicePolicyError extends Error {}
 +
 +export async function requireLiveVoicePolicy(): Promise<void> {
@@ -2789,7 +2785,7 @@ index 7e568e0fda..c06f3dbc2e 100644
 +  if (isBrowserHostedDesktop()) await requireLiveVoicePolicy()
 +
    const ttl = GRANT_TTL_MS[engine] ?? 0
-
+ 
    if (cached && cached.historyKey === historyKey(history) && Date.now() - cached.mintedAt < ttl) {
      try {
        return (await cached.promise) as T
@@ -2828,7 +2824,7 @@ index e32ba73b2f..a6392be1cc 100644
 @@ -623,7 +630,23 @@ export class VoiceLiveSession implements VoiceLiveTransport {
      return transcriptWindow(this.transcript)
    }
-
+ 
 +  private async checkLivePolicy(): Promise<void> {
 +    try {
 +      if (!(await allowBrowserNativeContent())) {
@@ -2852,7 +2848,7 @@ index e32ba73b2f..a6392be1cc 100644
 @@ -704,6 +727,8 @@ export class VoiceLiveSession implements VoiceLiveTransport {
      await connection.setLocalDescription(offer)
      await waitForIceGathering(connection)
-
+ 
 +    // The microphone prompt can stay open across a deployment change.
 +    if (!this.finalized && isBrowserHostedDesktop()) await this.checkLivePolicy()
      if (this.finalized) {
@@ -2867,7 +2863,7 @@ index e32ba73b2f..a6392be1cc 100644
 +    if (this.finalized) return
      await connection.setRemoteDescription({ sdp: response.transport.sdp, type: 'answer' })
    }
-
+ 
 diff --git a/apps/desktop/src/plugins/hermes-bots/avatar.tsx b/apps/desktop/src/plugins/hermes-bots/avatar.tsx
 index dcf88a515e..f02b22ccf2 100644
 --- a/apps/desktop/src/plugins/hermes-bots/avatar.tsx
@@ -2896,7 +2892,7 @@ index dcf88a515e..f02b22ccf2 100644
          aria-hidden
          src={image}
 diff --git a/apps/desktop/src/plugins/hermes-bots/bot-row.tsx b/apps/desktop/src/plugins/hermes-bots/bot-row.tsx
-index 76586f52f2..77a66209ad 100644
+index fed9fe1b77..62ccd0837f 100644
 --- a/apps/desktop/src/plugins/hermes-bots/bot-row.tsx
 +++ b/apps/desktop/src/plugins/hermes-bots/bot-row.tsx
 @@ -1,3 +1,4 @@
@@ -2904,7 +2900,7 @@ index 76586f52f2..77a66209ad 100644
  /**
   * The two rows the Bots rail lists: one bot, and one group chat.
   *
-@@ -546,7 +547,7 @@ export function GroupRow({ active, group, members, needsYou, onOpen, onDisband,
+@@ -568,7 +569,7 @@ export function GroupRow({ active, group, members, needsYou, onOpen, onDisband,
      >
        <div className="relative flex w-[34px] shrink-0 items-center justify-center">
          {room.image ? (

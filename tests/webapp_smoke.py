@@ -225,7 +225,8 @@ else: raise AssertionError('Funnel reached localhost frontend')
                          '/api/model/info', '/api/dashboard/themes', '/api/dashboard/plugins',
                          '/api/fs/list?path=/workspace', '/api/fs/read-text?path=/workspace/test.txt',
                          '/api/fs/download?path=/workspace/test.txt', '/api/webapp/socket-ticket?socket=host-terminal',
-                         '/api/ops/backup/chunk?archive=absent.zip'):
+                         '/api/ops/backup/chunk?archive=absent.zip', '/api/ops/transfer/profiles',
+                         '/api/ops/transfer/profiles/status?action_id=absent'):
                 code, _ = http(path)
                 assert code in (401, 403), (path, code)
             class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -238,8 +239,12 @@ else: raise AssertionError('Funnel reached localhost frontend')
                         raise AssertionError((bypass, resp.status))
                 except urllib.error.HTTPError as error:
                     assert error.code in (302, 303, 307, 401, 403), (bypass, error.code)
-            assert http('/api/ops/transfer/chunk', data=b'{}')[0] in (401, 403)
-            assert http('/api/ops/transfer/restore', data=b'{}')[0] in (401, 403)
+            for path in ('/api/ops/transfer/chunk', '/api/ops/transfer/restore',
+                         '/api/ops/transfer/pack', '/api/ops/transfer/pack/discard',
+                         '/api/ops/transfer/profiles', '/api/ops/transfer/profiles/undo',
+                         '/api/webapp/experiments/evaluate'):
+                code, _ = http(path, headers={'Content-Type': 'application/json'}, data=b'{}')
+                assert code in (401, 403), (path, code)
             assert http('/api/peer/health')[0] == 404  # No native peer-pass provider is configured.
             for host in ('attacker.invalid', 'localhost:1', 'localhost:19120.attacker.invalid'):
                 assert http('/login', headers={'Host': host})[0] == 421, host

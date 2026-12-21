@@ -6,8 +6,9 @@ import struct
 import zlib
 
 from playwright.sync_api import sync_playwright
-from browser_readiness import (wait_for_chat_ready, wait_for_chat_text,
-                               wait_for_gateway_ready, watch_gateway_ready)
+from browser_readiness import (scroll_thread_to, wait_for_chat_ready,
+                               wait_for_chat_text, wait_for_gateway_ready,
+                               watch_gateway_ready)
 
 password, mode = Path(sys.argv[1]).read_text(), sys.argv[2]
 def chunk(kind, data):
@@ -80,7 +81,9 @@ with sync_playwright() as p:
                     assert not image_calls and not remote_requests
                 else:
                     if mode == 'ask':
-                        markdown.get_by_role('button', name='Load once through Tor / retry').click()
+                        load_once = markdown.get_by_role('button', name='Load once through Tor / retry')
+                        scroll_thread_to(load_once)
+                        load_once.click()
                     rendered = markdown.locator('img').first
                     rendered.wait_for()
                     page.wait_for_function("() => [...document.images].some(i => i.alt === 'External fixture image' && i.complete && i.naturalWidth === 64)")
@@ -88,7 +91,7 @@ with sync_playwright() as p:
                     def image_menu(name):
                         # Center the image away from the sticky user message and
                         # click its left side, clear of the overlaid Save button.
-                        rendered.evaluate("(image) => image.scrollIntoView({block: 'center'})")
+                        scroll_thread_to(rendered)
                         rendered.click(button='right', position={'x': 8, 'y': 32})
                         return page.get_by_role('menuitem', name=name, exact=True)
                     unexpected_dialogs = []

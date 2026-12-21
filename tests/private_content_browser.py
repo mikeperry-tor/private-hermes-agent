@@ -11,8 +11,9 @@ import threading
 import zlib
 from playwright.sync_api import Error, sync_playwright
 from browser_proxy import Observer, tunnels
-from browser_readiness import (wait_for_chat_ready, wait_for_chat_text,
-                               wait_for_gateway_ready, watch_gateway_ready)
+from browser_readiness import (scroll_thread_to, wait_for_chat_ready,
+                               wait_for_chat_text, wait_for_gateway_ready,
+                               watch_gateway_ready)
 
 password_path, mode = Path(sys.argv[1]), sys.argv[2]
 PASSWORD = password_path.read_text()
@@ -204,14 +205,18 @@ try:
                         assert page.get_by_text('External audio playback is unavailable', exact=False).count() > 0
                         if mode == 'ask':
                             assert not image_calls, image_calls
-                            page.get_by_role('button', name='Load once through Tor / retry').first.click()
+                            load_once = page.get_by_role('button', name='Load once through Tor / retry').first
+                            scroll_thread_to(load_once)
+                            load_once.click()
                             page.wait_for_function('''() => [...document.images].some(i => i.src.startsWith('data:image/png') && i.complete && i.naturalWidth===2)''')
                             assert len(image_calls) == 1 and image_calls[0]['load_once'] is True
                             policy = fetch(page, '/api/private-content/policy')
                             assert policy['body']['origins'] == [], policy
                             with page.expect_response(lambda r: r.url.endswith('/api/private-content/consent')
                                                       and r.request.method == 'POST') as remembered:
-                                page.get_by_role('button', name='Remember this origin for Tor images').first.click()
+                                remember = page.get_by_role('button', name='Remember this origin for Tor images').first
+                                scroll_thread_to(remember)
+                                remember.click()
                             assert remembered.value.status == 200
                             assert remembered.value.json()['origins'] == [CANARY]
                             # The one persistent settings surface is available even once images load.
@@ -231,7 +236,9 @@ try:
                         else:
                             assert image_calls and all(not call['load_once'] for call in image_calls)
                             failure = page.locator('[data-private-content="image"]').filter(has_text='Controlled Tor image failure')
-                            failure.get_by_role('button', name='Load once through Tor / retry').click()
+                            retry = failure.get_by_role('button', name='Load once through Tor / retry')
+                            scroll_thread_to(retry)
+                            retry.click()
                             page.wait_for_function('''() => [...document.images].some(i => i.src.startsWith('data:image/png') && i.complete && i.naturalWidth===2)''')
                         # Runtime theme font injection (mirrors apps/desktop/src/themes/context.tsx)
                         # must be blocked by CSP without opening any external TCP/TLS tunnel.
@@ -318,7 +325,7 @@ try:
                     page.bring_to_front()
                     # Deliberate link navigation remains a real browser request, with no referrer.
                     link = page.get_by_role('link', name='Privacy deliberate external link', exact=True)
-                    link.scroll_into_view_if_needed()
+                    scroll_thread_to(link)
                     link.focus()
                     link.evaluate('''link => link.addEventListener('click', event => {
                       window.__qualificationClick = {trusted:event.isTrusted, active:navigator.userActivation?.isActive};
