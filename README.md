@@ -307,14 +307,52 @@ configure your host inference or MCP server to accept
 `Host: host.docker.internal` (with its port) if it validates the `Host` header.
 See the
 [configuration guide](docs/configuration.md#local-inference-and-http-mcp) for
-provider and MCP setup. For opt-in Tor-routed sidecars (`gitlab`, `anymd`,
-`bibliotheque`, and `signal`), see [sidecars/README.md](sidecars/README.md) and
-[Tor-routed sidecars](docs/configuration.md#tor-routed-sidecars).
+provider and MCP setup.
 
 > **NOTE**: Agent-created code can still invoke allowlisted Hermes tools by RPC
 > from the code sandbox container, including tools that access a local backend.
 > By default, none of these tools can access host or LAN addresses, but plugin
 > tools you add may not block access to your allowed host or LAN endpoints.
+
+### Optional Tor-routed sidecars
+
+Private Hermes includes opt-in sidecars that attach to the Tor-routed
+`sidecar-egress-net` namespace, keeping third-party MCP servers and messaging
+daemons separated from the `hermes` container, its credentials, and the code
+executor:
+
+- **[`bibliotheque`](sidecars/bibliotheque/README.md):** Hybrid semantic and
+  BM25 document search and directory browsing over SQLite (`<prefix>.84.3:8601`),
+  using either an OpenAI-compatible remote embedding server or built-in local
+  multimodal EmbeddingGemma-2, plus optional CPU Tesseract OCR for scanned PDFs.
+- **[`anymd`](sidecars/anymd/README.md):** Multi-format document reader and
+  Tor-routed remote URL reader (`<prefix>.84.3:8080`).
+- **[`gitlab`](sidecars/gitlab/README.md):** GitLab Streamable HTTP MCP server
+  over Tor (`<prefix>.84.3:3002`).
+- **[`signal`](sidecars/signal/README.md):** `signal-cli` HTTP JSON-RPC daemon
+  over Tor (`<prefix>.84.3:8085`) for the Hermes Signal connector.
+
+Together, **`bibliotheque` and `anymd`** give the agent RAG (hybrid search,
+browsing, and full-document reading) over most document formats, including PDFs
+(with optional OCR), Office documents, EPUB, Markdown, text, HTML, email, and
+(when using built-in local EmbeddingGemma-2) images, audio, and video. Running
+them as sidecars provides stronger isolation than the in-gateway `bibliotheque`
+Hermes plugin: they run in separate containers with read-only document mounts,
+dedicated UIDs and volumes, and no access to Hermes secrets or wallet state.
+
+Set `ENABLED_SIDECARS` in root `.env` (for example,
+`ENABLED_SIDECARS=anymd,bibliotheque`) to build and start selected sidecars
+automatically on `make up`, and `make down` stops and removes all managed
+sidecar containers automatically while preserving their volumes. You can also
+manage individual sidecars manually with `./scripts/sidecars.py`, and add your
+own sidecars under `sidecars/custom/<name>/`; see
+[sidecars/README.md](sidecars/README.md),
+[creating a custom sidecar](sidecars/README.md#custom-user-sidecars), and
+[Tor-routed sidecars](docs/configuration.md#tor-routed-sidecars).
+
+`make backup` and `make restore` include sidecar `.env` files, custom sidecar
+overlays, and supported persistent sidecar named volumes automatically; see
+[Updates and Backups](#updates-and-backups).
 
 ### Web Page Previews
 
@@ -411,9 +449,10 @@ after the upgrade succeeds. This first archive restores the upgraded state.
 Rolling back to the old storage layout requires a copy from before migration.
 
 `make backup` saves a timestamped `0600` archive under `backups/`. It includes
-`.env`, `config/`, the executor home and workspace, persistent named volumes,
-and the Git commit hash. Use `make backup BACKUP_FILE=/path/to/archive.tar.gz`
-to save it elsewhere.
+`.env`, `config/`, sidecar `.env` files, custom overlays under
+`sidecars/custom/`, the executor home and workspace, persistent named volumes
+(including supported sidecar volumes), and the Git commit hash. Use
+`make backup BACKUP_FILE=/path/to/archive.tar.gz` to save it elsewhere.
 
 With the stack stopped, run `make restore` to restore the newest archive in
 `backups/` or `make restore BACKUP_FILE=/path/to/archive.tar.gz` to choose one.
