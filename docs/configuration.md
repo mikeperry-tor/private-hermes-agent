@@ -1104,6 +1104,26 @@ across logout and restart until revoked. Backing up `hermes-data` includes this
 file. Load-once approvals persist nothing, and policy and image responses use
 `no-store` with no server-side image cache.
 
+### Web Page Previews
+
+By default, the Web UI uses a Content Security Policy and an internal Tor proxy
+to retrieve supported external raster images. External audio, video, and
+interactive web previews are blocked. This policy covers content rendered in the
+Web UI; external links you click use your browser's normal connection.
+
+To allow Hermes Agent to show you previews of web pages inside the agent Web UI,
+set `WEBAPP_EXTERNAL_CONTENT=browser_native` in `.env`, run `make up`, reload
+the webapp, and start a new conversation.
+
+If IP address privacy is important to you, use this mode only with Tor Browser
+or Brave Browser's Private Window with Tor. For remote access, choose
+[Funnel](webapp.md#optional-public-funnel) or
+[onion ingress](webapp.md#optional-onion-ingress); the stack does not detect or
+verify browser Tor routing in `browser_native` content access mode.
+
+See the [webapp content policy](webapp.md#external-content-policy) for modes
+and limits.
+
 ## Adding other HTTP MCP servers
 
 Use [local inference and HTTP MCP](#local-inference-and-http-mcp) for servers on

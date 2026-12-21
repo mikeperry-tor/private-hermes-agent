@@ -19,7 +19,8 @@ You can use Hermes through your browser or terminal, and optionally enable
 public HTTPS access through Tailscale Funnel or access through a Tor onion
 service.
 
-By default, the webapp also prevents [displayed content](#web-page-previews)
+By default, the webapp also prevents
+[displayed content](docs/configuration.md#web-page-previews)
 from bypassing Tor through your browser: supported external images load through
 the stack's Tor gateway, and active external content is blocked. You can use a
 normal browser with these protections; external links you click still use your
@@ -353,25 +354,6 @@ own sidecars under `sidecars/custom/<name>/`; see
 `make backup` and `make restore` include sidecar `.env` files, custom sidecar
 overlays, and supported persistent sidecar named volumes automatically; see
 [Updates and Backups](#updates-and-backups).
-
-### Web Page Previews
-
-By default, the Web UI uses a Content Security Policy and an internal Tor proxy
-to retrieve supported external raster images. External audio, video, and
-interactive web previews are blocked. This policy covers content rendered in the
-Web UI; external links you click use your browser's normal connection.
-
-To allow Hermes Agent to show you previews of web pages inside the agent Web UI,
-set `WEBAPP_EXTERNAL_CONTENT=browser_native` in `.env`, run `make up`, reload
-the webapp, and start a new conversation.
-
-If IP address privacy is important to you, use this mode only with Tor Browser
-or Brave Browser's Private Window with Tor. For remote access, choose
-[Funnel or onion ingress](#remote-webapp-ingress); the stack does not detect or
-verify browser Tor routing in `browser_native` content access mode.
-
-See the [webapp content policy](docs/webapp.md#external-content-policy) for
-modes and limits.
 
 ### Browser and Computer Use
 
