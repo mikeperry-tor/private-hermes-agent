@@ -51,7 +51,8 @@ invariants across all changes:
 
 - **Never weaken isolation to fix a failure:** Do not add host networking,
   privileged application containers, container-engine socket mounts, broad
-  private-network grants, or direct-egress fallbacks. Dependency failure must
+  private-network grants, or direct-egress fallbacks, because those break
+  container containment or expose the host or clearnet. Dependency failure must
   never silently select a weaker transport or policy.
 - **Agent and executor separation:** Hermes and its SSH executor keep separate
   mounts, processes, and network namespaces. Model and subagent code runs in the
@@ -93,7 +94,8 @@ invariants across all changes:
 
 - Gate each operation only on its own concrete requirements. Keep inspection,
   backup, repair, and shutdown available when unrelated services or deployment
-  settings are invalid; validate network and serving policy before those
+  settings are invalid so operators can recover a misconfigured stack instead
+  of being locked out; validate network and serving policy before those
   capabilities run, not before reading local state.
 - Preserve valid persistent state and completed setup across unrelated source,
   build, and configuration changes. Do not invalidate access, discard
@@ -183,8 +185,10 @@ invariants across all changes:
   Reject malformed, ambiguous, or unrecognized entries in active security,
   network, and policy inputs so bad settings cannot silently weaken isolation.
 - Do not introduce arbitrary container resource limits, storage quotas, or work
-  deadlines. Base safeguards on component requirements and observed failure
-  modes, allow for Tor latency, and distinguish slow progress from failure.
+  deadlines, because they break valid container workloads, state growth, and
+  slow work over Tor. Base safeguards on component requirements and observed
+  failure modes, allow for Tor latency, and distinguish slow progress from
+  failure.
 - Keep timeout contracts distinct: connection establishment, response
   inactivity, polling and reporting cadences, signed expiry, and test deadlines
   protect different boundaries. Progress must not extend financial authority,
@@ -193,22 +197,21 @@ invariants across all changes:
 
 ### Repository layout, configuration, and scripts
 
-- Runtime Compose files live at the root. Component Dockerfiles, defaults, and
-  container scripts live under `components/`; opt-in third-party MCP sidecar
-  overlays live under `sidecars/`; host helpers under `scripts/`; qualification
-  code and test fixtures under `tests/`.
-- `make help` (the default goal) is a user-facing command index plus the
-  primary baseline checks (`make check`, `make test`, and `make webapp-test`).
-  Add targets to `make help` only for user-facing operator workflows; do not
-  add internal, component-scoped, or live-network developer targets there.
-  Document developer targets in
-  [docs/development.md](docs/development.md#makefile-test-targets) and
-  their owning guides instead.
+- Runtime Compose files live at the root and opt-in MCP sidecar overlays under
+  `sidecars/`; see
+  [repository layout](docs/development.md#repository-layout-and-build-behavior)
+  for `components/`, `scripts/`, `tests/`, `config/`, and `data/`.
+- Keep `make help` (the default goal) to user-facing operator workflows plus
+  `make check`, `make test`, and `make webapp-test`; document internal,
+  component-scoped, and live-network developer targets in
+  [docs/development.md](docs/development.md#makefile-test-targets).
 - Keep host helpers in `scripts/` and unit tests in `tests/test_*.py` on the
   Python standard library (plus repo-local modules) so operator commands and
   `make check` work with bare `python3` and no virtualenv. Keep optional
   browser-test dependencies isolated in `tests/requirements-browser.txt`, and
-  use strict error handling (`set -eu`) with quoted expansions in shell scripts.
+  use strict error handling (`set -eu`) with quoted expansions in shell scripts
+  so failed commands and unset variables fail early and paths with spaces do
+  not word-split or corrupt state.
 - Root `.env` is the unified operator input. Add settings to `.env.example` and
   explicit service mappings together. Do not load the entire file into services
   (which leaks unrelated secrets) or put image or source versions there (pins
@@ -247,10 +250,6 @@ review without waiting for a separate delegation request.
   ingress, policy, storage, behavioral, or substantive documentation change
   (including standalone fixes), spawn a fresh full-capability subagent with a
   read-only brief per [docs/workflows/review.md](docs/workflows/review.md).
-- **Verify read sites:** Before claiming a consumer lacks a check or requesting
-  per-consumer tests on a `.env` setting, Compose variable, config option, or
-  field, name the read site. If no code reads it, that unused option or
-  unverified field is itself the finding.
 - **Multi-phase plans:** Use a committed plan under `docs/plans/` when the user
   requests one, when continuing an open plan, or when staged work spans
   multiple dependent phases with distinct design decisions, commit boundaries,
@@ -263,15 +262,11 @@ review without waiting for a separate delegation request.
 
 | Command or check | When to run | Scope and limits |
 | --- | --- | --- |
-| `make check` | Default fast baseline for code, script, and Compose changes | Unit tests (`tests/test_*.py`), `make help`, all four Compose models, and Python compilation. Does not prove runtime engine behavior. |
+| `make check` | Default baseline for code, script, and Compose changes | Unit tests (`tests/test_*.py`), `make help`, all four Compose models, and Python compilation. Does not prove runtime engine behavior. |
 | `make test` | Core stack, networking, SSH executor, Teep, or Tor egress changes | Isolated live stack covering SSH execution, secret separation, Tor vs. Teep routing, MCP, and Tor outage. |
 | `make webapp-test` | WebApp auth, HAProxy, terminal, or external-content policy changes | Isolated WebApp stack covering login, Code and Agent terminals, and browser content containment. |
-| `make onion-test` | Tor onion identity, configuration, or onion ingress changes | Offline (`DisableNetwork=1`) onion identity, routing, auth, WebSockets, image consent, and recovery. |
-| `make computer-use-test` | Desktop executor or CUA display changes | Desktop GUI actions over SSH alongside Tor and forbidden-path checks. |
-| `make browser-use-test` | Executor browser harness or Chromium sandbox changes | Executor browser harness, Chromium namespace sandboxing, named tabs, and recovery over SSH. |
-| `make hermes-ui-test` | Hermes frontend renderer or terminal UI changes | TypeScript type-checking and renderer terminal, gateway, and session tests. |
 | Local link check and `git diff --check` | Documentation-only edits | Verifies links, anchors, and whitespace without running container suites. |
-| Other `make *-test` and `tests/*_smoke.py` suites | Storage, treasury, plugins, image proxy, live-network, or Podman path changes | See [development and qualification](docs/development.md#qualification-and-maintenance) for the full target index and direct smoke scripts. |
+| Other `make *-test` and `tests/*_smoke.py` suites | Onion, desktop, browser, UI, storage, treasury, plugins, image proxy, live-network, or Podman path changes | See [Makefile test targets](docs/development.md#makefile-test-targets) for the full target index and direct smoke scripts. |
 
 - Compose changes require effective-model validation and runtime checks.
   Security changes need allowed-path and forbidden-path evidence, including
@@ -295,72 +290,50 @@ review without waiting for a separate delegation request.
 
 ### Authority limits
 
-- Local development commits do not authorize pushing, merging, publishing, live
-  Funnel enrollment, payments, funded wallet operations, or destructive changes
-  to private state. Perform these only when task authorization is provided; a
-  plan or review recommendation alone grants none of these actions.
+- Local development commits and local-branch `--fixup` squashing do not
+  authorize pushing, merging, publishing, rewriting pre-baseline, shared,
+  pushed, or open-PR history, live Funnel enrollment, payments, funded wallet
+  operations, or destructive changes to private state. Perform these only when
+  task authorization is provided; a plan or review recommendation alone grants
+  none of these actions.
 - Never shell-source private environment files (`.env` is data, not shell code,
   and sourcing executes expansions or mangles special characters) or print
   private values unnecessarily.
 
 ## Git and commits
 
-- **Development commits and fixup lifecycle:** Commit coherent work during
-  development and at phase boundaries (standing authorization for local
-  commits; never commit failing intermediate work as a completed phase). Keep
-  multi-phase history bisectable: track series-introduced defects with
-  `git commit --fixup=<introducing-SHA>` and squash them into their introducing
-  commits after the next integration-boundary review converges (see
-  [docs/workflows/review.md](docs/workflows/review.md)). Only rewrite commits
-  within the local unpublished working branch; never rewrite commits prior to
-  the branch's starting baseline or any shared, pushed, or open-PR history
-  without explicit user authorization, and never squash
-  `stack-patches/<release>/combined`.
-- **Bug-fix commits:** Put each standalone or pre-existing bug fix in its own
-  commit, named as a fix, with a failing-without-fix regression test (for code
-  or behavioral defects) and updated docs so fixes stay revertible and
-  verifiable (series-introduced defects use `--fixup` commits above). Never mix
-  unrelated refactors or features into a bug-fix commit, and never add code
-  that preserves known wrong behavior so other work can proceed (fix it or
-  record it as deferred work).
-- **Commit format:** Use
-  [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
-  subjects (for example, `fix(ssh): preserve workspace sync`) and wrap prose to
-  80 columns (except long URLs, paths, or hashes). Explain the problem,
-  rationale, user-visible effect, and how to verify it (code explains how; the
-  owning guide holds the contract). For substantial bugs or limitations, use
-  two body paragraphs: describe the prior problem in past tense, then the fix
-  in present tense (optional for routine doc or plan updates).
 - **Worktree and staging hygiene:** Preserve unrelated tracked, untracked, and
   ignored files. Stage only named intended files (never `git add .` or
-  `git add -A`), leave unexpected local edits untouched (ask if they collide),
-  and keep reference checkouts, secrets, wallet data, runtime state, and
-  private evidence out of commits.
-- **Handoff:** Report what changed, the validation and reviews performed, the
-  committed revision or remaining uncommitted work, and limits or next steps,
-  distinguishing implementation, validation, review completion, and permission
-  to push, merge, publish, or perform funded operations.
+  `git add -A`) to avoid staging secrets, runtime state, or unrelated edits,
+  leave unexpected local edits untouched (ask if they collide), and keep
+  reference checkouts, secrets, wallet data, runtime state, and private
+  evidence out of commits.
+- **Commits and handoff:** Commit coherent work locally (standing authorization
+  for local commits; keep Git history bisectable by never committing failing
+  intermediate work as a completed phase or adding code that preserves known
+  wrong behavior, and never squash `stack-patches/<release>/combined`). Use
+  [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
+  subjects (for example, `fix(ssh): preserve workspace sync`), wrap prose to
+  80 columns (except long URLs, paths, or hashes), and explain the problem,
+  rationale, user-visible effect, and how to verify it (code explains how; the
+  owning guide holds the contract; review history and check output stay in the
+  review and the check). Follow
+  [docs/workflows/review.md](docs/workflows/review.md) for `--fixup` tracking,
+  standalone fix commits, and local-branch boundary squashing;
+  [docs/writing-style.md](docs/writing-style.md) for past-tense problem and
+  present-tense fix paragraphs; and
+  [report state at handoff](docs/workflows/planning.md#report-state-at-handoff)
+  for handoff summaries.
 
 ## Documentation and writing style
 
 Follow [docs/writing-style.md](docs/writing-style.md) for maintained docs,
 plans, commits, PR and issue drafts, code comments, user-visible messages, and
-handoff notes.
-
-- **Single ownership and accuracy:** Update the owning guide in place and
-  remove superseded claims; keep [README.md](README.md) user-facing only, keep
-  journals, changelogs, retired plan codes, internal process terms, and opaque
-  audit IDs out of docs, commits, comments, and PR drafts, preserve distinct
-  `make` targets and Docker vs. Podman behavior, cross-check inbound links and
-  diagnostic-string or `.env`-key test assertions before editing them, and keep
-  the name `x402_treazury`. Verify security and architecture docs and plans
-  against code, Dockerfiles, Compose files, and pinned `reference_repos/`
-  revisions (with an adversarial check on security claims) before checking
-  style.
-- **Plain, exact prose:** Use plain English, active subjects, Oxford commas,
-  and plain ASCII punctuation. Omit filler qualifiers, rating words
-  (`sanity check`, `simple`, `quick`), dense noun-chains, slash-joined
-  compounds, and unnecessary metaphors. Use present tense in docs and comments;
-  in commits and PRs, state prior bugs in past tense and fixes in present
-  tense. See `docs/writing-style.md` for examples and approved terms (including
-  `defense in depth` vs. `double enforcement`).
+handoff notes. Update each owning guide in place rather than duplicating rules
+across docs, keep [README.md](README.md) user-facing only, preserve distinct
+`make` targets and Docker vs. Podman behavior, and keep the name
+`x402_treazury`. Cross-check inbound links and diagnostic-string or `.env`-key
+test assertions before editing them, verify security and architecture docs
+against code, Dockerfiles, Compose files, and pinned `reference_repos/`
+revisions before checking style, and use plain, exact ASCII English with
+approved terms.

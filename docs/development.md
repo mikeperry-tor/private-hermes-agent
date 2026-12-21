@@ -15,7 +15,8 @@ execution boundaries, see [architecture and isolation](architecture.md). Read
   defaults.
 - `data/`: persistent bind directories for identities and executor work.
 - `scripts/`: host-side initialization, lifecycle, and check helpers.
-- `tests/fixtures/`: test servers and fixtures.
+- `tests/`: qualification suites, unit tests, and fixtures under
+  `tests/fixtures/`.
 
 ### Build and policy-diff behavior
 
@@ -65,7 +66,9 @@ suites and Private Hermes image or integration checks, see
 ### Makefile test targets
 
 `make help` (the default goal) lists user-facing commands plus the baseline
-`make check`, `make test`, and `make webapp-test` targets. All development and
+`make check`, `make test`, and `make webapp-test` targets. Add targets to
+`make help` only for user-facing operator workflows; do not add internal,
+component-scoped, or live-network developer targets there. All development and
 qualification `make` targets are indexed below; pass `CONTAINER_ENGINE=docker`
 or `CONTAINER_ENGINE=podman` to select the engine without editing `.env`.
 

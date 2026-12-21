@@ -29,7 +29,8 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
   checkpoint codes out of permanent docs (and do not relocate them into archive
   or handoff files). Summarize testing contracts, boundaries, and entrypoints
   rather than narrating individual tests' internal mocks, fixtures, or
-  assertion order (test source files own their own mechanics). Execution
+  assertion order; test internals churn frequently and obscure the stable
+  contract being verified (test source files own their own mechanics). Execution
   chronology belongs in active plans; Git history preserves completed work.
   Keep active and deferred work and next actions clear; completed plans
   retained at the user's request stay marked as references.
@@ -76,19 +77,21 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
   list item. Only add inline caveats that prevent a concrete misunderstanding
   or safety mistake.
 - Keep internal process terms (qualification runs, replay branches, cleanup
-  passes, or plan phases) and opaque audit or review finding identifiers (for
-  example, `F9`) out of code comments, commit messages, user-facing docs,
-  permanent docs, and upstream PR and issue drafts, because they lose all
-  meaning to operators and future maintainers once the review thread or plan is
-  gone.
+  passes, or plan phases) out of user-facing docs, code comments, commit
+  messages, and upstream PR and issue drafts. Keep opaque audit or review
+  finding identifiers (for example, `F9`) out of permanent docs, user-facing
+  docs, code comments, commit messages, and upstream PR and issue drafts,
+  because they lose all meaning to operators and future maintainers once the
+  review thread or plan is gone.
 - Omit filler qualifiers (`"ordinary"`, `"applicable"`, `"disposable"`,
   `"harmless"`, `"affected"`, `"actual"`, `"deliberate"`, `"relevant"`,
-  `"truthful"`, `"honest"`, `"usable"`, `"real"`). Use distinguishing
-  adjectives (`"selected"`, `"configured"`, `"native"`, `"existing"`,
-  `"matching"`, `"explicit"`, `"saved"`, `"current"`, `"retained"`) only when
-  they separate two concrete cases in context (for example, a `configured`
-  `.env` setting vs. a built-in default, `native` Linux Docker vs. Docker
-  Desktop, or `saved` credentials vs. a freshly generated secret).
+  `"truthful"`, `"honest"`, `"usable"`, `"real"`) that add ambiguity without
+  distinguishing concrete behavior. Use distinguishing adjectives (`"selected"`,
+  `"configured"`, `"native"`, `"existing"`, `"matching"`, `"explicit"`,
+  `"saved"`, `"current"`, `"retained"`) only when they separate two concrete
+  cases in context (for example, a `configured` `.env` setting vs. a built-in
+  default, `native` Linux Docker vs. Docker Desktop, or `saved` credentials vs.
+  a freshly generated secret).
 - Write complete, grammatical sentences with articles (`a`, `an`, `the`) and
   clear active subjects. Avoid clipped telegram-style prose, dangling modifiers
   (write "HAProxy rejects the request rather than falling back to direct
@@ -96,13 +99,16 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
   access"), and `+` used as a prose conjunction (write `and` or `with`).
 - Do not stack nouns or modifiers into dense noun-chains (such as "shared-
   namespace owner recovery qualification check" or "managed startup policy
-  enforcement"); break them into clear subject-verb clauses.
+  enforcement") that obscure which word modifies which; break them into clear
+  subject-verb clauses.
 - Do not pack multiple concepts into slash-joined compounds (such as
   "identity/mount/profile/cwd restoration", "policy/credential/storage
-  validation", or "host/VM", "auth/consent", "outage/recovery"). Spell out
-  separate items with commas and conjunctions, or split them into bullets.
-  Reserve slashes for file paths, URLs, `owner/repo` names, and standard
-  protocol or identifier forms such as `HTTP(S)`, `UID/GID`, or `IPv4/IPv6`.
+  validation", or "host/VM", "auth/consent", "outage/recovery") that blur
+  whether items are alternatives, combinations, or separate failure modes.
+  Spell out separate items with commas and conjunctions, or split them into
+  bullets. Reserve slashes for file paths, URLs, `owner/repo` names, and
+  standard protocol or identifier forms such as `HTTP(S)`, `UID/GID`, or
+  `IPv4/IPv6`.
 - Keep paragraphs short (generally 1-4 sentences, one idea per paragraph) and
   keep Markdown table cells concise as rendered (a short phrase, 1-2 sentences,
   or 1-4 primary links per index cell -- never multi-paragraph blocks of text).
@@ -126,8 +132,11 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
     factual provenance such as version pins or submission dates remain valid
     where they help readers).
   - Commit messages and PR descriptions state the prior bug or limitation in
-    **past tense** and the new behavior or fix in **present tense**. Never
-    describe both the old broken state and the new state in present tense.
+    **past tense** and the new behavior or fix in **present tense** (for
+    substantial bugs or limitations, use two body paragraphs: the prior problem
+    in past tense, then the fix in present tense; optional for routine doc or
+    plan updates). Never describe both the old broken state and the new state
+    in present tense.
 
 ## Metaphors and imprecise words
 
@@ -209,6 +218,8 @@ operational claims stay unambiguous:
   -- re-checking the same property in a second place, which drifts from the
   first check and duplicates ownership. Check each property in one place with
   clear ownership, then rely on it as an invariant downstream.
+- `cache poisoning` -- writing an attacker-chosen value into a cache that other
+  requests read.
 - `security theater` -- a measure that gives the appearance of security without
   providing security. Use it only where the measure has no effect; describe a
   measure that helps an attacker directly.
@@ -219,6 +230,10 @@ operational claims stay unambiguous:
 - `fast path`, `slow path` -- the branch taken when a cache or precondition is
   satisfied, and the branch taken when it is not.
 - `happy path` -- the execution path where no error branch is taken.
+- `thundering herd` -- many waiters proceeding at once when one shared result
+  expires or becomes ready.
+- `fan out` -- starting one unit of work per item concurrently.
+- `thrashing` -- repeated eviction and refetch of the same cache entry.
 - `stale`, `fresh` -- in caching and derived-data contexts, outside or inside a
   validity window.
 - `graceful shutdown`, `drain`, `in-flight` -- stop accepting new requests or
@@ -232,4 +247,5 @@ Show that the term is an established name under
 [Metaphors and imprecise words](#metaphors-and-imprecise-words): it has a
 definition shared outside this project (or names a core Private Hermes
 component), a reader can look it up, and no plain word carries the same
-meaning. Add it to this section in the same change that first uses it.
+meaning. Add it to this section in the same change that first uses it, so the
+reviewer decides both together.

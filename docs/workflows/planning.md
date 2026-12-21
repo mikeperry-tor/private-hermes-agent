@@ -4,24 +4,24 @@ This document defines the lifecycle of implementation plans under
 `docs/plans/`. Use it alongside [AGENTS.md](../../AGENTS.md),
 [the independent review workflow](review.md), and
 [writing style](../writing-style.md). Review isolation, reviewer briefs,
-`--fixup` tracking, integration-boundary review, and squashing mechanics live
-in [review.md](review.md); durable operating contracts live in the top-level
-guides under `docs/`.
+`--fixup` tracking, integration-boundary review, squashing mechanics, and
+convergence limits live in [review.md](review.md); durable operating contracts
+live in the top-level guides under `docs/`.
 
 Write a committed plan under `docs/plans/` when the user requests one, when
 continuing an open plan, or when staged work genuinely spans multiple dependent
 phases with distinct design decisions, commit boundaries, and review
-checkpoints. Standalone non-trivial changes and substantive documentation
-updates use [review.md](review.md) directly without a plan file; trivial edits
-(such as small documentation tweaks, typo fixes, or isolated minor unit-test
-adjustments) need neither a plan nor an independent review.
+checkpoints. Standalone non-trivial changes and trivial edits follow
+[review.md](review.md#scope-isolation-and-briefs) without a plan file.
 
 ## Create and commit the active plan
 
 Before starting substantial planned work, record the working branch, starting
 baseline SHA, and plan path, then create or update the plan and commit it
-locally before implementing it (preserving unrelated workspace changes). If an
-up-to-date plan is already committed, do not duplicate it.
+locally before implementing it (preserving unrelated workspace changes) so
+design review and final combined review share a fixed baseline of intended
+scope and invariants. If an up-to-date plan is already committed, do not
+duplicate it.
 
 A complete plan states:
 
@@ -33,8 +33,9 @@ A complete plan states:
   commit and verify its contract rather than assuming a reference checkout
   matches.
 - **Simplest design:** Justify any new service, state transition, persistent
-  record, configuration option, or abstraction against a concrete requirement.
-  Do not build a framework for hypothetical future integrations.
+  record, configuration option, or abstraction against a concrete requirement
+  to avoid carrying unused complexity and upgrade-compatibility burden. Do not
+  build a framework for hypothetical future integrations.
 - **Implementation phases:** Ordered phase commit boundaries with stable
   identifiers, coherent behavior, consumers to update, focused acceptance
   checks, and owning documentation updates. Keep each phase a self-contained,
@@ -72,11 +73,11 @@ compatibility reads or migrations when needed, without building speculative
 compatibility frameworks.
 
 Run an independent design review before substantive implementation per
-[review.md](review.md). Resolve material findings before building on the
-changed decisions; when findings cause substantive plan changes, commit the
-revised plan and run a fresh design review on the revision before starting
-implementation (subject to the 3-review-round escalation limit in
-[review.md](review.md)).
+[review.md](review.md#scope-isolation-and-briefs). Resolve material findings
+before building on those decisions; when findings cause substantive plan
+changes, commit the revised plan and run a fresh design review on the revision
+before starting implementation (subject to the
+[3-review-round escalation limit](review.md#convergence-limits-and-combined-diff-exceptions)).
 
 ## Agent handoff and progress updates
 
@@ -107,7 +108,8 @@ status block, using two standard parts:
      these core fields).
    - Restrict `Status` to four values: `Pending`, `In progress`, `Blocked`, or
      `Done`. Never mark an item `Done` until its required validation and review
-     checkpoints have passed. When an item is `Blocked`, keep `Status` set to
+     checkpoints have passed, so an incoming agent resuming from the table does
+     not skip unverified work. When an item is `Blocked`, keep `Status` set to
      `Blocked` and record the one-line blocker under
      `#### Open findings and next action`.
    - Include a short `#### Open findings and next action` bullet list directly
@@ -126,19 +128,23 @@ diaries, create noisy commit churn, or conflict during boundary squashes:
 - **Prune resolved items:** Remove fixed blockers, resolved review findings,
   and superseded next actions from `#### Open findings and next action` once
   verified, rather than crossing them out or keeping a running diary. Keep
-  concise review dispositions, root causes, and commit references in the
-  matching checkpoint row (or a short review summary subsection) so
-  integration-boundary and whole-changeset reviewers can sweep for recurring
-  causes.
+  concise review dispositions, root causes, and post-squash commit references
+  (or provisional reviewed SHAs and fixup SHAs during a mid-boundary pause or
+  handoff, refreshed in place after the boundary squash) in the matching
+  checkpoint row or a short review summary subsection; pre-squash boundary
+  reviewers receive the current boundary's provisional commits, unsquashed
+  fixups, and prior findings via the reviewer brief and Git history.
 - **Keep raw evidence and secrets out of Git:** Store verbose test logs, probe
   transcripts, diagnostic outputs, and private reports in ignored local
   directories (raw logs bloat history, go stale quickly, and risk exposing
   private host or runtime details), and record only a brief outcome summary and
-  local path in the checkpoint row. Unavailable checks and missing engine
-  coverage count as missing coverage, never passes.
+  local path in the checkpoint row. Plan commits may include small redacted
+  supporting fixtures and documentation corrections (stripping credentials,
+  private keys, and sensitive host or inference data). Unavailable checks and
+  missing engine coverage count as missing coverage, never passes.
 - **Keep plan history accurate until cleanup:**
   - Later edits to reviewed work invalidate prior review evidence; reopen
-    matching checkpoint rows and revalidate changed checks.
+    matching checkpoint rows and revalidate invalidated checks.
   - Retain implemented steps, identifiers, intended behavior, and acceptance
     criteria instead of deleting completed steps during execution, and mark
     superseded decisions with their rationale rather than silently rewriting
@@ -151,10 +157,15 @@ diaries, create noisy commit churn, or conflict during boundary squashes:
   phase SHAs in later phase commits before a boundary squash (autosquash
   rewrites those SHAs and can conflict on `docs/plans/*.md`). Record the final
   squashed phase SHAs and boundary review outcome **after** the boundary squash
-  completes -- either in the first phase commit of the next group, or in a
-  standalone checkpoint commit after the final boundary, when pausing
-  mid-phase, after a completed external-repo milestone, or when handing off so
-  the next agent inherits committed progress.
+  completes -- either in the first phase commit of the next group or in a
+  standalone checkpoint commit after the final boundary or a completed
+  external-repo milestone. When pausing mid-boundary or handing off before a
+  squash, record the provisional reviewed SHAs, fixup SHAs, validation
+  evidence, and prior dispositions in a standalone checkpoint commit so the
+  next agent inherits committed progress, then refresh rewritten SHAs in place
+  after the boundary squash. Keep distinct plan-creation, pause or handoff
+  checkpoint, and cleanup commits intact on the branch (never squash away plan
+  commits) so Git history preserves the plan and review record.
 
 ### Planned pauses and multi-stage transitions
 
@@ -170,20 +181,20 @@ deployment before a later phase), keep the handoff bounded in three steps:
   fixes and the next action for resuming under
   `#### Open findings and next action`, and updating owned provenance
   references.
-- **On resume:** When a resumed phase re-runs per-item rows against a new
-  target base, update the opening status block and mark that phase row
-  `In progress` with the target ref. Update each per-item row's `Target` or
-  `Target base`, keep the prior ref in `Commit or ref` until replaced, and
-  reset `Validation`, `Review`, and `Status` to `Pending` while leaving earlier
-  phase, boundary, and pause rows `Done`.
+- **On resume:** Update the opening status block and mark the resumed phase
+  `In progress` (with the new target ref when re-running per-item rows against
+  a new target base). Reset `Validation`, `Review`, and `Status` to `Pending`
+  for any rows invalidated by the new baseline or intervening changes (updating
+  each row's `Target` or `Target base` where changed and keeping prior refs
+  until replaced), while leaving valid earlier phase, boundary, and pause rows
+  `Done`.
 
 ## Implement phases and pass integration boundaries
 
-Execute phases in order using the per-commit review, `--fixup`, integration
-boundary, and local-branch squashing procedure in [review.md](review.md).
-`AGENTS.md` grants standing authorization for local development commits; stage
-only named intended files, keep incomplete checkpoints marked `Pending`,
-`In progress`, or `Blocked`, and never report them as completed phases.
+Execute phases in order using [review.md](review.md). `AGENTS.md` grants
+standing authorization for local development commits; stage only named intended
+files, keep incomplete checkpoints marked `Pending`, `In progress`, or
+`Blocked`, and never report them as completed phases.
 
 Include consumer updates, focused checks, and maintained guide edits alongside
 code changes rather than deferring them. Keep helpers small and explicit; do
@@ -204,27 +215,22 @@ orchestration or recovery framework.
      resource limits or work deadlines.
    - Commit each phase with its tests and owning guide updates, then run an
      independent per-commit review on the exact phase SHA.
-2. **Track fixes cleanly:** Put defects introduced in the current series in
-   `git commit --fixup=<introducing-SHA>` commits (with a regression test that
-   fails without the fix for code or behavioral defects) and put pre-existing
-   bugs in standalone fix commits; independently review each commit and keep
+2. **Track fixes cleanly:** Use
+   [per-commit and fixup tracking](review.md#per-commit-and-fixup-tracking) to
+   separate series-introduced defects (`--fixup`) from standalone bug fixes,
+   pre-existing bugs, and significant unrelated rule violations, keeping
    `--fixup` commits unsquashed until the next integration boundary.
-3. **Pass each integration boundary:** At each named intermediate integration
-   boundary (or the final integration boundary for smaller plans), run the
-   fresh integration-boundary review over the accumulated commits and full
-   unsquashed `--fixup` set per [review.md](review.md), checking for recurring
-   causes, complexity, and simpler alternate designs.
-4. **Squash locally and re-verify:** Once the boundary review converges, if any
-   `--fixup` or replacement commits exist in the boundary, squash `--fixup`
-   commits into their introducing phase commits (and drop superseded phase
-   commits) per the local-branch squashing boundary in [review.md](review.md),
-   verify tree parity (`git diff <pre-squash-HEAD> HEAD` is empty), rerun
-   invalidated checks, and run the fresh post-squash review. (If zero `--fixup`
-   or replacement commits exist in the boundary, no squash or post-squash review
-   is needed.) Record the final phase SHAs and boundary outcome in
-   `### Execution checkpoints`. Do not start dependent phases on unresolved
-   material findings. Apply the 3-review-round convergence and oscillation
-   escalation limit in [review.md](review.md).
+3. **Pass each integration boundary:** At each named intermediate or final
+   integration boundary, run the pre-squash boundary review, local boundary
+   squash, and post-squash review per
+   [integration boundaries and simplification](review.md#integration-boundaries-and-simplification)
+   and
+   [local-branch squashing and post-squash review](review.md#local-branch-squashing-and-post-squash-review).
+4. **Update checkpoints after squash:** Once the boundary converges and any
+   boundary squash finishes, record the final phase SHAs and boundary outcome
+   in `### Execution checkpoints`. Do not start dependent phases on unresolved
+   material findings, and apply the
+   [3-review-round escalation limit](review.md#convergence-limits-and-combined-diff-exceptions).
 
 Keep plan-review boundaries clear: new hardening must address a concrete threat
 within the agreed trust model, reviewer suggestions are proposals rather than
@@ -235,12 +241,11 @@ access, spending, or publication authority.
 ## Whole-changeset review before plan removal
 
 Keep the committed plan intact through the final integration boundary and any
-user review rounds. After the final integration boundary converges (and
-squashes any fixups) and required plan-completion checks pass, run a
-whole-changeset review loop before deleting the plan (if the post-squash or
-zero-fixup final boundary review already examined the unchanged net diff
-`git diff <base>..HEAD` as one unit with no subsequent non-plan edits, skip
-this loop):
+user review rounds. After the final integration boundary converges and required
+plan-completion checks pass, run a whole-changeset review loop before deleting
+the plan unless the
+[unchanged single-boundary diff exception](review.md#convergence-limits-and-combined-diff-exceptions)
+applies:
 
 1. Have a fresh independent reviewer inspect the **net combined diff from the
    starting baseline (`git diff <base>..HEAD`) as a single unit**, along with
@@ -250,22 +255,18 @@ this loop):
    dependent plans, and [writing style](../writing-style.md) compliance.
 2. Evaluate findings and documentation issues against authorized scope and
    preserved security invariants.
-3. Fix material defects (security, isolation, state-safety, correctness, or
-   inaccurate documentation) in `git commit --fixup=<introducing-SHA>` commits
-   with regression tests (for code or behavioral defects) and documentation
-   updates, squash them into their introducing phase commits per the
-   local-branch squashing boundary in [review.md](review.md), verify tree
-   parity (`git diff <pre-squash-HEAD> HEAD` is empty), refresh any rewritten
-   `Commit or ref` SHAs in `### Execution checkpoints`, and rerun invalidated
-   checks. Optional late-stage simplifications may be accepted once or deferred
-   rather than re-triggering the loop.
-4. Repeat step 1 with a fresh reviewer over the updated net diff (covering the
-   fixes and full combined diff in one review pass) until a clean pass finds
-   zero remaining material defects (subject to the 3-review-round convergence
-   and oscillation escalation limit in [review.md](review.md)).
+3. Resolve material defects (and at most one optional late-stage
+   simplification) per the
+   [post-convergence defect rule](review.md#local-branch-squashing-and-post-squash-review),
+   refresh any rewritten `Commit or ref` SHAs in `### Execution checkpoints`,
+   and repeat step 1 with a fresh reviewer over the updated net diff until a
+   clean pass finds zero remaining material defects (subject to the
+   [3-review-round escalation limit](review.md#convergence-limits-and-combined-diff-exceptions)).
 
 Do not remove a plan while required validation, review, or user review rounds
-remain pending.
+remain pending, because reviewers and users still need the committed plan to
+audit the implementation against original acceptance criteria and documented
+deviations.
 
 ## Complete the plan and clean up
 
@@ -285,34 +286,34 @@ retain it as a reference, in which case keep it marked as a reference):
    `docs/plans/` (Git history preserves it; do not create an archive copy),
    update inbound links and dependent plans to point to the owning guides,
    verify local links and `git diff --check`, and commit the cleanup on the
-   same working branch.
+   same working branch. Do not squash away plan commits or build a separate
+   plan-free branch unless explicitly requested.
 4. **Review the final plan-free branch:** Run a fresh independent review over
    the cleanup commit and the final plan-free combined diff
-   (`git diff <base>..HEAD`). If material defects emerge, resolve them (using
-   `--fixup` and local-branch squashing with empty
-   `git diff <pre-squash-HEAD> HEAD` tree parity for code changes, or a cleanup
-   commit for documentation-only changes), rerun invalidated checks, and repeat
-   until clean (subject to the 3-review-round escalation limit in
-   [review.md](review.md)).
+   (`git diff <base>..HEAD`). If material defects emerge, resolve them per the
+   [post-convergence defect rule](review.md#local-branch-squashing-and-post-squash-review)
+   until clean (subject to the
+   [3-review-round escalation limit](review.md#convergence-limits-and-combined-diff-exceptions)).
 
-Never rewrite commits prior to the working branch's starting baseline or any
-shared, pushed, or open-PR history without explicit user authorization, and
-never squash `stack-patches/<release>/combined`. Never push, merge, publish,
-enroll Funnel, perform funded wallet operations, or destroy private state
-without task authorization. Existing task authorization remains valid; do not
-repeatedly ask for approval on already authorized work.
+Respect [authority limits](../../AGENTS.md#authority-limits) for history
+rewrites, pushing, merging, publishing, live Funnel enrollment, funded wallet
+operations, and private state, and never squash
+`stack-patches/<release>/combined`. Existing task authorization remains valid;
+do not repeatedly ask for approval on already authorized work.
 
 ## Report state at handoff
 
-Before handing off to the user, verify that the opening status block,
-`### Execution checkpoints`, and `#### Open findings and next action` (for
-in-progress plans) match the checkout per
-[Updating progress in place](#updating-progress-in-place). Keep the summary
+When executing a plan, verify before handing off to the user that the opening
+status block, `### Execution checkpoints`, and
+`#### Open findings and next action` (for in-progress plans) match the checkout
+per [Updating progress in place](#updating-progress-in-place). Keep the summary
 proportional to the task and report:
 
+- What changed.
 - Working branch, starting baseline SHA, and reviewed HEAD SHA (or uncommitted
   state).
-- Plan status and whether completed-plan cleanup is finished.
+- Plan status and whether completed-plan cleanup is finished (for planned
+  work).
 - Validation commands run, their results, and any omitted checks or limits.
 - Independent reviews performed (including any targeted focus areas provided)
   and any unavailable reviews.
