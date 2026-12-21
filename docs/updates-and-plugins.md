@@ -162,6 +162,33 @@ run it through either:
 - **Update cadence:** Hermes checks for plugin updates every 24 hours without
   auto-applying them. Apply updates explicitly and follow Hermes's reload or
   restart instructions.
+- **Rebuilding plugin Python environments after Hermes upgrades:** When a Hermes
+  image upgrade changes `uv.lock` or the baked extras, Hermes's container
+  startup (`stage2-hook.sh`) automatically refreshes enabled plugins' Python
+  environment generation over Tor as UID/GID `10000` before starting the
+  gateway, then removes unused generations. If that refresh fails (for example,
+  during a Tor outage or low disk space), Hermes falls back to
+  `/opt/hermes/.venv` and marks the generation stale so the next restart
+  retries. To retry or recover manually once Tor is reachable, restart `hermes`:
+
+  ```sh
+  python3 scripts/stack.py compose restart hermes
+  ```
+
+  To rebuild the Python environment explicitly (for example, if a plugin was
+  copied into `/opt/data/plugins` and enabled in `config.yaml` without using
+  the Market or plugin CLI), run `hermes pm install venv` and restart `hermes`:
+
+  ```sh
+  python3 scripts/stack.py compose exec --user 10000:10000 hermes /opt/hermes/.venv/bin/hermes pm install venv
+  python3 scripts/stack.py compose restart hermes
+  ```
+
+  Avoid bare `hermes pm install`, which also downloads default non-Python tools
+  (such as `cua-driver`) that are not baked into the `hermes` image. If an
+  existing generation is damaged without an image upgrade, run
+  `hermes pm repair` in place of `hermes pm install venv`, followed by the same
+  `restart hermes` command.
 - **Bundled vs. user plugins:** Bundled plugins ship inside the pinned Hermes
   image, with standalone add-ons disabled by default (`plugins.enabled: []`). A
   user plugin with the same name can override a bundled plugin, so keep
