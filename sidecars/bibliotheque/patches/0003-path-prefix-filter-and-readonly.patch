@@ -1,18 +1,18 @@
-From b62185cbbadd977dcae7906c7b1218d9ed26e7d5 Mon Sep 17 00:00:00 2001
+From a8a01640c93dcbb5d46a217939dd117287e4efc3 Mon Sep 17 00:00:00 2001
 From: Private Hermes <dev@private-hermes.local>
 Date: Sat, 19 Dec 2026 17:48:38 +0000
-Subject: [PATCH 3/4] feat(search): add exact-boundary path_prefix filter and
+Subject: [PATCH] feat(search): add exact-boundary path_prefix filter and
  read-only MCP mode
 
 ---
  core/search.py                    |  13 +-
- core/store.py                     | 213 +++++++++++++++++++++++++++++-
+ core/store.py                     | 213 +++++++++++++++++++++++++-
  core/tools.py                     |  20 ++-
- scripts/mcp_server.py             |  34 ++++-
- tests/test_browse_and_readonly.py | 209 +++++++++++++++++++++++++++++
+ scripts/mcp_server.py             | 132 ++++++++++++++--
+ tests/test_browse_and_readonly.py | 245 ++++++++++++++++++++++++++++++
  tests/test_http_protocol.py       |   4 +-
  tests/test_stdio_protocol.py      |   8 +-
- 7 files changed, 484 insertions(+), 17 deletions(-)
+ 7 files changed, 605 insertions(+), 30 deletions(-)
  create mode 100644 tests/test_browse_and_readonly.py
 
 diff --git a/core/search.py b/core/search.py
@@ -339,48 +339,132 @@ index e39ba32..01a8aea 100644
  
  def tool_ingest_dir(path: str, root: str | None = None, **_x) -> dict:
 diff --git a/scripts/mcp_server.py b/scripts/mcp_server.py
-index a8c7f09..93c2bf5 100644
+index a8c7f09..586c21e 100644
 --- a/scripts/mcp_server.py
 +++ b/scripts/mcp_server.py
-@@ -42,9 +42,9 @@ def _bootstrap_env() -> bool:
+@@ -41,20 +41,102 @@ def _bootstrap_env() -> bool:
+         return False
  
  
++def _is_read_only() -> bool:
++    return os.environ.get("BIBLIOTHEQUE_READ_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
++
++
++def _is_remote_text_only() -> bool:
++    try:
++        from core import engine
++        fn = getattr(engine, "is_remote", None)
++        return bool(fn()) if callable(fn) else False
++    except Exception:
++        return False
++
++
++def _server_instructions() -> str:
++    if _is_read_only():
++        remote = _is_remote_text_only()
++        base = (
++            "Read-only text document corpus: search and browse indexed files "
++            "(indexing is managed externally)."
++            if remote else
++            "Read-only multimodal corpus: search and browse indexed documents, "
++            "images, audio, and video (indexing is managed externally)."
++        )
++        docs_root = os.environ.get("BIBLIOTHEQUE_REINDEX_PATH", "").strip()
++        root_hint = f" under {docs_root}" if docs_root else ""
++        return (
++            f"{base} Returned file URIs{root_hint} are corpus paths, not "
++            "readable via local terminal or read_file tools; pass them to a "
++            "companion document-reader MCP (such as anymd) if available to "
++            "read full text or cite page numbers (text search spans are "
++            "character offsets, not page numbers)."
++        )
++    return (
++        "Local multimodal corpus memory: search and "
++        "ingest documents, images, audio and video."
++    )
++
++
  def _table():
 -    """The 5-tool table: (name, description, handler, params, required)."""
 +    """The tool table: (name, description, handler, params, required)."""
      from core import tools as T
 -    return [
++    read_only = _is_read_only()
++    remote = _is_remote_text_only()
++    kinds = ["text"] if remote else ["text", "image", "audio", "video"]
++    search_desc = (
++        "Search indexed text documents by meaning and keywords. Ranked hits "
++        "with snippets, scores, and character offsets (span_start/span_end, "
++        "not page numbers). Returned file URIs are corpus paths (not readable "
++        "via local terminal or read_file tools); pass them to a companion "
++        "document-reader MCP (such as anymd) for full text or page citations."
++        if remote else
++        "Search documents and media by meaning: text, images, audio, and "
++        "video. Ranked hits with snippets, scores, spans (character offsets "
++        "for text, not page numbers), and image thumbnails. Returned file "
++        "URIs are corpus paths (not readable via local terminal or read_file "
++        "tools); pass them to a companion document-reader MCP (such as anymd) "
++        "for full text or page citations."
++    )
++    search_params = {
++        "query": {"type": "string", "description": "natural-language query"},
++        "k": {"type": "integer", "default": 5},
++        "kind": {"type": "string", "enum": kinds},
++        "path_prefix": {"type": "string", "description": "optional absolute or root-relative folder or file path prefix to scope search"},
++    }
++    if not remote:
++        search_params["include_thumbnails"] = {"type": "boolean", "default": True}
++
++    def _read_only_status(**kwargs):
++        s = T.tool_status(**kwargs)
++        s.pop("root", None)
++        s.pop("source_adapters", None)
++        docs_root = os.environ.get("BIBLIOTHEQUE_REINDEX_PATH", "").strip()
++        if docs_root:
++            s["documents_root"] = docs_root
++        return s
++
 +    all_tools = [
          ("bibliotheque_search",
-          "Search documents and media by meaning: text, images, audio. Ranked hits "
-          "with snippets, scores, spans, and image thumbnails.",
-@@ -53,8 +53,21 @@ def _table():
-           "k": {"type": "integer", "default": 5},
-           "kind": {"type": "string", "enum": ["text", "image", "audio", "video"]},
-           "include_thumbnails": {"type": "boolean", "default": True},
-+          "path_prefix": {"type": "string", "description": "optional absolute or root-relative folder or file path prefix to scope search"},
-           },
+-         "Search documents and media by meaning: text, images, audio. Ranked hits "
+-         "with snippets, scores, spans, and image thumbnails.",
++         search_desc,
+          T.tool_search,
+-         {"query": {"type": "string", "description": "natural-language query"},
+-          "k": {"type": "integer", "default": 5},
+-          "kind": {"type": "string", "enum": ["text", "image", "audio", "video"]},
+-          "include_thumbnails": {"type": "boolean", "default": True},
+-          },
++         search_params,
           ["query"]),
 +        ("bibliotheque_browse",
 +         "List indexed directories (with recursive file counts) and files under "
-+         "an optional path_prefix up to depth. Returns absolute paths usable with "
-+         "bibliotheque_search and companion document readers.",
++         "an optional path_prefix up to depth. Returned absolute URIs are "
++         "corpus paths usable with bibliotheque_search and companion "
++         "document-reader MCPs (such as anymd), not local terminal or "
++         "read_file tools.",
 +         T.tool_browse,
 +         {"path_prefix": {"type": "string", "description": "optional absolute or root-relative folder prefix (defaults to the indexed root)"},
 +          "depth": {"type": "integer", "default": 1, "minimum": 1, "maximum": 6, "description": "directory levels to expand (1-6)"},
 +          "limit": {"type": "integer", "default": 200, "minimum": 1, "maximum": 1000, "description": "max total directories and files returned"},
 +          "offset": {"type": "integer", "default": 0, "minimum": 0, "description": "pagination offset across sorted directories then files"},
-+          "kind": {"type": "string", "enum": ["text", "image", "audio", "video"]},
++          "kind": {"type": "string", "enum": kinds},
 +          },
 +         []),
          ("bibliotheque_ingest_dir",
           "Bulk-index a directory of documents and media (pdf, office, notes, "
           "subtitles, images, audio). Per-file errors are collected, never fatal.",
-@@ -73,6 +86,23 @@ def _table():
+@@ -70,9 +152,28 @@ def _table():
+           },
+          ["source"]),
+         ("bibliotheque_status",
++         "Bibliothèque corpus status: row counts by kind, embedder, and indexed documents root."
++         if read_only else
           "Bibliothèque corpus status: row counts by kind, corpus root, adapters.",
-          T.tool_status, {}, []),
+-         T.tool_status, {}, []),
++         _read_only_status if read_only else T.tool_status, {}, []),
      ]
-+    if os.environ.get("BIBLIOTHEQUE_READ_ONLY", "").strip().lower() in ("1", "true", "yes", "on"):
++    if read_only:
 +        def _restrict(fn, allowed_keys):
 +            def _wrapped(**kwargs):
 +                extra = sorted(set(kwargs) - allowed_keys)
@@ -400,12 +484,37 @@ index a8c7f09..93c2bf5 100644
  
  
  def _read_message():
+@@ -116,9 +217,11 @@ def _serve(method, rid, req, schemas, handlers, modern):
+     if method == "initialize":
+         requested = (req.get("params") or {}).get("protocolVersion")
+         reply = requested if requested in _LEGACY_VERSIONS else "2024-11-05"
+-        return {"jsonrpc": "2.0", "id": rid, "result": {
+-            "protocolVersion": reply, "capabilities": {"tools": {}},
+-            "serverInfo": SERVER_INFO}}
++        res = {"protocolVersion": reply, "capabilities": {"tools": {}},
++               "serverInfo": SERVER_INFO}
++        if _is_read_only():
++            res["instructions"] = _server_instructions()
++        return {"jsonrpc": "2.0", "id": rid, "result": res}
+     elif method == "notifications/initialized":
+         return None
+     elif method == "tools/list":
+@@ -161,8 +264,7 @@ def route(req, schemas, handlers):
+             "resultType": "complete", "supportedVersions": [_MODERN],
+             "capabilities": {"tools": {}},
+             "_meta": {"io.modelcontextprotocol/serverInfo": SERVER_INFO},
+-            "instructions": "Local multimodal corpus memory: search and "
+-                            "ingest documents, images, audio and video.",
++            "instructions": _server_instructions(),
+             "cacheScope": "public", "ttlMs": 3600000}}
+     return _serve(method, rid, req, schemas, handlers, modern=ver is not None)
+ 
 diff --git a/tests/test_browse_and_readonly.py b/tests/test_browse_and_readonly.py
 new file mode 100644
-index 0000000..280907c
+index 0000000..7e9c140
 --- /dev/null
 +++ b/tests/test_browse_and_readonly.py
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,245 @@
 +#!/usr/bin/env python3
 +"""Unit tests for bibliotheque_browse, path_prefix filtering, and read-only MCP mode."""
 +from __future__ import annotations
@@ -612,6 +721,42 @@ index 0000000..280907c
 +        self.assertIn("bibliotheque_ingest_dir", full_names)
 +        self.assertIn("bibliotheque_browse", full_names)
 +
++        # Read-only status omits internal store root and source_adapters, exposes documents_root.
++        st = handlers["bibliotheque_status"]()
++        self.assertNotIn("root", st)
++        self.assertNotIn("source_adapters", st)
++        self.assertEqual(st.get("documents_root"), "/data/pdfs")
++        self.assertIn("embedder", st)
++
++        # Read-only initialize and server/discover omit "ingest" and explain the anymd read-bridge.
++        schemas = [{"name": n, "description": d,
++                    "inputSchema": {"type": "object", "properties": p, "required": r}}
++                   for n, d, _, p, r in table]
++        init_res = mcp_server.route({"jsonrpc": "2.0", "id": 1, "method": "initialize",
++                                     "params": {"protocolVersion": "2024-11-05", "capabilities": {}}},
++                                    schemas, handlers)["result"]
++        disc_res = mcp_server.route({"jsonrpc": "2.0", "id": 2, "method": "server/discover"},
++                                    schemas, handlers)["result"]
++        for res in (init_res, disc_res):
++            instr = res.get("instructions", "")
++            self.assertNotIn("ingest", instr.lower())
++            self.assertIn("anymd", instr)
++            self.assertIn("character offsets", instr)
++
++        # Remote text-only mode narrows kind enum to ["text"] and drops include_thumbnails.
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_EMBEDDING_BASE_URL": "http://127.0.0.1:9/v1"}):
++            remote_table = {t[0]: t for t in mcp_server._table()}
++        self.assertEqual(remote_table["bibliotheque_search"][3]["kind"]["enum"], ["text"])
++        self.assertEqual(remote_table["bibliotheque_browse"][3]["kind"]["enum"], ["text"])
++        self.assertNotIn("include_thumbnails", remote_table["bibliotheque_search"][3])
++
++        # Local multimodal mode keeps all 4 kinds and include_thumbnails.
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_EMBEDDING_BASE_URL": ""}):
++            local_table = {t[0]: t for t in mcp_server._table()}
++        self.assertEqual(local_table["bibliotheque_search"][3]["kind"]["enum"],
++                         ["text", "image", "audio", "video"])
++        self.assertIn("include_thumbnails", local_table["bibliotheque_search"][3])
++
 +
 +if __name__ == "__main__":
 +    unittest.main()
@@ -657,3 +802,6 @@ index 748d220..82bc826 100644
                and "resultType" not in r and "cacheScope" not in r)
  
          unk = s.rpc("tools/call", rid=23, params={"name": "nope", "arguments": {}})
+-- 
+2.54.0 (Apple Git-157)
+
