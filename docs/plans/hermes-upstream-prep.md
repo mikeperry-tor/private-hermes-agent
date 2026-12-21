@@ -20,7 +20,7 @@ upgrades.
   `backup/v1.0.6/*`, `backup/59e88db4b9/*`, `backup/v1.0.2/*`,
   `backup/0b92776a3d/*`, `backup/v1.0.0/*`, `backup/v0.23.5/*`,
   `backup/04be1bc06/*`, `backup/88a1c1f4b/*`, `backup/v0.23.4/*`,
-  `stack-patches/v1.0.8/combined` (`6845c3e6ea`),
+  `stack-patches/v1.0.8/combined` (`3684e0e8ae`),
   `stack-patches/v1.0.6/combined` (`cfdc4c6123`),
   `stack-patches/v1.0.2/combined` (`a61a967fbe`),
   `stack-patches/v1.0.0/combined` (`8785b73a1`),
@@ -106,14 +106,14 @@ Update this table in place as each phase and branch completes.
 | `W2-3` Managed tool denials | `feat/managed-tool-denials` | `4f6e5a56e6` | `7a6f7b998a` | 25 checks, prompt surface, and policy suites (`main/W2-3.log`) | `W2-3-managed-tool-denials.md` | Reviewed | Done |
 | `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `54fde61c28` | `f5d3823410` | 25 checks and focused Python suites (`main/W3-1.log`) | `W3-1-executor-desktop-placement.md` | Reviewed | Done |
 | `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `53e0dacc9f` | `5db31fc2be` | 25 checks, wire contracts, ledger, and shell suites (`main/W3-2.log`) | `W3-2-webapp-executor-terminals.md` | Reviewed | Done |
-| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `2c5edcc494` | `1958b308a7` | 25 checks, wire contracts, ledger, and SSH suites (`main/W3-3.log`) | `W3-3-ssh-executor-isolation.md` | Reviewed | Done |
+| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `2c5edcc494` | `678b14a830` | 25 checks, wire contracts, ledger, spillover storage, and SSH suites (`main/W3-3.log`) | `W3-3-ssh-executor-isolation.md` | Reviewed | Done |
 | `W4-1` MCP improvements | `feat/mcp-improvements` | `5ed9f859d0` | `9fdb753151` | 25 checks and full `tests/tools/mcp/` (`main/W4-1.log`) | `W4-1-mcp-improvements.md` | Reviewed | Done |
 | `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `5ed9f859d0` | `e93d8e3433` | 25 checks (`main/W4-2.log`) and combined Desktop `tsc` and `fallback.test.ts` (`main/combined-desktop-tui.log`) | `W4-2-webapp-technical-json-highlighting.md` | Reviewed | Done |
 | `W4-3` Messaging connectors | `feat/messaging-connectors` | `5ed9f859d0` | `7c076cc183` | 25 checks and messaging suites (`main/W4-3.log`) | `W4-3-messaging-connectors.md` | Reviewed | Done |
 | `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `5ed9f859d0` | `609cd7b28f` | 25 checks and voice/media suites (`main/W4-4.log`) | `W4-4-voice-stt-tts.md` | Reviewed | Done |
 | `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `5ed9f859d0` | `215a0b735a` | 25 checks and full `tests/approval/` (`main/W4-5.log`) | `W4-5-tool-call-approval-hardening.md` | Reviewed | Done |
 | `W4-6` General bug fixes | `fix/general-bugfixes` | `5ed9f859d0` | `6064880853` | 25 checks and cron/media suites (`main/W4-6.log`) | `W4-6-general-bugfixes.md` | Reviewed | Done |
-| Phase 2: Combined replay | `stack-patches/v1.0.8/combined` | `a6a705983d` | `6845c3e6ea` | 25 checks, 400 combined Python tests (0 failed), Desktop, Electron, and TUI | n/a | Reviewed | Done |
+| Phase 2: Combined replay | `stack-patches/v1.0.8/combined` | `a6a705983d` | `3684e0e8ae` | 25 checks, 400 combined Python tests (0 failed), Desktop, Electron, and TUI | n/a | Reviewed | Done |
 | Pause: Private Hermes v1.0.8 | Candidate export and downstream patches | `a6a705983d` | `0001`-`0004` and `0008`-`0010` | All seven patches apply in order; cross-engine qualification passed on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux Docker, and Debian 13 ARM64 rootless Podman | n/a | Reviewed | Done |
 | Phase 3: Rebase for submission | `W1-1` through `W4-6` | `5ed9f859d0` | All 17 heads above (temp combined `000c7b08be`) | 25 checks on all 17 branches and combined (`main/*.log`), combined Desktop `tsc` + Vitest (19 `ui-node` + 119 `electron`, 4 skipped), `ui-tui` `tsc` + Vitest (16/16) | 17 drafts refreshed | Reviewed | Done |
 
@@ -266,7 +266,7 @@ cross-engine qualification and the operator confirms Stage 2 timing:
 
 ### v1.0.8 build provenance
 
-`stack-patches/v1.0.8/combined` (`6845c3e6ea6a815c95ebeb67571b7c64fd50c744`)
+`stack-patches/v1.0.8/combined` (`3684e0e8ae`)
 includes all 17 local wave branches on Hermes v1.0.8
 (`a6a705983d77be85fa50121eb5f7768f4f6c321d`, image index
 `sha256:9e2becbb852d515be0261ae813bffbfc5bd0389446e90e7518f93b4d58be90a0`,
@@ -275,7 +275,7 @@ renderer `sourceHash`
 [export rules](../update-workflow.md#rebuild-the-candidate-patch-for-a-new-release)
 produce `components/hermes/patches/0001-upstream-candidates.patch`
 (380 paths, SHA-256
-`f7874eb4974834fac80e573d60a2044302f79bd2f26b92402ac2caf7ff87226e`).
+`f6a77a2fe5084b319e96af14d1b253086e2472b15c2131d0ad9fb1f6b2c75708`).
 All seven patches (`0001`-`0004` and `0008`-`0010`; upstream adopted
 `_path_is_public` in `0009`) apply in order to the pinned source, and
 cross-engine qualification is recorded in
