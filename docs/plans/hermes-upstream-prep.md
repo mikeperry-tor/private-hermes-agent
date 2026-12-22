@@ -110,7 +110,7 @@ Update this table in place as each phase and branch completes.
 | `W4-1` MCP improvements | `feat/mcp-improvements` | `5ed9f859d0` | `9fdb753151` | 25 checks and full `tests/tools/mcp/` (`main/W4-1.log`) | `W4-1-mcp-improvements.md` | Reviewed | Done |
 | `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `5ed9f859d0` | `e93d8e3433` | 25 checks (`main/W4-2.log`) and combined Desktop `tsc` and `fallback.test.ts` (`main/combined-desktop-tui.log`) | `W4-2-webapp-technical-json-highlighting.md` | Reviewed | Done |
 | `W4-3` Messaging connectors | `feat/messaging-connectors` | `5ed9f859d0` | `7c076cc183` | 25 checks and messaging suites (`main/W4-3.log`) | `W4-3-messaging-connectors.md` | Reviewed | Done |
-| `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `5ed9f859d0` | `609cd7b28f` | 25 checks and voice/media suites (`main/W4-4.log`) | `W4-4-voice-stt-tts.md` | Reviewed | Done |
+| `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `5ed9f859d0` | `b8ed40b36c` | 25 checks, voice, media, and schema Python suites, Desktop `tsc`, and 29 voice, settings, and i18n Vitest files (`main/W4-4.log`) | `W4-4-voice-stt-tts.md` | Reviewed | Done |
 | `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `5ed9f859d0` | `215a0b735a` | 25 checks and full `tests/approval/` (`main/W4-5.log`) | `W4-5-tool-call-approval-hardening.md` | Reviewed | Done |
 | `W4-6` General bug fixes | `fix/general-bugfixes` | `5ed9f859d0` | `aa6031ba5b` | 25 checks, PM baseline refresh, and cron/media suites (`main/W4-6.log`) | `W4-6-general-bugfixes.md` | Reviewed | Done |
 | Phase 2: Combined replay | `stack-patches/v1.0.8/combined` | `a6a705983d` | `3684e0e8ae` | 25 checks, 400 combined Python tests (0 failed), Desktop, Electron, and TUI | n/a | Reviewed | Done |
@@ -210,7 +210,7 @@ during both Stage 1 (`v1.0.8`) and Stage 2 (`origin/main`). Always include
 | `W4-1` | Full `tests/tools/mcp/`, prompt surface, docs drift, agent display, and tool guardrail tests | None | None |
 | `W4-2` | None | Desktop `tsc`, `fallback.test.ts`, and `status-roles.test.ts` | None |
 | `W4-3` | Matrix card, Google Chat, Signal, and SimpleX tests | None | None |
-| `W4-4` | STT audio path, OpenAI TTS fallback, and gateway voice delivery tests | None | None |
+| `W4-4` | STT audio path, OpenAI TTS fallback, gateway voice delivery, and voice schema tests | Desktop `tsc` and voice, settings, and i18n Vitest suites | None |
 | `W4-5` | Hook dispatch, cron approval, scheduled browser script, and docs drift tests | None | None |
 | `W4-6` | Matrix settings, cron report ledger, mixed-case screenshot repair, saved gateway relay, desktop lease, browser cleanup, and SSH workspace tests | Desktop `tsc` and voice routing, grant, and Gemini tests | None |
 

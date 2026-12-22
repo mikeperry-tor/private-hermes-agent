@@ -1,0 +1,500 @@
+From b8ed40b36cd61818bbfedcc5a32ca198cb3c5884 Mon Sep 17 00:00:00 2001
+From: Mike Perry <mikeperry-git@untrusted.systems>
+Date: Tue, 22 Dec 2026 22:56:17 +0000
+Subject: [PATCH] feat(voice): add spoken_acks and cap_spoken_replies options
+
+Desktop and WebUI voice conversations previously spoke hardcoded waiting
+acknowledgements ('One moment.', 'Working on it.', 'Checking that now.') and
+periodic progress lines, and always truncated long replies via
+capSpokenReply() with 'The full answer is in the chat.' with no way to disable
+either behavior independently of voice.concise_responses.
+
+Add voice.spoken_acks and voice.cap_spoken_replies boolean options in
+config_defaults_voice.py and web_server_config.py, hydrate them into
+voice-prefs.ts via use-hermes-config.ts, gate ackGate, warmVoiceAcks, live
+progress speech, and capSpokenReply() in both chained and live voice
+conversation hooks, and register both keys in Settings -> Voice -> Conversation
+with translations across all locale overlays.
+
+Upstream submission note: both voice.spoken_acks and voice.cap_spoken_replies
+default to false here for Private Hermes; flip their defaults (and initial
+atom values and tests) to true before upstream submission if upstream wants to
+preserve its prior default behavior.
+
+Verify with scripts/check (25/25, 0 blocking),
+tests/hermes_cli/test_web_server_voice_schema.py and
+tests/hermes_cli/test_tts_provider_config_schema.py (4 passed), tsc --noEmit,
+and the desktop voice, settings, and i18n Vitest suites (29 files, 233 tests).
+---
+ .../composer/hooks/use-voice-conversation.ts   | 18 ++++++++++++++----
+ .../hooks/use-voice-live-conversation.ts       | 13 +++++++++++--
+ .../hooks/voice-conversation-speech.ts         | 10 ++++++++--
+ .../src/app/session/hooks/use-hermes-config.ts |  4 ++++
+ .../src/app/settings/config-subpages.ts        |  2 ++
+ apps/desktop/src/app/settings/constants.ts     |  8 ++++++++
+ apps/desktop/src/i18n/ar_settings.ts           |  4 ++++
+ apps/desktop/src/i18n/de.ts                    |  4 ++++
+ apps/desktop/src/i18n/es.ts                    |  4 ++++
+ apps/desktop/src/i18n/fr.ts                    |  4 ++++
+ apps/desktop/src/i18n/ja.ts                    |  4 ++++
+ apps/desktop/src/i18n/ru.ts                    |  4 ++++
+ apps/desktop/src/i18n/zh-hant_settings.ts      |  4 ++++
+ apps/desktop/src/i18n/zh.ts                    |  4 ++++
+ apps/desktop/src/store/voice-prefs.ts          | 18 ++++++++++++++++++
+ apps/desktop/src/types/hermes.ts               |  2 ++
+ hermes_cli/config_defaults_voice.py            |  6 ++++++
+ hermes_cli/web_server_config.py                |  8 ++++++++
+ 18 files changed, 113 insertions(+), 8 deletions(-)
+
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-conversation.ts
+index 053e86d186..1451de8a70 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-voice-conversation.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-conversation.ts
+@@ -26,7 +26,12 @@ import { createVoiceTurnClock, type VoiceTurnClock } from '@/lib/voice-timing'
+ import { isTtsEcho, MIN_FRAGMENT_LENGTH_FOR_ECHO } from '@/lib/voice-tts-echo'
+ import { notify, notifyError } from '@/store/notifications'
+ import { $voicePlayback } from '@/store/voice-playback'
+-import { $bargeInEnabled, $bargeInThresholdMultiplier, $voiceSilenceMs } from '@/store/voice-prefs'
++import {
++  $bargeInEnabled,
++  $bargeInThresholdMultiplier,
++  $voiceSilenceMs,
++  $voiceSpokenAcksEnabled
++} from '@/store/voice-prefs'
+ import type { VoicePrompts } from '@/store/voice-prompts'
+ 
+ import { useComposerScope } from '../scope'
+@@ -352,6 +357,8 @@ export function useVoiceConversation({
+   // Every cached line: the acknowledgements, the long-tool progress lines and the steer confirm.
+   const ackLines = () => [...Object.values(ackCopy()), ...Object.values(progressCopy()).flat(), voiceCopy.ackSteer]
+ 
++  const ackSilent = () => conversationRef.current?.speaks === false || !$voiceSpokenAcksEnabled.get()
++
+   const { gate: ackGate, $phase: $ackPhase } = useVoiceAcknowledgement({
+     activeTool: () => activeToolLabel?.() ?? null,
+     copy: ackCopy,
+@@ -646,7 +653,7 @@ export function useVoiceConversation({
+           if (live()) {
+             setStatus('thinking')
+             // A call that cannot speak never speaks, not even the ack.
+-            ackGate.arm(conversationRef.current?.speaks === false)
++            ackGate.arm(ackSilent())
+           }
+         } catch (error) {
+           if (!live()) {
+@@ -1033,7 +1040,7 @@ export function useVoiceConversation({
+         if (live()) {
+           setStatus('thinking')
+           // A call that cannot speak never speaks, not even the ack.
+-          ackGate.arm(conversationRef.current?.speaks === false)
++          ackGate.arm(ackSilent())
+         }
+       } catch (error) {
+         if (live()) {
+@@ -1470,7 +1477,10 @@ export function useVoiceConversation({
+     stopPendingRef.current = false
+     listener.probeStreaming(owner)
+     whenCallCannotSpeak(conversationRef)
+-    void warmVoiceAcks([voiceCopy.ackCode, voiceCopy.ackDefault, voiceCopy.ackWeb], ownerRef.current, { fresh: true })
++
++    if ($voiceSpokenAcksEnabled.get()) {
++      void warmVoiceAcks([voiceCopy.ackCode, voiceCopy.ackDefault, voiceCopy.ackWeb], ownerRef.current, { fresh: true })
++    }
+ 
+     pendingStartRef.current = true
+     await startListening()
+diff --git a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+index 387d519ba5..98935f2ffa 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/use-voice-live-conversation.ts
+@@ -20,6 +20,7 @@ import { voiceFinishedNote, voiceProgressNote, type VoiceTurnProgress } from '@/
+ import { capSpokenReply, cutReplyClosing } from '@/lib/voice-reply-length'
+ import { isVoiceStatusQuestion, isVoiceStopCommand, withoutStatusQuestions } from '@/lib/voice-stop-word'
+ import { notify, notifyError } from '@/store/notifications'
++import { $capSpokenRepliesEnabled, $voiceSpokenAcksEnabled } from '@/store/voice-prefs'
+ import type { VoicePrompts } from '@/store/voice-prompts'
+ import type { VoiceSpokenLineSink } from '@/store/voice-spoken-lines'
+ 
+@@ -903,7 +904,13 @@ export function useVoiceLiveConversation({
+ 
+       const note = progressNoteRef.current
+ 
+-      if (!hasReply && !prompt && ledger.empty && progressCadenceRef.current.due(now, floorRef.current.quietFor(now), note)) {
++      if (
++        $voiceSpokenAcksEnabled.get() &&
++        !hasReply &&
++        !prompt &&
++        ledger.empty &&
++        progressCadenceRef.current.due(now, floorRef.current.quietFor(now), note)
++      ) {
+         progressCadenceRef.current.said(now, note)
+         session.progress(delegationId, note)
+       }
+@@ -922,7 +929,9 @@ export function useVoiceLiveConversation({
+       }
+ 
+       // A long answer: its start is spoken, the rest stays in the chat (closed by wrapUp below).
+-      const capped = capSpokenReply(response.text, { streaming: !final })
++      const capped = $capSpokenRepliesEnabled.get()
++        ? capSpokenReply(response.text, { streaming: !final })
++        : { ask: '', cut: false, options: [], remainingItems: 0, text: response.text }
+       const unsaid = ledger.unsaid(
+         replySentences(capped.text, { final: final || capped.cut, sealed: idleSettled || capped.cut })
+       )
+diff --git a/apps/desktop/src/app/chat/composer/hooks/voice-conversation-speech.ts b/apps/desktop/src/app/chat/composer/hooks/voice-conversation-speech.ts
+index 68db73c594..d90a54f192 100644
+--- a/apps/desktop/src/app/chat/composer/hooks/voice-conversation-speech.ts
++++ b/apps/desktop/src/app/chat/composer/hooks/voice-conversation-speech.ts
+@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useEffect, useState } from 'react'
+ 
+ import type { SpeechStreamSession } from '@/lib/voice-playback'
+ import { capSpokenReply, cutReplyClosing } from '@/lib/voice-reply-length'
++import { $capSpokenRepliesEnabled } from '@/store/voice-prefs'
+ 
+ export interface PendingVoiceResponse {
+   id: string
+@@ -139,9 +140,14 @@ export function useSpokenReply({ activeToolLabel, asideRows, busy, pendingReply,
+ 
+   const pendingResponse = useCallback((): null | PendingVoiceResponse => {
+     const reply = held() ? null : pendingReply()
+-    const capped = reply && capSpokenReply(reply.text, { streaming: reply.pending })
+ 
+-    if (!reply || !capped?.cut) {
++    if (!reply || !$capSpokenRepliesEnabled.get()) {
++      return reply
++    }
++
++    const capped = capSpokenReply(reply.text, { streaming: reply.pending })
++
++    if (!capped.cut) {
+       return reply
+     }
+ 
+diff --git a/apps/desktop/src/app/session/hooks/use-hermes-config.ts b/apps/desktop/src/app/session/hooks/use-hermes-config.ts
+index 8741a42b05..48451d07dd 100644
+--- a/apps/desktop/src/app/session/hooks/use-hermes-config.ts
++++ b/apps/desktop/src/app/session/hooks/use-hermes-config.ts
+@@ -29,9 +29,11 @@ import {
+   applyAutoSpeakFromConfig,
+   applyBargeInEnabledFromConfig,
+   applyBargeInThresholdFromConfig,
++  applyCapSpokenRepliesFromConfig,
+   applyThinkingSoundFromConfig,
+   applyVoiceEndpointFromConfig,
+   applyVoiceSilenceMsFromConfig,
++  applyVoiceSpokenAcksFromConfig,
+   applyVoiceStopPhraseFromConfig,
+   rememberVoiceMaxRecordingSeconds
+ } from '@/store/voice-prefs'
+@@ -174,6 +176,8 @@ export function useHermesConfig({ activeSessionIdRef }: HermesConfigOptions) {
+         applyBargeInEnabledFromConfig(config)
+         applyBargeInThresholdFromConfig(config)
+         applyThinkingSoundFromConfig(config)
++        applyVoiceSpokenAcksFromConfig(config)
++        applyCapSpokenRepliesFromConfig(config)
+         applyVoiceSilenceMsFromConfig(config, defaults)
+         applyVoiceEndpointFromConfig(config)
+         noteLiveGrantConfig(JSON.stringify(config.voice ?? {}))
+diff --git a/apps/desktop/src/app/settings/config-subpages.ts b/apps/desktop/src/app/settings/config-subpages.ts
+index 071409b4c5..cc42f75a4a 100644
+--- a/apps/desktop/src/app/settings/config-subpages.ts
++++ b/apps/desktop/src/app/settings/config-subpages.ts
+@@ -77,6 +77,8 @@ const CONFIG_SUBPAGE_DEFINITIONS: Record<string, ConfigSubpageDefinition[]> = {
+         'voice.greeting',
+         'voice.instructions',
+         'voice.concise_responses',
++        'voice.spoken_acks',
++        'voice.cap_spoken_replies',
+         'voice.max_recording_seconds',
+         'voice.client_direct'
+       ],
+diff --git a/apps/desktop/src/app/settings/constants.ts b/apps/desktop/src/app/settings/constants.ts
+index 830da6dd48..1a7416d968 100644
+--- a/apps/desktop/src/app/settings/constants.ts
++++ b/apps/desktop/src/app/settings/constants.ts
+@@ -505,6 +505,8 @@ export const FIELD_LABELS: Record<string, string> = defineFieldCopy({
+     voiceChatMode: 'Call Type',
+     instructions: 'Voice Instructions',
+     conciseResponses: 'Short Spoken Replies',
++    spokenAcks: 'Spoken Acknowledgements',
++    capSpokenReplies: 'Cap Long Spoken Replies',
+     greeting: 'Greet on Connect',
+     gptLive: {
+       voice: 'GPT-Live Voice',
+@@ -725,6 +727,10 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = defineFieldCopy({
+       'How Hermes should talk with you in every voice conversation, in your own words (language, detail, pronunciation). Sent with each spoken turn and added to the persona of every live voice; typed messages never see them.',
+     conciseResponses:
+       'Ask for a few short, speakable sentences (no tables or code blocks) when the reply will be read aloud. Turn off to treat dictation like typed input.',
++    spokenAcks:
++      'Speak short acknowledgements ("One moment.", "Working on it.") and progress updates while a voice turn is waiting on the model or tools.',
++    capSpokenReplies:
++      'Read only the start of long spoken replies (60 words, first list item, or intro before tables/code) and point to the chat for the rest.',
+     gptLive: {
+       voice: 'Voice for GPT-Live mode. Custom voice IDs are accepted.',
+       instructions:
+@@ -872,6 +878,8 @@ export const SECTIONS: DesktopConfigSection[] = [
+       'voice.greeting',
+       'voice.instructions',
+       'voice.concise_responses',
++      'voice.spoken_acks',
++      'voice.cap_spoken_replies',
+       'voice.gpt_live.voice',
+       'voice.gpt_live.instructions',
+       'voice.grok_live.model',
+diff --git a/apps/desktop/src/i18n/ar_settings.ts b/apps/desktop/src/i18n/ar_settings.ts
+index e1eed7a225..4f82d51e69 100644
+--- a/apps/desktop/src/i18n/ar_settings.ts
++++ b/apps/desktop/src/i18n/ar_settings.ts
+@@ -559,6 +559,8 @@ export const arSettings = {
+       'voice.autoTts': 'قراءة الردود صوتياً',
+       'voice.instructions': 'تعليمات الصوت',
+       'voice.conciseResponses': 'ردود منطوقة قصيرة',
++      'voice.spokenAcks': 'إقرارات صوتية',
++      'voice.capSpokenReplies': 'اختصار الردود المنطوقة الطويلة',
+       'voice.greeting': 'الترحيب عند الاتصال',
+       'voice.grokLive.model': 'نموذج Grok Voice',
+       'voice.grokLive.voice': 'صوت Grok Voice',
+@@ -668,6 +670,8 @@ export const arSettings = {
+       'voice.autoTts': 'ينطق ردود المساعد تلقائياً.',
+       'voice.instructions': 'كيف يتحدث Hermes معك في كل محادثة صوتية، بكلماتك أنت (اللغة، مستوى التفصيل، النطق). تُرسل مع كل دور منطوق وتُضاف إلى شخصية GPT-Live؛ لا تراها الرسائل المكتوبة.',
+       'voice.conciseResponses': 'يطلب بضع جمل قصيرة سهلة النطق (بلا جداول أو كتل شيفرة) عندما تُقرأ الإجابة بصوت عالٍ. أوقفه لمعاملة الإملاء الصوتي كإدخال مكتوب.',
++      'voice.spokenAcks': 'ينطق إقرارات قصيرة وتحديثات للتقدّم أثناء انتظار الدور الصوتي للنموذج أو الأدوات.',
++      'voice.capSpokenReplies': 'يقرأ بداية الردود المنطوقة الطويلة فقط ويشير إلى المحادثة لبقية الإجابة.',
+       'voice.greeting': 'يقول الصوت المباشر تحية قصيرة («مرحبًا، كيف أساعدك؟») فور اتصال المكالمة.',
+       'voice.grokLive.model': 'نموذج الصوت الفوري من xAI المستخدم في المحادثة الصوتية المباشرة.',
+       'voice.grokLive.voice': 'الصوت المستخدم لوضع Grok Voice.',
+diff --git a/apps/desktop/src/i18n/de.ts b/apps/desktop/src/i18n/de.ts
+index 08f9fefac0..3dec19752b 100644
+--- a/apps/desktop/src/i18n/de.ts
++++ b/apps/desktop/src/i18n/de.ts
+@@ -1341,6 +1341,8 @@ export const deOverrides = {
+       voice: {
+         instructions: 'Sprachanweisungen',
+         conciseResponses: 'Kurze gesprochene Antworten',
++        spokenAcks: 'Gesprochene Rückmeldungen',
++        capSpokenReplies: 'Lange gesprochene Antworten kürzen',
+         maxRecordingSeconds: 'Maximale Aufnahmelänge',
+         autoTts: 'Antworten vorlesen',
+         voiceChatMode: 'Anrufart',
+@@ -1545,6 +1547,8 @@ export const deOverrides = {
+       voice: {
+         instructions: 'Wie Hermes in jedem Sprachgespräch mit Ihnen reden soll, in Ihren eigenen Worten (Sprache, Detailgrad, Aussprache). Wird mit jedem gesprochenen Zug gesendet und der GPT-Live-Persona hinzugefügt; getippte Nachrichten sehen sie nie.',
+         conciseResponses: 'Bittet um wenige kurze, sprechbare Sätze (keine Tabellen oder Codeblöcke), wenn die Antwort vorgelesen wird. Ausschalten, um Diktat wie getippte Eingabe zu behandeln.',
++        spokenAcks: 'Spricht kurze Bestätigungen („Einen Moment.“, „Ich bin dran.“) und Fortschrittsmeldungen, während ein Sprachzug auf das Modell oder Werkzeuge wartet.',
++        capSpokenReplies: 'Liest nur den Anfang langer gesprochener Antworten vor und verweist für den Rest auf den Chat.',
+         autoTts: 'Assistentenantworten automatisch vorlesen.',
+         voiceChatMode:
+           'chained: Sprache zu Text → Hermes → Text zu Sprache mit den Anbietern unten. gpt-live: Ein Vollduplex-Sprachmodell von OpenAI (gpt-live-1.1) hört zu und spricht und übergibt jede echte Anfrage an Hermes – das von Ihnen gewählte Modell antwortet mit allen Tools. Läuft über deine ChatGPT-Anmeldung oder einen OpenAI-API-Schlüssel (die Sprachschicht kostet dann 0,05 $ pro Minute); die Konten unten legen fest, was genutzt wird. Unter Auto läuft gpt-live zuerst über die Anmeldung, dann über den Schlüssel und zuletzt über dein Nous-Guthaben (Nous-Konto mit bezahltem Zugang, sekundengenau abgerechnet), auch wenn die anderen den Anruf nicht übernehmen können.',
+diff --git a/apps/desktop/src/i18n/es.ts b/apps/desktop/src/i18n/es.ts
+index 26b332fe60..108a50e169 100644
+--- a/apps/desktop/src/i18n/es.ts
++++ b/apps/desktop/src/i18n/es.ts
+@@ -1343,6 +1343,8 @@ export const esOverrides = {
+       voice: {
+         instructions: 'Instrucciones de voz',
+         conciseResponses: 'Respuestas habladas breves',
++        spokenAcks: 'Confirmaciones habladas',
++        capSpokenReplies: 'Acortar respuestas habladas largas',
+         maxRecordingSeconds: 'Duración máxima de grabación',
+         autoTts: 'Leer respuestas en voz alta',
+         voiceChatMode: 'Tipo de llamada',
+@@ -1549,6 +1551,8 @@ export const esOverrides = {
+       voice: {
+         instructions: 'Cómo debe hablarte Hermes en cada conversación de voz, con tus propias palabras (idioma, nivel de detalle, pronunciación). Se envían con cada turno hablado y se añaden a la personalidad de GPT-Live; los mensajes escritos nunca las ven.',
+         conciseResponses: 'Pide unas pocas frases breves y fáciles de decir (sin tablas ni bloques de código) cuando la respuesta se va a leer en voz alta. Desactívalo para tratar el dictado como texto escrito.',
++        spokenAcks: 'Dice confirmaciones breves («Un momento.», «Estoy en ello.») y avisos de progreso mientras un turno de voz espera al modelo o a las herramientas.',
++        capSpokenReplies: 'Lee solo el principio de las respuestas habladas largas y remite al chat para ver el resto.',
+         autoTts: 'Lee automáticamente en voz alta las respuestas del asistente.',
+         voiceChatMode:
+           'chained: voz a texto → Hermes → texto a voz con los proveedores de abajo. gpt-live: un modelo de voz full-duplex de OpenAI (gpt-live-1.1) escucha y habla, y pasa cada solicitud real a Hermes; el modelo que hayas seleccionado responde con todas las herramientas. Usa tu sesión de ChatGPT o una clave API de OpenAI (con la clave, la capa de voz cuesta 0,05 US$ por minuto); las cuentas de abajo eligen cuál. En Auto, gpt-live usa primero la sesión, luego la clave y por último tus créditos de Nous (cuenta de Nous con acceso de pago, se cobra por segundo), también cuando las otras no pueden atender la llamada.',
+diff --git a/apps/desktop/src/i18n/fr.ts b/apps/desktop/src/i18n/fr.ts
+index 8edddc0131..15a66a7eb9 100644
+--- a/apps/desktop/src/i18n/fr.ts
++++ b/apps/desktop/src/i18n/fr.ts
+@@ -1347,6 +1347,8 @@ export const frOverrides = {
+       voice: {
+         instructions: 'Instructions vocales',
+         conciseResponses: 'Réponses parlées courtes',
++        spokenAcks: 'Confirmations vocales',
++        capSpokenReplies: 'Limiter les longues réponses parlées',
+         maxRecordingSeconds: "Durée maximale d'enregistrement",
+         autoTts: 'Lire les réponses à haute voix',
+         voiceChatMode: 'Type d’appel',
+@@ -1552,6 +1554,8 @@ export const frOverrides = {
+       voice: {
+         instructions: 'Comment Hermes doit vous parler dans chaque conversation vocale, avec vos propres mots (langue, niveau de détail, prononciation). Envoyées avec chaque tour parlé et ajoutées à la personnalité GPT-Live ; les messages tapés ne les voient jamais.',
+         conciseResponses: 'Demande quelques phrases courtes et faciles à dire (sans tableaux ni blocs de code) quand la réponse sera lue à voix haute. Désactivez pour traiter la dictée comme une saisie au clavier.',
++        spokenAcks: 'Prononce de courtes confirmations (« Un instant. », « Je m’en occupe. ») et des points d’avancement pendant qu’un tour vocal attend le modèle ou les outils.',
++        capSpokenReplies: 'Ne lit que le début des longues réponses parlées et renvoie au chat pour la suite.',
+         autoTts: "Lit automatiquement les réponses de l'assistant à voix haute.",
+         voiceChatMode:
+           'chained : reconnaissance vocale → Hermes → synthèse vocale avec les fournisseurs ci-dessous. gpt-live : un modèle vocal OpenAI full-duplex (gpt-live-1.1) écoute et parle, et confie chaque vraie demande à Hermes — le modèle que vous avez sélectionné répond avec l’ensemble des outils. Fonctionne avec votre connexion ChatGPT ou une clé API OpenAI (avec la clé, la couche vocale est facturée 0,05 $ par minute) ; les comptes ci-dessous choisissent lequel. En mode Auto, gpt-live utilise d’abord la connexion, puis la clé, et en dernier vos crédits Nous (compte Nous avec accès payant, facturés à la seconde), y compris quand les autres ne peuvent pas prendre l’appel.',
+diff --git a/apps/desktop/src/i18n/ja.ts b/apps/desktop/src/i18n/ja.ts
+index a467e1a49a..8eb77a4c22 100644
+--- a/apps/desktop/src/i18n/ja.ts
++++ b/apps/desktop/src/i18n/ja.ts
+@@ -874,6 +874,8 @@ export const jaOverrides = {
+       voice: {
+         instructions: '音声の指示',
+         conciseResponses: '短い音声応答',
++        spokenAcks: '音声による相づちと経過報告',
++        capSpokenReplies: '長い音声応答を途中で区切る',
+         maxRecordingSeconds: '最大録音時間',
+         autoTts: '応答を読み上げる',
+         greeting: '接続時にあいさつ',
+@@ -1073,6 +1075,8 @@ export const jaOverrides = {
+       voice: {
+         instructions: 'すべての音声会話で Hermes にどう話してほしいかを自分の言葉で書きます（言語、詳しさ、読み方）。音声のターンごとに送られ、GPT-Live のペルソナにも追加されます。入力したメッセージには付きません。',
+         conciseResponses: '応答が読み上げられるとき、短く話しやすい文（表やコードブロックなし）で答えるよう求めます。オフにすると音声入力をキーボード入力と同じに扱います。',
++        spokenAcks: '音声ターンでモデルやツールの処理待ち中に、短い応答（「少々お待ちください。」など）や経過を声で伝えます。',
++        capSpokenReplies: '長い音声応答は冒頭だけを読み上げ、残りはチャットにあると案内します。',
+         autoTts: 'アシスタントの応答を自動で読み上げます。',
+         greeting: '通話がつながるとすぐ、ライブ音声が短くあいさつします（「何をしましょうか？」）。',
+         grokLive: {
+diff --git a/apps/desktop/src/i18n/ru.ts b/apps/desktop/src/i18n/ru.ts
+index 8f4ecea466..9732bafb93 100644
+--- a/apps/desktop/src/i18n/ru.ts
++++ b/apps/desktop/src/i18n/ru.ts
+@@ -819,6 +819,8 @@ export const ruOverrides = {
+       voice: {
+         instructions: 'Голосовые инструкции',
+         conciseResponses: 'Короткие устные ответы',
++        spokenAcks: 'Голосовые подтверждения',
++        capSpokenReplies: 'Сокращать длинные устные ответы',
+         maxRecordingSeconds: 'Макс. длительность записи',
+         autoTts: 'Зачитывать ответы вслух',
+         greeting: 'Приветствовать при подключении',
+@@ -1020,6 +1022,8 @@ export const ruOverrides = {
+       voice: {
+         instructions: 'Как Hermes должен говорить с вами в каждом голосовом разговоре, вашими словами (язык, подробность, произношение). Отправляются с каждой голосовой репликой и добавляются к персоне GPT-Live; набранные сообщения их не видят.',
+         conciseResponses: 'Просит отвечать несколькими короткими фразами, удобными для озвучивания (без таблиц и блоков кода), когда ответ будет прочитан вслух. Выключите, чтобы диктовка обрабатывалась как набранный текст.',
++        spokenAcks: 'Произносит короткие подтверждения («Секунду.», «Уже работаю.») и обновления прогресса, пока голосовой запрос ждёт модель или инструменты.',
++        capSpokenReplies: 'Зачитывает только начало длинных устных ответов и направляет за остальным в чат.',
+         autoTts: 'Автоматически зачитывать ответы ассистента.',
+         greeting: 'Живой голос коротко здоровается («Привет, чем помочь?»), как только звонок подключён.',
+         grokLive: {
+diff --git a/apps/desktop/src/i18n/zh-hant_settings.ts b/apps/desktop/src/i18n/zh-hant_settings.ts
+index 18ba413a35..e2d742754c 100644
+--- a/apps/desktop/src/i18n/zh-hant_settings.ts
++++ b/apps/desktop/src/i18n/zh-hant_settings.ts
+@@ -566,6 +566,8 @@ export const zhHantSettings = {
+       voice: {
+         instructions: '語音指令',
+         conciseResponses: '簡短口語回覆',
++        spokenAcks: '語音應答與進度播報',
++        capSpokenReplies: '截斷較長的口語回覆',
+         maxRecordingSeconds: '最長錄音時間',
+         autoTts: '朗讀回覆',
+         voiceChatMode: '語音聊天模式',
+@@ -768,6 +770,8 @@ export const zhHantSettings = {
+       voice: {
+         instructions: '用你自己的話說明 Hermes 在每次語音對話中應如何與你交談（語言、詳略、讀音）。隨每個語音輪次傳送，並附加到 GPT-Live 人設中；輸入的訊息不會帶上。',
+         conciseResponses: '回覆會被朗讀時，要求用幾句簡短、適合口語的話作答（不用表格或程式碼區塊）。關閉後口述視同輸入。',
++        spokenAcks: '在語音輪次等待模型或工具時，播報簡短應答（「請稍等。」、「正在處理。」）和進度提示。',
++        capSpokenReplies: '只朗讀較長語音回覆的開頭部分，並提示在聊天中查看完整回答。',
+         autoTts: '自動朗讀助手回覆。',
+         voiceChatMode:
+           'chained：語音轉文字 → Hermes → 文字轉語音，使用下方的提供方。gpt-live：由全雙工 OpenAI 語音模型（gpt-live-1.1）負責聆聽與說話，並將每個實際請求交給 Hermes——由你選擇的任意模型使用完整工具集作答。可使用 ChatGPT 登入或 OpenAI API 金鑰（使用金鑰時語音層每分鐘收費 $0.05）；由下方的帳戶設定決定使用哪一個。 Auto 下 gpt-live 先使用登入，再使用金鑰，最後使用 Nous 額度（有付費權限的 Nous 帳戶，按秒計費），其他方式無法接通時也會改用它。',
+diff --git a/apps/desktop/src/i18n/zh.ts b/apps/desktop/src/i18n/zh.ts
+index df7e3b2736..83d68571ca 100644
+--- a/apps/desktop/src/i18n/zh.ts
++++ b/apps/desktop/src/i18n/zh.ts
+@@ -1065,6 +1065,8 @@ export const zhOverrides = {
+       voice: {
+         instructions: '语音指令',
+         conciseResponses: '简短口语回复',
++        spokenAcks: '语音应答与进度播报',
++        capSpokenReplies: '截断较长的口语回复',
+         maxRecordingSeconds: '最长录音时长',
+         autoTts: '朗读回复',
+         voiceChatMode: '语音聊天模式',
+@@ -1267,6 +1269,8 @@ export const zhOverrides = {
+       voice: {
+         instructions: '用你自己的话说明 Hermes 在每次语音对话中应如何与你交谈（语言、详略、读音）。随每个语音轮次发送，并追加到 GPT-Live 人设中；键入的消息不会带上。',
+         conciseResponses: '回复会被朗读时，要求用几句简短、适合口语的话作答（不用表格或代码块）。关闭后口述按键入处理。',
++        spokenAcks: '在语音轮次等待模型或工具时，播报简短应答（“请稍等。”、“正在处理。”）和进度提示。',
++        capSpokenReplies: '只朗读较长语音回复的开头部分，并提示在聊天中查看完整回答。',
+         autoTts: '自动朗读助手回复。',
+         voiceChatMode:
+           'chained：语音转文字 → Hermes → 文字转语音，使用下方的提供商。gpt-live：一个全双工的 OpenAI 语音模型（gpt-live-1.1）负责听和说，并把每个实际请求交给 Hermes——由你选择的任意模型带着完整工具集作答。可使用 ChatGPT 登录或 OpenAI API 密钥（使用密钥时语音层按每分钟 $0.05 计费）；由下方的账户设置决定使用哪一个。 Auto 下 gpt-live 先使用登录，再使用密钥，最后使用 Nous 额度（有付费权限的 Nous 账户，按秒计费），其他方式无法接通时也会改用它。',
+diff --git a/apps/desktop/src/store/voice-prefs.ts b/apps/desktop/src/store/voice-prefs.ts
+index 35d32b95a6..3579c21d41 100644
+--- a/apps/desktop/src/store/voice-prefs.ts
++++ b/apps/desktop/src/store/voice-prefs.ts
+@@ -236,6 +236,24 @@ export function applyThinkingSoundFromConfig(
+   $thinkingSoundEnabled.set(config?.voice?.thinking_sound !== false)
+ }
+ 
++// `voice.spoken_acks` — spoken acknowledgements ("One moment.", "Working on it.")
++// and periodic progress updates while a voice turn waits on the model or tools.
++export const $voiceSpokenAcksEnabled = atom<boolean>(false)
++
++/** Seed the spoken-acknowledgement gate from a loaded config payload. */
++export function applyVoiceSpokenAcksFromConfig(config: ConfigPayload) {
++  $voiceSpokenAcksEnabled.set(voiceValue(config, 'spoken_acks') === true)
++}
++
++// `voice.cap_spoken_replies` — cap long spoken replies (60 words, first list
++// item, or intro before tables/code) and append "The full answer is in the chat."
++export const $capSpokenRepliesEnabled = atom<boolean>(false)
++
++/** Seed the spoken-reply-cap gate from a loaded config payload. */
++export function applyCapSpokenRepliesFromConfig(config: ConfigPayload) {
++  $capSpokenRepliesEnabled.set(voiceValue(config, 'cap_spoken_replies') === true)
++}
++
+ /** Persist even an unchanged value, so migrating false is also one-time. */
+ export async function setAutoSpeakReplies(enabled: boolean): Promise<void> {
+   storeAutoSpeak(enabled, false)
+diff --git a/apps/desktop/src/types/hermes.ts b/apps/desktop/src/types/hermes.ts
+index eeccfd61c7..a416acd63b 100644
+--- a/apps/desktop/src/types/hermes.ts
++++ b/apps/desktop/src/types/hermes.ts
+@@ -606,6 +606,8 @@ export interface HermesConfig {
+     barge_in?: unknown
+     barge_in_threshold_multiplier?: unknown
+     silence_duration?: unknown
++    spoken_acks?: unknown
++    cap_spoken_replies?: unknown
+   }
+ }
+ 
+diff --git a/hermes_cli/config_defaults_voice.py b/hermes_cli/config_defaults_voice.py
+index 320be83461..f6b9dbf142 100644
+--- a/hermes_cli/config_defaults_voice.py
++++ b/hermes_cli/config_defaults_voice.py
+@@ -97,6 +97,12 @@ VOICE_DEFAULTS = {
+     "client_direct": True,
+     # Brief, speakable reply guidance on spoken voice turns (agent/voice_turn_route.py).
+     "concise_responses": True,
++    # Speak short acknowledgements ("One moment.", "Working on it.") and progress updates while a
++    # Desktop/WebUI voice turn is waiting on the model or tools.
++    "spoken_acks": False,
++    # Cap long spoken replies in Desktop/WebUI voice conversations (60 words, first list item, or
++    # intro before tables/code) and append "The full answer is in the chat."
++    "cap_spoken_replies": False,
+     # Your own words for every voice conversation (language, tone, pace): added to each spoken turn
+     # (chained mode) and to the GPT-Live persona. Typed turns never see them.
+     "instructions": "",
+diff --git a/hermes_cli/web_server_config.py b/hermes_cli/web_server_config.py
+index 7050cae6fb..45a37700de 100644
+--- a/hermes_cli/web_server_config.py
++++ b/hermes_cli/web_server_config.py
+@@ -147,6 +147,14 @@ _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
+         "type": "boolean",
+         "description": "The live voice greets you when a call connects",
+     },
++    "voice.spoken_acks": {
++        "type": "boolean",
++        "description": "Speak short acknowledgements and progress updates while a voice turn is working",
++    },
++    "voice.cap_spoken_replies": {
++        "type": "boolean",
++        "description": "Shorten long spoken replies and point to the chat for the rest",
++    },
+     "voice.gpt_live.auth": _select(
+         "GPT-Live runs on: auto (ChatGPT sign-in first, then the OpenAI API key), subscription, or api_key",
+         *AUTH_MODES),
+-- 
+2.54.0 (Apple Git-157)
+
