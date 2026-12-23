@@ -1,0 +1,412 @@
+From f864d41dc117964cfc3315593ba5d06e859c7c5f Mon Sep 17 00:00:00 2001
+From: Mike Perry <mikeperry-git@untrusted.systems>
+Date: Wed, 23 Dec 2026 01:13:47 +0000
+Subject: [PATCH] fix(voice): preserve fenced code blocks across speech chunk
+ splits
+
+Speech chunkers previously split raw Markdown on sentence boundaries, clause
+boundaries, and blank lines before stripping fenced code blocks. When a
+fenced code block spanned multiple chunks (for example, containing a period
+or blank line), per-chunk sanitization dropped the first half of the block,
+read the remaining code aloud, and treated the closing fence as an opening
+fence that swallowed subsequent prose. In sanitizeTextForSpeech(), flattening
+blank lines before stripping fenced code blocks also left a stray leading ". "
+when a blank line followed a closing fence.
+
+Use CommonMark line-anchored fence matching (3+ backticks or tildes, matching
+markdown-preprocess.ts) across SentenceChunker (speech/synthesis/streaming.py),
+strip_markdown_for_tts (speech/synthesis/text_normalize.py), cutSentences,
+cutSpeechChunks, and sanitizeTextForSpeech (apps/desktop/src/lib/speech-text.ts),
+and replySentences (apps/desktop/src/lib/voice-live-reply.ts). Hold idle
+flushes in hermes_cli/web_routers/audio.py and speech/synthesis/speaker.py
+while a think tag, open fence, or partial opening fence is buffered via
+SentenceChunker.has_open_block(), drop unterminated trailing fences on flush,
+avoid letting stripped code inflate minimum chunk lengths, and strip fenced
+code blocks before line-break normalization in sanitizeTextForSpeech().
+
+Verify with scripts/check (25/25, 0 blocking),
+tests/speech/test_sentence_chunker.py, test_tts_prepare_spoken.py, and
+test_voice_cli_integration.py (8 passed), Desktop tsc --noEmit, and
+speech-text.test.ts, speech-text.identifier-corpus.test.ts,
+voice-live-reply.test.ts, and voice-playback*.test.ts (7 files, 73 tests).
+---
+ apps/desktop/src/lib/speech-text.ts      | 106 ++++++++++++++++++++---
+ apps/desktop/src/lib/voice-live-reply.ts |   6 +-
+ hermes_cli/web_routers/audio.py          |   2 +-
+ speech/synthesis/speaker.py              |   2 +-
+ speech/synthesis/streaming.py            |  38 ++++++--
+ speech/synthesis/text_normalize.py       |  56 +++++++++++-
+ 6 files changed, 180 insertions(+), 30 deletions(-)
+
+diff --git a/apps/desktop/src/lib/speech-text.ts b/apps/desktop/src/lib/speech-text.ts
+index d3ba0a4c5d..4b23865ab4 100644
+--- a/apps/desktop/src/lib/speech-text.ts
++++ b/apps/desktop/src/lib/speech-text.ts
+@@ -1,7 +1,71 @@
+ const EMOJI_RE = /(?:[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]|[\u{FE0F}\u{200D}]|[\u{E0020}-\u{E007F}])+/gu
+ 
+-const FENCED_CODE_RE = /```[\s\S]*?(?:```|$)/g
+-const INLINE_CODE_RE = /`([^`]+)`/g
++const FENCE_OPEN_LINE_RE = /^([ \t]*(?:>[ \t]*)*(?:(?:[-+*]|\d+[.)])[ \t]+)?[ \t]*)(`{3,}|~{3,})([^\n]*)$/
++const FENCE_CLOSE_LINE_RE = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})[ \t]*\r?$/
++const INLINE_CODE_RE = /(`+)([^`]+?)\1/g
++
++/** `[start, end)` spans of CommonMark fenced code blocks (3+ `` ` `` or `~` at line start; an unclosed fence spans to end-of-text). */
++function fencedCodeRanges(text: string): [number, number][] {
++  const ranges: [number, number][] = []
++  let fence: null | { char: string; len: number; start: number } = null
++
++  for (let lineStart = 0; ;) {
++    const newline = text.indexOf('\n', lineStart)
++    const lineEnd = newline === -1 ? text.length : newline
++    const line = text.slice(lineStart, lineEnd)
++
++    if (!fence) {
++      const open = line.match(FENCE_OPEN_LINE_RE)
++
++      // A backtick fence cannot have another backtick in its info string (that's inline code).
++      if (open && !(open[2][0] === '`' && open[3].includes('`'))) {
++        fence = { char: open[2][0], len: open[2].length, start: lineStart + open[1].length }
++      }
++    } else {
++      const close = line.match(FENCE_CLOSE_LINE_RE)
++
++      if (close && close[1][0] === fence.char && close[1].length >= fence.len) {
++        ranges.push([fence.start, lineEnd])
++        fence = null
++      }
++    }
++
++    if (newline === -1) {
++      break
++    }
++
++    lineStart = newline + 1
++  }
++
++  if (fence) {
++    ranges.push([fence.start, text.length])
++  }
++
++  return ranges
++}
++
++function inFencedCode(ranges: readonly [number, number][], index: number): boolean {
++  return ranges.some(([start, end]) => index >= start && index < end)
++}
++
++/** Remove CommonMark fenced code blocks (closed or unclosed trailing) before paragraph/sentence splitting. */
++export function stripFencedCodeBlocks(text: string, replacement = ''): string {
++  const ranges = fencedCodeRanges(text)
++
++  if (ranges.length === 0) {
++    return text
++  }
++
++  let out = ''
++  let cursor = 0
++
++  for (const [start, end] of ranges) {
++    out += text.slice(cursor, start) + replacement
++    cursor = end
++  }
++
++  return out + text.slice(cursor)
++}
+ const MARKDOWN_LINK_RE = /\[([^\]]+)\]\(([^)]+)\)/g
+ const PARAGRAPH_BREAK_RE = /[ \t]*\n{2,}[ \t]*/g
+ const PUNCTUATED_PARAGRAPH_BREAK_RE = /([.!?])([*_~`>"'’”)}\]]*)[ \t]*\n{2,}[ \t]*/g
+@@ -265,6 +329,7 @@ export function cutSentences(
+   // tts.streaming.min_len when the backend sends it (a 5–7 char CJK opener is a
+   // whole clause); the historical 24 for older backends without the key.
+   const minChars = minSentenceChars ?? MIN_SENTENCE_CHARS
++  const fences = fencedCodeRanges(buffer)
+   const sentences: string[] = []
+   let rest = buffer
+   let start = 0
+@@ -274,14 +339,17 @@ export function cutSentences(
+   let match = SENTENCE_CUT_RE.exec(buffer)
+ 
+   while (match) {
+-    const end = match.index + match[0].length
+-    const candidate = buffer.slice(start, end).trim()
+-
+-    // Too-short fragments ("e.g. ", "1. ") stay buffered so we don't fire a
+-    // provider call per abbreviation — unless a later boundary extends them.
+-    if (candidate.length >= minChars) {
+-      sentences.push(candidate)
+-      start = end
++    if (!inFencedCode(fences, match.index)) {
++      const end = match.index + match[0].length
++      const candidate = buffer.slice(start, end).trim()
++
++      // Too-short fragments ("e.g. ", "1. ") stay buffered so we don't fire a
++      // provider call per abbreviation — unless a later boundary extends them.
++      // Measure prose outside any preceding fenced block so stripped code does not inflate the floor.
++      if (stripFencedCodeBlocks(candidate).trim().length >= minChars) {
++        sentences.push(candidate)
++        start = end
++      }
+     }
+ 
+     match = SENTENCE_CUT_RE.exec(buffer)
+@@ -325,13 +393,20 @@ export function cutSpeechChunks(
+     return cut
+   }
+ 
++  const fences = fencedCodeRanges(buffer)
++
+   CLAUSE_CUT_RE.lastIndex = 0
+ 
+   for (let match = CLAUSE_CUT_RE.exec(buffer); match; match = CLAUSE_CUT_RE.exec(buffer)) {
++    if (inFencedCode(fences, match.index)) {
++      continue
++    }
++
+     const end = match.index + match[0].length
+     const clause = buffer.slice(0, end).trim()
++    const spokenClause = stripFencedCodeBlocks(clause).trim()
+ 
+-    if (clause.length >= FIRST_CLAUSE_MIN_CHARS && clause.split(/\s+/).length >= FIRST_CLAUSE_MIN_WORDS) {
++    if (spokenClause.length >= FIRST_CLAUSE_MIN_CHARS && spokenClause.split(/\s+/).length >= FIRST_CLAUSE_MIN_WORDS) {
+       const rest = cutSentences(buffer.slice(end), flush, minSentenceChars)
+ 
+       return { sentences: [clause, ...rest.sentences], rest: rest.rest }
+@@ -382,6 +457,10 @@ export function sanitizeTextForSpeech(text: string): string {
+   // and the voice hangs on it. Closing early turns it into "the regex list.".
+   const pre = withoutTables.replace(LINE_FINAL_COLON_RE, '.')
+ 
++  // Strip fenced code blocks BEFORE flattening line breaks so a blank line
++  // right after a closing fence does not become a stray leading ". ".
++  const withoutFences = stripFencedCodeBlocks(pre).trim()
++
+   // Unspeakable tokens are silence, never a placeholder word: an English
+   // "code block omitted" / "link" is wrong for every non-English voice.
+   // Identifier-dense tokens (filenames, hashes, model IDs, paths — #119207)
+@@ -389,11 +468,10 @@ export function sanitizeTextForSpeech(text: string): string {
+   // are not double-processed, and AFTER URLs/MEDIA: tokens, which own
+   // themselves.
+   const withoutIdentifiers = pruneIdentifierTokens(
+-    normalizeLineBreaks(pre)
+-      .replace(FENCED_CODE_RE, '')
++    normalizeLineBreaks(withoutFences)
+       .replace(THINKING_PREFIX_RE, ' ')
+       .replace(MARKDOWN_LINK_RE, '$1')
+-      .replace(INLINE_CODE_RE, '$1')
++      .replace(INLINE_CODE_RE, '$2')
+       .replace(URL_RE, '')
+       .replace(MEDIA_PATH_RE, '')
+       .replace(EMOJI_RE, ' ')
+diff --git a/apps/desktop/src/lib/voice-live-reply.ts b/apps/desktop/src/lib/voice-live-reply.ts
+index 2ca562f09e..5ab98df8be 100644
+--- a/apps/desktop/src/lib/voice-live-reply.ts
++++ b/apps/desktop/src/lib/voice-live-reply.ts
+@@ -1,4 +1,4 @@
+-import { sanitizeTextForSpeech } from './speech-text'
++import { sanitizeTextForSpeech, stripFencedCodeBlocks } from './speech-text'
+ import { SENTENCE_END_CHARS } from './voice-reply-length'
+ 
+ /**
+@@ -24,7 +24,9 @@ export interface ReplyState {
+  *  Only the trailing paragraph may still be streaming: its last sentence waits for the turn to stop
+  *  and for its end, and an unpunctuated ending is spoken once the turn is sealed. */
+ export function replySentences(text: string, { final, sealed }: ReplyState): string[] {
+-  const paragraphs = text.split(/\n{2,}/)
++  // Remove fenced code blocks before paragraph splitting so blank lines inside a
++  // fence never split the block into spoken code plus a swallowed prose tail.
++  const paragraphs = stripFencedCodeBlocks(text, '\n\n').split(/\n{2,}/)
+   const last = paragraphs.length - 1
+ 
+   return paragraphs.flatMap((paragraph, index) => {
+diff --git a/hermes_cli/web_routers/audio.py b/hermes_cli/web_routers/audio.py
+index c39d68be3e..842f5cebef 100644
+--- a/hermes_cli/web_routers/audio.py
++++ b/hermes_cli/web_routers/audio.py
+@@ -787,7 +787,7 @@ async def speak_stream_ws(ws: WebSocket) -> None:
+                 except queue.Empty:
+                     idle_polls += 1
+                     buffered = chunker.buf.strip()
+-                    if not buffered or ("<think" in chunker.buf and "</think>" not in chunker.buf):
++                    if not buffered or chunker.has_open_block():
+                         continue
+                     if buffered.endswith((".", "!", "?", "…", ":")) or idle_polls >= idle_polls_before_force_flush:
+                         yield from chunker.flush()
+diff --git a/speech/synthesis/speaker.py b/speech/synthesis/speaker.py
+index 771fd9a39a..d719654a9a 100644
+--- a/speech/synthesis/speaker.py
++++ b/speech/synthesis/speaker.py
+@@ -431,7 +431,7 @@ def stream_tts_to_speaker(
+                 delta = text_queue.get(timeout=0.5)
+             except queue.Empty:
+                 delta = ""  # idle producer: flush a long buffer instead of sitting on it
+-                sentences = chunker.flush() if len(chunker.buf) > 100 else ()
++                sentences = chunker.flush() if len(chunker.buf) > 100 and not chunker.has_open_block() else ()
+             else:
+                 sentences = chunker.flush() if delta is None else chunker.feed(delta)
+             for sentence in sentences:
+diff --git a/speech/synthesis/streaming.py b/speech/synthesis/streaming.py
+index 840bd16a7a..87d36d1352 100644
+--- a/speech/synthesis/streaming.py
++++ b/speech/synthesis/streaming.py
+@@ -72,6 +72,12 @@ def take_speech_interrupted() -> bool:
+ SENTENCE_BOUNDARY_RE = re.compile(r"(?<=[.!?])(?:\s|\n)|(?:\n\n)")
+ # Reasoning tags come from the one canonical list (agent.think_scrubber), matched case-insensitively,
+ # so feed() and flush() strip/cut exactly the tags every other reasoning-hiding surface does.
++from speech.synthesis.text_normalize import (
++    _FENCE_PARTIAL_OPEN_RE,
++    fenced_code_ranges,
++    strip_fenced_code_blocks,
++)
++
+ _THINK_NAMES = "|".join(re.escape(name) for name in THINK_TAG_NAMES)
+ _THINK_BLOCK_RE = re.compile(rf"<({_THINK_NAMES})[\s>].*?</\1>", flags=re.DOTALL | re.IGNORECASE)
+ _THINK_OPEN_RE = re.compile(rf"<(?:{_THINK_NAMES})(?=[\s>]|$)", flags=re.IGNORECASE)
+@@ -80,7 +86,8 @@ _THINK_OPEN_RE = re.compile(rf"<(?:{_THINK_NAMES})(?=[\s>]|$)", flags=re.IGNOREC
+ class SentenceChunker:
+     """Incremental sentence cutter for LLM token deltas, shared by the speaker pipeline and the
+     speak-stream WebSocket so every surface cuts speech identically. Strips ``<think>`` blocks (even
+-    split across deltas) and merges fragments shorter than *min_len* into the following sentence."""
++    split across deltas), keeps CommonMark fenced code blocks intact across splits, and merges
++    fragments shorter than *min_len* into the following sentence."""
+ 
+     def __init__(self, min_len: int = 20):
+         self.min_len = min_len
+@@ -96,21 +103,33 @@ class SentenceChunker:
+         except (AttributeError, TypeError, ValueError):  # non-mapping / non-numeric → default
+             return cls()
+ 
++    def has_open_block(self) -> bool:
++        """True while the buffer holds an unclosed ``<think>`` tag, open code fence, or partial opening fence."""
++        if _THINK_OPEN_RE.search(self.buf):
++            return True
++        _, open_fence = fenced_code_ranges(self.buf)
++        return open_fence is not None or bool(_FENCE_PARTIAL_OPEN_RE.search(self.buf))
++
+     def feed(self, delta: str) -> list[str]:
+         """Absorb *delta*; return every complete sentence now ready to speak."""
+         self.buf = _THINK_BLOCK_RE.sub("", self.buf + delta)
+         if _THINK_OPEN_RE.search(self.buf):
+             return []  # open think tag — the closing tag may arrive next delta
++        fences, _ = fenced_code_ranges(self.buf)
+         out: list[str] = []
+-        start = 0  # skip boundaries that would leave the head too short
+-        while m := SENTENCE_BOUNDARY_RE.search(self.buf, start):
+-            head = self.buf[: m.end()]
+-            if len(head.strip()) < self.min_len:
+-                start = m.end()
++        start = 0
++        cursor = 0  # skip boundaries inside code fences or that leave the head too short
++        while m := SENTENCE_BOUNDARY_RE.search(self.buf, cursor):
++            cursor = m.end()
++            if any(lo <= m.start() < hi for lo, hi in fences):
++                continue
++            head = self.buf[start:cursor]
++            if len(strip_fenced_code_blocks(head, " ").strip()) < self.min_len:
+                 continue
+             out.append(head)
+-            self.buf = self.buf[m.end():]
+-            start = 0
++            start = cursor
++        if start:
++            self.buf = self.buf[start:]
+         return out
+ 
+     def flush(self) -> list[str]:
+@@ -118,6 +137,9 @@ class SentenceChunker:
+         tail, self.buf = _THINK_BLOCK_RE.sub("", self.buf), ""
+         if m := _THINK_OPEN_RE.search(tail):
+             tail = tail[: m.start()]  # unterminated reasoning block: never speak it
++        _, open_fence = fenced_code_ranges(tail)
++        if open_fence is not None:
++            tail = tail[:open_fence]  # unterminated code block: never speak it
+         tail = tail.strip()
+         return [tail] if tail else []
+ 
+diff --git a/speech/synthesis/text_normalize.py b/speech/synthesis/text_normalize.py
+index 2439b7fd8e..308e76ac0f 100644
+--- a/speech/synthesis/text_normalize.py
++++ b/speech/synthesis/text_normalize.py
+@@ -15,10 +15,16 @@ import re
+ # "Weather." label.
+ _HEAD = "\x00"
+ 
+-_MD_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
++_FENCE_OPEN_LINE_RE = re.compile(
++    r"^([ \t]*(?:>[ \t]*)*(?:(?:[-+*]|\d+[.)])[ \t]+)?[ \t]*)(`{3,}|~{3,})([^\n]*)$"
++)
++_FENCE_CLOSE_LINE_RE = re.compile(r"^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})[ \t]*\r?$")
++_FENCE_PARTIAL_OPEN_RE = re.compile(
++    r"(?:^|\n)[ \t]*(?:>[ \t]*)*(?:(?:[-+*]|\d+[.)])[ \t]+)?[ \t]*(?:`{1,2}|~{1,2})$"
++)
+ _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:[^()]|\([^)]*\))*\)")
+ _MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)")
+-_MD_INLINE_CODE_RE = re.compile(r"`([^`]+)`")
++_MD_INLINE_CODE_RE = re.compile(r"(`+)([^`]+?)\1")
+ _MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*", flags=re.DOTALL)
+ _MD_UNDERSCORE_BOLD_RE = re.compile(r"__(.+?)__", flags=re.DOTALL)
+ _MD_ITALIC_RE = re.compile(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", flags=re.DOTALL)
+@@ -56,17 +62,59 @@ _EMOJI_RE = re.compile(
+ _VARIATION_SELECTOR_RE = re.compile("[︎️]")
+ 
+ 
++def fenced_code_ranges(text: str) -> tuple[list[tuple[int, int]], int | None]:
++    """Return CommonMark fenced code block ``(start, end)`` spans and any unclosed fence start."""
++    ranges: list[tuple[int, int]] = []
++    fence: tuple[str, int, int] | None = None
++    line_start = 0
++    while True:
++        newline = text.find("\n", line_start)
++        line_end = len(text) if newline == -1 else newline
++        line = text[line_start:line_end]
++        if fence is None:
++            open_match = _FENCE_OPEN_LINE_RE.match(line)
++            if open_match and not (open_match.group(2)[0] == "`" and "`" in open_match.group(3)):
++                fence = (open_match.group(2)[0], len(open_match.group(2)), line_start + len(open_match.group(1)))
++        else:
++            close_match = _FENCE_CLOSE_LINE_RE.match(line)
++            if close_match and close_match.group(1)[0] == fence[0] and len(close_match.group(1)) >= fence[1]:
++                ranges.append((fence[2], line_end))
++                fence = None
++        if newline == -1:
++            break
++        line_start = newline + 1
++    if fence is not None:
++        ranges.append((fence[2], len(text)))
++        return ranges, fence[2]
++    return ranges, None
++
++
++def strip_fenced_code_blocks(text: str, replacement: str = " ") -> str:
++    """Replace CommonMark fenced code blocks (closed or unclosed trailing) with *replacement*."""
++    ranges, _ = fenced_code_ranges(text)
++    if not ranges:
++        return text
++    parts: list[str] = []
++    cursor = 0
++    for start, end in ranges:
++        parts.append(text[cursor:start])
++        parts.append(replacement)
++        cursor = end
++    parts.append(text[cursor:])
++    return "".join(parts)
++
++
+ def strip_markdown_for_tts(text: str) -> str:
+     """Strip Markdown/Telegram formatting while preserving readable words."""
+     if not text:
+         return ""
+     text = html.unescape(str(text))
+-    text = _MD_CODE_BLOCK_RE.sub(" ", text)
++    text = strip_fenced_code_blocks(text, " ")
+     text = _MD_IMAGE_RE.sub(lambda m: f" {m.group(1)} " if m.group(1) else " ", text)
+     text = _MD_LINK_RE.sub(r"\1", text)
+     text = _URL_RE.sub("", text)
+     text = _MEDIA_PATH_RE.sub(" ", text)
+-    text = _MD_INLINE_CODE_RE.sub(r"\1", text)
++    text = _MD_INLINE_CODE_RE.sub(r"\2", text)
+     text = _MD_BOLD_RE.sub(r"\1", text)
+     text = _MD_UNDERSCORE_BOLD_RE.sub(r"\1", text)
+     text = _MD_ITALIC_RE.sub(r"\1", text)
+-- 
+2.54.0 (Apple Git-157)
+
