@@ -269,6 +269,22 @@ serves Hermes files independently of the chat's project. The executor
 has no ingress network membership, no WebApp or Tailscale credentials, and no
 path to private WebApp listeners.
 
+### Chat attachments
+
+Hermes keeps the original upload in the active profile. For images, the
+gateway retains a copy under `cache/documents/native-inputs/<digest>/`.
+The model can pass the original image path to `vision_analyze` even when
+the executor has no copy. Hermes verifies the retained bytes against the
+digest before analysis. The selected vision model must support images.
+
+With `terminal.ssh_sync_files` enabled, the shell and `execute_code` use
+copies under the executor's `~/.hermes/`. Retained images keep the full
+`cache/documents/native-inputs/<digest>/<filename>` suffix. Other staged
+files use `attachments/<session hash>/<generated filename>`. Sync runs
+when the SSH terminal starts and refreshes when commands reference these
+paths. Save edits in the chat workspace. Changes to these copies do not
+sync back to Hermes.
+
 ## External content policy
 
 Set `WEBAPP_EXTERNAL_CONTENT` in `.env` and apply it with `make up`:

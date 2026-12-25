@@ -386,8 +386,48 @@ result=json.loads(terminal_tool('id -u; printenv AGENT_ONLY_SENTINEL || echo abs
 print(json.dumps(result))
 assert '10000' in str(result) and 'absent' in str(result), result
 assert 'must-not-reach-executor' not in str(result)
+import asyncio
+import hashlib
+from pathlib import Path
+from gateway.platforms.base import get_image_cache_dir
+from gateway.session_images import _stage
+from gateway.session_ingress_media import admit_attachments, restore_attachments
+from terminal_backends.credential_files import agent_visible_output_path
+from tools.vision_tools import _prepare_image
+from tools.code_execution_tool import execute_code
+from hermes_constants import get_hermes_home
+from tui_gateway.server import _stage_session_file_attachment
+
+def upload():
+    staged = _stage(get_image_cache_dir(), {"filename": "sample.png", "content_base64":
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="})
+    payload = admit_attachments([{"path": staged["path"], "mime": staged["mime"]}])
+    path, = restore_attachments(payload)["media_urls"]
+    Path(staged["path"]).unlink()
+    image = asyncio.run(_prepare_image(path, "qualification", None, validate_decode=True))
+    digest = hashlib.sha256(image.path.read_bytes()).hexdigest()
+    image.path.unlink()
+    remote = agent_visible_output_path(path)
+    assert remote == f"~/.hermes/cache/documents/native-inputs/{digest}/{Path(path).name}", remote
+    return remote, digest
+
+remote, digest = upload()
+result = json.loads(terminal_tool(f"sha256sum {remote}", task_id="qualification"))
+assert result["output"].split()[0] == digest, result
+remote, digest = upload()
+code = f"import hashlib, pathlib; print(hashlib.sha256(pathlib.Path({remote!r}).expanduser().read_bytes()).hexdigest())"
+result = json.loads(execute_code(code, task_id="qualification"))
+assert digest in result["output"], result
+file, _ = _stage_session_file_attachment(
+    {"executor_attachment_session": "qualification", "profile_home": str(get_hermes_home())},
+    raw_path="", data_url="data:text/plain;base64,aGVybWVz", name="notes.txt")
+remote = agent_visible_output_path(str(file))
+assert remote.startswith("~/.hermes/attachments/"), remote
+result = json.loads(terminal_tool(f"cat {remote}", task_id="qualification"))
+assert result["output"].strip() == "hermes", result
 """)
         print(terminal.stdout.strip(), flush=True)
+        print('PASS: retained WebApp images resolve in Hermes and match SSH shell and Python copies', flush=True)
         result = python('hermes', """import json
 from tools.code_execution_tool import execute_code
 r=json.loads(execute_code("import os; print('REMOTE_EXECUTION', os.getuid()); print(os.path.exists('/run/agent-ssh/id_ed25519'))", task_id='qualification'))
