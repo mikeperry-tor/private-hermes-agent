@@ -22,7 +22,7 @@ from provisioning import (ensure_research_config_dir, initialize_research_config
                           research_config_diff, reset_research_config)
 
 
-# Native terminal diagnostics at pinned 04494a74; reduced-coverage WARNs are not fatal.
+# Native terminal diagnostics from x402_treazury; reduced-coverage WARNs are not fatal.
 ENDPOINT_FAILURES = (
     'MCP endpoint unavailable; catalog startup failed; correct the reported cause and restart',
     'MCP endpoint tools are unavailable because its tool selection is invalid; correct the configuration and restart',
