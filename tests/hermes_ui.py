@@ -42,6 +42,7 @@ def main():
         'mkdir -p ../../tests/fixtures ../../scripts && '
         'cp /run/public-fixture.json ../../tests/fixtures/session-resume-active-turn.json && '
         'ln -sfn /opt/hermes/scripts/vitest-worker-slots.mjs ../../scripts/vitest-worker-slots.mjs && '
+        'for test_file in "$@"; do test -f "$test_file" || { echo "Missing renderer test: $test_file" >&2; exit 1; }; done && '
         'exec node node_modules/vitest/vitest.mjs run --project ui --project ui-node "$@"', 'vitest',
         'src/lib/private-link-previews.test.ts',
         'src/lib/private-image-download.test.ts', 'src/lib/browser-image-copy.test.ts',
@@ -57,10 +58,15 @@ def main():
         'src/store/gateway.test.ts',
         'src/hooks/use-media-image.test.tsx', 'src/lib/media.remote.test.ts',
         'src/app/chat/right-rail/preview-pane.test.tsx',
+        'src/api/skill-catalog.test.ts',
         'src/app/capabilities/catalog/catalog-data.test.ts',
         'src/app/capabilities/catalog/catalog-download.test.ts',
         'src/app/capabilities/catalog/catalog-idle-prefetch.test.ts',
         'src/app/capabilities/catalog/private-catalog.test.ts',
+        'src/app/capabilities/catalog/private-provider-catalog.test.tsx',
+        'src/app/capabilities/catalog/provider-catalog.slim.test.tsx',
+        'src/app/capabilities/catalog/skill-catalog.providers.test.tsx',
+        'src/app/capabilities/catalog/skill-catalog.provider-regressions.test.tsx',
         'src/app/settings/private-voice-settings.test.tsx',
         'src/lib/private-voice.test.ts', 'src/lib/voice-live.routing.test.ts',
         'src/app/redesign/status-roles.test.ts',

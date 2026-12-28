@@ -1,3 +1,22 @@
+diff --git a/hermes_cli/skill_catalog/http.py b/hermes_cli/skill_catalog/http.py
+index 15000a0602..b464d346f7 100644
+--- a/hermes_cli/skill_catalog/http.py
++++ b/hermes_cli/skill_catalog/http.py
+@@ -144,6 +144,14 @@ async def delegate(request, stock):
+     if not request.url.path.startswith('/api/skills/hub/'):
+         return await stock(request)
+     route = request.url.path.rsplit('/', 1)[-1]
++    if route in ('search', 'preview'):
++        from hermes_cli.private_external_content import deployment_mode
++
++        if deployment_mode() == 'off':
++            raise HTTPException(
++                status_code=403,
++                detail='External catalog browsing is disabled by deployment policy.',
++            )
+     query = request.query_params
+     # Stock bodies retain stock parsing. Only provider-prefixed or extension actions
+     # are validated here; no cross-profile scan or detached discovery.
 diff --git a/hermes_cli/web_routers/audio.py b/hermes_cli/web_routers/audio.py
 index 842f5cebef..aed8cb7f3f 100644
 --- a/hermes_cli/web_routers/audio.py
@@ -210,6 +229,70 @@ index ad2a583651..1309d592e4 100644
      try:
          _linear_issue_preview.validate_issue_ref(workspace, identifier)
          async with _linear_issue_semaphore():
+diff --git a/hermes_cli/web_routers/skills.py b/hermes_cli/web_routers/skills.py
+index 4515eba73e..afe2327d02 100644
+--- a/hermes_cli/web_routers/skills.py
++++ b/hermes_cli/web_routers/skills.py
+@@ -185,15 +185,21 @@ async def list_skills_hub_sources(profile: Optional[str] = None):
+             if sid == "github":
+                 entry["rate_limited"] = _flag(src, "is_rate_limited")
+             if sid == "hermes-index":
+-                index_available = _flag(src, "is_available")
+-                entry["available"] = index_available
+-                # Empty-query search on the index returns featured/popular skills.
+-                if index_available:
+-                    try:
+-                        featured = [
+-                            _skill_meta_to_payload(m) for m in src.search("", limit=12)]
+-                    except Exception:
+-                        featured = []
++                from hermes_cli.private_external_content import deployment_mode
++
++                if deployment_mode() == "off":
++                    index_available = False
++                    entry["available"] = False
++                else:
++                    index_available = _flag(src, "is_available")
++                    entry["available"] = index_available
++                    # Empty-query search on the index returns featured/popular skills.
++                    if index_available:
++                        try:
++                            featured = [
++                                _skill_meta_to_payload(m) for m in src.search("", limit=12)]
++                        except Exception:
++                            featured = []
+             out.append(entry)
+         # Which sources are worth searching individually: an available index already
+         # covers API_SOURCE_IDS (~70 GitHub calls per keystroke saved).
+@@ -212,8 +218,14 @@ async def search_skills_hub(
+     q: str = "", source: str = "all", limit: int = 20, profile: Optional[str] = None):
+     """Search the skill hub across all configured sources (network-bound); 400 for a registry
+     Hermes does not search."""
++    from hermes_cli.private_external_content import deployment_mode
+     from tools.skills_hub_search import unsearched_source_notice
+ 
++    if deployment_mode() == "off":
++        raise HTTPException(
++            status_code=403,
++            detail="External catalog browsing is disabled by deployment policy.",
++        )
+     if notice := unsearched_source_notice(source or "all"):
+         raise HTTPException(status_code=400, detail=notice)
+     query = (q or "").strip()
+@@ -275,6 +287,13 @@ async def _hub_lookup(fn, ident: str, log_msg: str, prefix: str):
+ async def preview_skill_hub(identifier: str = "", profile: Optional[str] = None):
+     """A hub skill's SKILL.md + file manifest WITHOUT installing it; scoped to
+     ``profile`` so different hub taps resolve against THAT source router."""
++    from hermes_cli.private_external_content import deployment_mode
++
++    if deployment_mode() == "off":
++        raise HTTPException(
++            status_code=403,
++            detail="External catalog browsing is disabled by deployment policy.",
++        )
+     ident = require(identifier, "identifier is required")
+ 
+     def _run():
 diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
 index 04b13b4c31..7588ba2609 100644
 --- a/hermes_cli/web_server.py

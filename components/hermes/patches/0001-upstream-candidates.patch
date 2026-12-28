@@ -1140,6 +1140,20 @@ index 01f2ff2954..7fd14c9f14 100644
      except Exception as exc:  # health: allow BLE001 -- a disk failure must never blow up the turn; logged, and the notice says so
          logger.warning("saving oversized injected text failed: %s", exc)
          return "full content unavailable — spill write failed"
+diff --git a/agent/image_replay.py b/agent/image_replay.py
+index db5432da23..645b8aed9b 100644
+--- a/agent/image_replay.py
++++ b/agent/image_replay.py
+@@ -78,6 +78,9 @@ _FENCE_LINE = re.compile(r"(?m)^ {0,3}(`{3,}|~{3,})([^\n]*)$")
+ def shorten_attachment_text(text: str, *, native_images: int | None) -> str:
+     if 'native-inputs' not in text:
+         return text
++    from hermes_cli.main_resume_args import uses_managed_executor  # health: allow PLC0415 -- lazy to avoid agent -> hermes_cli import cycle
++    if uses_managed_executor():
++        return text
+     from gateway.session_ingress_media import native_inputs_root, short_media_path
+     from terminal_backends.credential_files import to_agent_visible_cache_path
+ 
 diff --git a/agent/image_routing.py b/agent/image_routing.py
 index 6516601841..af2884186e 100644
 --- a/agent/image_routing.py
@@ -12794,7 +12808,7 @@ index 07d754c1d0..e38788343a 100644
      raw = script.strip()
      scripts_dir = get_hermes_home() / "scripts"
 diff --git a/cron/jobs.py b/cron/jobs.py
-index 6187e7b27c..9602159dde 100644
+index 6187e7b27c..d971c3f988 100644
 --- a/cron/jobs.py
 +++ b/cron/jobs.py
 @@ -1672,14 +1672,13 @@ def _activate_job_record(job: dict[str, Any]) -> None:
@@ -12817,15 +12831,16 @@ index 6187e7b27c..9602159dde 100644
      expanded = Path(raw).expanduser()
      if not expanded.is_absolute():
          raise ValueError(
-@@ -1738,7 +1737,6 @@ _CREATE_FIELD_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
+@@ -1738,7 +1737,7 @@ _CREATE_FIELD_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
  _UPDATE_FIELD_NORMALIZERS: dict[str, Callable[[Any], Any]] = {
      # [] is an explicit zero-tool allowlist and must survive the update path as [] too (#82010).
      "enabled_toolsets": _normalize_enabled_toolsets,
 -    "workdir": lambda v: None if v in {None, "", False} else _normalize_workdir(v),
++    "workdir": _normalize_workdir,
      "monitor_script": _normalize_job_optional_text,
      "monitor_url": _normalize_job_optional_text,
      "interpreter": _normalize_job_optional_text,
-@@ -1847,8 +1845,8 @@ def create_job(
+@@ -1847,8 +1846,8 @@ def create_job(
      if not prompt_text and not f["script"] and not normalized_skills:
          raise ValueError(EMPTY_PAYLOAD_ERROR)
      # Reject gateway-lifecycle commands (respawn loops) here, not just in the CLI: covers the tool.
@@ -12836,22 +12851,62 @@ index 6187e7b27c..9602159dde 100644
  
      label_source = (
          prompt_text
-@@ -2149,8 +2147,39 @@ def merge_job_update(job: dict[str, Any], updates: dict[str, Any], *,
+@@ -2009,11 +2008,12 @@ def _apply_pin_update(job: dict[str, Any], updates: dict[str, Any]) -> None:
+         updates["provider"], updates["model"] = None, None
+ 
+ 
+-def _normalize_job_updates(job: dict[str, Any], updates: dict[str, Any]) -> None:
++def _normalize_job_updates(job: dict[str, Any], updates: dict[str, Any], *,
++                           _workdir_normalized: bool = False) -> None:
+     """Normalize updates in place like create_job; invalid values raise BEFORE the merge. ``repeat``
+     accepts the stored dict or a bare value (coerced, completed counter preserved)."""
+     for key, norm in _UPDATE_FIELD_NORMALIZERS.items():
+-        if key in updates:
++        if key in updates and not (_workdir_normalized and key == "workdir"):
+             updates[key] = norm(updates[key])
+     if "repeat" in updates:
+         _rp = updates["repeat"]
+@@ -2093,7 +2093,8 @@ def _fill_missing_next_run(updated: dict[str, Any]) -> None:
+ 
+ 
+ def merge_job_update(job: dict[str, Any], updates: dict[str, Any], *,
+-                     shown_next_run: Optional[str] = None) -> dict[str, Any]:
++                     shown_next_run: Optional[str] = None,
++                     _workdir_normalized: bool = False) -> dict[str, Any]:
+     """*job* with *updates* applied and every update rule checked (ValueError when one fails), without
+     saving: what ``update_job`` stores, so a caller can show or check an edit before it lands.
+     ``shown_next_run`` is the next run the user approved: it replaces a recomputed one, unless paused."""
+@@ -2103,7 +2104,7 @@ def merge_job_update(job: dict[str, Any], updates: dict[str, Any], *,
+     if bad_fields:
+         raise ValueError(f"Cron job field(s) cannot be updated: {', '.join(sorted(bad_fields))}")
+     _rederive_repeat_for_schedule_change(job, updates)
+-    _normalize_job_updates(job, updates)
++    _normalize_job_updates(job, updates, _workdir_normalized=_workdir_normalized)
+     _apply_pin_update(job, updates)
+     updated = _apply_skill_fields({**job, **updates})
+     drop_default_mark_on_tool_edit(job, updated)
+@@ -2147,10 +2148,45 @@ def merge_job_update(job: dict[str, Any], updates: dict[str, Any], *,
+ 
+ 
  def update_job(job_id: str, updates: dict[str, Any], *,
-                shown_next_run: Optional[str] = None) -> Optional[dict[str, Any]]:
+-               shown_next_run: Optional[str] = None) -> Optional[dict[str, Any]]:
++               shown_next_run: Optional[str] = None,
++               _workdir_normalized: bool = False,
++               _prechecked_lifecycle: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:
      """Update a job by ID, refreshing derived schedule fields when needed (``merge_job_update``)."""
 +    bad_fields = _IMMUTABLE_JOB_FIELDS.intersection(updates or {})
 +    if bad_fields:
 +        raise ValueError(f"Cron job field(s) cannot be updated: {', '.join(sorted(bad_fields))}")
-+    if "workdir" in updates:
++    if "workdir" in updates and not _workdir_normalized:
 +        if get_job(job_id) is None:
 +            return None
 +        updates = {**updates, "workdir": _normalize_workdir(updates["workdir"])}
++        _workdir_normalized = True
 +
 +    from hermes_cli.main_resume_args import uses_managed_executor
 +    lifecycle_fields = ("prompt", "script", "monitor_script", "workdir")
-+    inspected = None
-+    if any(key in updates for key in lifecycle_fields) and uses_managed_executor():
++    inspected = _prechecked_lifecycle
++    if inspected is None and any(key in updates for key in lifecycle_fields) and uses_managed_executor():
 +        from cron.lifecycle_guard import check_job_gateway_lifecycle
 +        current = get_job(job_id)
 +        if current is None:
@@ -12866,7 +12921,8 @@ index 6187e7b27c..9602159dde 100644
 +
      def apply(jobs, i, job):
 -        jobs[i] = updated = merge_job_update(job, updates, shown_next_run=shown_next_run)
-+        updated = merge_job_update(job, updates, shown_next_run=shown_next_run)
++        updated = merge_job_update(job, updates, shown_next_run=shown_next_run,
++                                   _workdir_normalized=_workdir_normalized)
 +        # SSH inspection runs outside the lock. Only commit the combination
 +        # we checked, while allowing unrelated changes such as a renamed job.
 +        if inspected is not None:
@@ -15499,6 +15555,21 @@ index bc1211a3ac..d652a6cba3 100644
          from functools import partial
          from gateway.session_runtime_workers import tracked_write
          if isinstance(ref, dict):
+diff --git a/gateway/session_ingress_media.py b/gateway/session_ingress_media.py
+index 61bf5985c2..52c57c5f81 100644
+--- a/gateway/session_ingress_media.py
++++ b/gateway/session_ingress_media.py
+@@ -489,7 +489,9 @@ def capture_native_media(paths):
+                     os.utime(target)  # a fresh capture restarts the retention age (sweep_settled_media)
+                 else:
+                     os.replace(temporary, target)
+-                short_media_path(target, publish=True)
++                from hermes_cli.main_resume_args import uses_managed_executor  # health: allow PLC0415 -- lazy to avoid gateway -> hermes_cli import cycle
++                if not uses_managed_executor():
++                    short_media_path(target, publish=True)
+             for directory in (target.parent, root, root.parent, root.parent.parent, root.parent.parent.parent):
+                 fsync_directory(directory)
+     finally:
 diff --git a/gateway/session_kanban.py b/gateway/session_kanban.py
 index 0575ab3c9e..0125f0aeef 100644
 --- a/gateway/session_kanban.py
@@ -20195,7 +20266,7 @@ index 0000000000..1e97b243b7
 +        stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace"),
 +    )
 diff --git a/hermes_cli/managed_scope.py b/hermes_cli/managed_scope.py
-index 85f27319c4..2f32717f43 100644
+index 85f27319c4..04cd6ad609 100644
 --- a/hermes_cli/managed_scope.py
 +++ b/hermes_cli/managed_scope.py
 @@ -43,6 +43,9 @@ _CACHE_LOCK = threading.Lock()
@@ -20249,7 +20320,7 @@ index 85f27319c4..2f32717f43 100644
      if managed_dir is None:
          if strict:
              _raise_if_managed_dir_unreadable()
-@@ -142,6 +152,13 @@ def _load_managed_file(name: str, cache: dict[str, tuple], parse, *, strict: boo
+@@ -142,30 +152,82 @@ def _load_managed_file(name: str, cache: dict[str, tuple], parse, *, strict: boo
      return {}
  
  
@@ -20263,7 +20334,12 @@ index 85f27319c4..2f32717f43 100644
  def load_managed_config(*, strict: bool = False) -> dict:
      """Parsed managed config.yaml, or {} when absent/malformed (fail-open). Always {} under a config
      backend that takes config and locks from elsewhere (remote mode, D18; boot warns about the file).
-@@ -150,22 +167,63 @@ def load_managed_config(*, strict: bool = False) -> dict:
+     *strict* raises on an unreadable or malformed file instead of returning {}."""
++    if get_managed_dir(strict=strict) is None:
++        if strict:
++            _raise_if_managed_dir_unreadable()
++        return {}
+     from hermes_cli.config_backend import get_config_backend
  
      if not get_config_backend().honors_managed_config():
          return {}
@@ -20276,8 +20352,11 @@ index 85f27319c4..2f32717f43 100644
 +    global _APPLIED_ENV
 +    with _CACHE_LOCK:
 +        _APPLIED_ENV = (path, raw, values)
-+
-+
+ 
+ 
+-def _parse_managed_config(path: Path):
+-    doc = fast_safe_load(path.read_text(encoding="utf-8-sig"))
+-    return {} if doc is None else doc  # an empty file is an empty layer; `[]` or `false` is malformed
 +def applied_managed_env(path: Path | None) -> tuple[list[tuple[str, str | None]], dict[str, str]]:
 +    """Return the ordered source and the subset that was published at that path."""
 +    with _CACHE_LOCK:
@@ -20285,11 +20364,8 @@ index 85f27319c4..2f32717f43 100644
 +        if saved is not None and saved[0] == path:
 +            return saved[1].copy(), saved[2].copy()
 +        return [], {}
- 
- 
--def _parse_managed_config(path: Path):
--    doc = fast_safe_load(path.read_text(encoding="utf-8-sig"))
--    return {} if doc is None else doc  # an empty file is an empty layer; `[]` or `false` is malformed
++
++
 +def retain_managed_env_claims(path: Path | None, names: frozenset[str]) -> None:
 +    """Forget values whose assignments the administrator removed."""
 +    global _APPLIED_ENV
@@ -20335,7 +20411,7 @@ index 85f27319c4..2f32717f43 100644
  
  
  def promote_bare_models(config: dict, managed: dict) -> tuple[dict, dict]:
-@@ -180,19 +238,23 @@ def promote_bare_models(config: dict, managed: dict) -> tuple[dict, dict]:
+@@ -180,19 +242,23 @@ def promote_bare_models(config: dict, managed: dict) -> tuple[dict, dict]:
      return config, managed
  
  
@@ -20363,7 +20439,7 @@ index 85f27319c4..2f32717f43 100644
          if not managed:
              return config
          # Imported lazily to avoid an import cycle (config imports managed_scope).
-@@ -200,7 +262,7 @@ def apply_managed_overlay(config: dict, *, strict: bool = False, expand: bool =
+@@ -200,7 +266,7 @@ def apply_managed_overlay(config: dict, *, strict: bool = False, expand: bool =
          normalized = _normalize_root_model_keys(_expand_env_vars(managed) if expand else managed)
          return _deep_merge(*promote_bare_models(config, normalized))
      except Exception:
@@ -26390,7 +26466,7 @@ index 34f1e765f9..0728d79048 100644
      blocked = check_website_access(url)
      if blocked:
 diff --git a/tools/browser_use_cli.py b/tools/browser_use_cli.py
-index 955b484a33..0225f69855 100644
+index 955b484a33..d43d4618d8 100644
 --- a/tools/browser_use_cli.py
 +++ b/tools/browser_use_cli.py
 @@ -34,6 +34,7 @@ from tools import browser_harness_lease as harness_lease
@@ -26671,7 +26747,7 @@ index 955b484a33..0225f69855 100644
      with _driven_daemons_lock:
          daemons = sorted(key for key, home in _driven_daemons.items() if home_key in (None, home))
          for key in daemons:
-@@ -1072,16 +1137,49 @@ def _exec_refusal(code: str, verdict: _CodeUrlVerdict,
+@@ -1072,16 +1137,55 @@ def _exec_refusal(code: str, verdict: _CodeUrlVerdict,
      return None, (shown.digests() if reviewed else None)
  
  
@@ -26696,6 +26772,12 @@ index 955b484a33..0225f69855 100644
 +        return tool_error("Invalid session name: use 1-64 letters, digits, dashes or underscores")
 +    if blocked := _code_url_verdict(code, force_local=True).blocked:
 +        return tool_error(blocked)
++    guard = check_execute_code_guard(code, "local", tool="browser_exec")
++    if not guard.get("approved", False):
++        return tool_error(guard.get("message") or "browser_exec blocked by approval guard.",
++                          user_summary=guard.get("user_summary"))
++    if guard.get("user_approved"):  # a stale interrupt from the approval wait must not kill the approved run
++        clear_current_thread_interrupt()
 +    from tools.browser_use_executor import execute  # health: allow PLC0415 -- keep browser_use_cli import lean and avoid cycles
 +    _exec_local_engine.set("local")
 +    return execute(_backend_cache_key(task_id, session), code, session, timeout_s, task_id)
@@ -26723,7 +26805,7 @@ index 955b484a33..0225f69855 100644
      # The verdict is carried into the route, never re-derived: the predicate resolves DNS, so a second
      # evaluation could relax the floor and still pick the cloud for a rebinding host.
      verdict = _code_url_verdict(code)
-@@ -1094,17 +1192,17 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
+@@ -1094,17 +1198,17 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
      route_key = _backend_cache_key(task_id, session)
      local_sidecar = verdict.local_sidecar if _URL_RE.search(code) else _exec_route_is_sidecar.get(route_key, False)
  
@@ -26746,7 +26828,7 @@ index 955b484a33..0225f69855 100644
      env, route_err, local_sidecar, generation = _route_exec_current(
          env, session, task_id, bool(local), local_sidecar, route_key)
      if route_err:
-@@ -1116,6 +1214,14 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
+@@ -1116,6 +1220,14 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
      bot_desktop_browser = bool(local_engine)
      _exec_local_engine.set(local_engine)  # only local browsers carry the sentinel
  
@@ -26761,7 +26843,7 @@ index 955b484a33..0225f69855 100644
      # SHARED browser (/browser connect CDP override): pin each named session to its own tab (see
      # _OWN_TAB_PREAMBLE). Private per-name browsers skip this — nothing to collide with.
      private_browser = env.pop(_PRIVATE_BROWSER_SENTINEL, None)  # always pop: never exported to the CLI
-@@ -1140,10 +1246,15 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
+@@ -1140,10 +1252,15 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
      timeout = _clamp_timeout(timeout_s)
      started = time.time()
  
@@ -26778,7 +26860,7 @@ index 955b484a33..0225f69855 100644
          daemon = daemon_identity(env)
          try:
              lease = harness_lease.acquire(harness_pid_file(env))  # other processes' expiry sees this call
-@@ -1159,7 +1270,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
+@@ -1159,7 +1276,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
                  env[CREATED_TARGETS_ENV] = targets_log
              # The first call starts the daemon and may run long (navigation, user code): own it as soon as
              # it publishes its pid, so a Hermes killed mid-call takes it along (the call's end owns it too).
@@ -26787,7 +26869,7 @@ index 955b484a33..0225f69855 100644
              owning = schedule(lambda: _own_harness_daemon_until_owned(env), _OWN_DURING_CALL_S)
              try:
                  return {"proc": _run_cli_killing_process_group(cmd, code, env, timeout)}
-@@ -1186,19 +1297,27 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
+@@ -1186,19 +1303,27 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
              release_driven_daemon(daemon)
              harness_lease.release(lease)
  
@@ -26821,7 +26903,7 @@ index 955b484a33..0225f69855 100644
      # browser_vault fill registers injected values with this forced model-egress
      # boundary. Preserve raw stdout only for screenshot-path detection below.
      result = {
-@@ -1288,10 +1407,10 @@ _HELPERS_DIGEST = (
+@@ -1288,10 +1413,10 @@ _HELPERS_DIGEST = (
  )
  
  
@@ -26835,7 +26917,7 @@ index 955b484a33..0225f69855 100644
          return _HEADER_BASE + _HEADER_LIGHTPANDA
      if _lazy_call("tools.vision_tools", "_should_use_native_vision_fast_path", False, ""):
          return _HEADER_BASE + _HEADER_VISION
-@@ -1299,6 +1418,10 @@ def _description_header() -> str:
+@@ -1299,6 +1424,10 @@ def _description_header() -> str:
  
  
  def _dynamic_schema_overrides() -> dict:
@@ -30003,18 +30085,38 @@ index 2b2e15f265..c12be95ebb 100644
      """Whether a plugin runs this process's profile elsewhere (the home a multi-profile host has
      bound for the caller). Kept per home, so asking at every hook event is cheap."""
 diff --git a/tools/cronjob_consent.py b/tools/cronjob_consent.py
-index d04876f92d..9043fb08dc 100644
+index d04876f92d..5e61f5d1ff 100644
 --- a/tools/cronjob_consent.py
 +++ b/tools/cronjob_consent.py
-@@ -114,6 +114,7 @@ def approval_ends(job: dict[str, Any]) -> str:
+@@ -20,6 +20,7 @@ card (cron runs, ``-q``, kanban workers, unattended platforms) jobs save as they
+ from __future__ import annotations
+ 
+ import contextlib
++import contextvars
+ import copy
+ import hashlib
+ import logging
+@@ -114,6 +115,19 @@ def approval_ends(job: dict[str, Any]) -> str:
  
  
  _PREVIEW_BYTES = 16 * 1024
 +_MANAGED_SCRIPT_HASH_MAX_BYTES = 1024 * 1024
++_SCRIPT_SNAPSHOTS: contextvars.ContextVar[Optional[dict[str, Optional[tuple[str, bytes, int]]]]] = (
++    contextvars.ContextVar("cronjob_script_snapshots", default=None)
++)
++_LIFECYCLE_FIELDS = ("prompt", "script", "monitor_script", "workdir")
++
++
++@dataclass(frozen=True)
++class _PreparedManagedSave:
++    pre_current: dict[str, Any]
++    updates: dict[str, Any]
++    inspected: Optional[dict[str, Any]]
++    workdir_normalized: bool
  
  
  def _script_path(script: str) -> Path:
-@@ -121,14 +122,38 @@ def _script_path(script: str) -> Path:
+@@ -121,14 +135,64 @@ def _script_path(script: str) -> Path:
      return path if path.is_absolute() else get_hermes_home() / "scripts" / path
  
  
@@ -30032,6 +30134,32 @@ index d04876f92d..9043fb08dc 100644
 +        return None
 +
 +
++@contextlib.contextmanager
++def _script_snapshot_scope(*jobs: dict[str, Any]):
++    """Read each managed script once so card preview and saved digest come from one snapshot."""
++    if not _managed_executor_active():
++        yield
++        return
++    snapshots: dict[str, Optional[tuple[str, bytes, int]]] = {}
++    for job in jobs:
++        for key in ("script", "monitor_script"):
++            script = job.get(key)
++            if isinstance(script, str) and script and script not in snapshots:
++                snapshots[script] = _read_managed_script(script)
++    token = _SCRIPT_SNAPSHOTS.set(snapshots)
++    try:
++        yield
++    finally:
++        _SCRIPT_SNAPSHOTS.reset(token)
++
++
++def _snapshot_or_read_managed_script(script: str, *, read_limit: int | None = None) -> tuple[str, bytes, int] | None:
++    snapshots = _SCRIPT_SNAPSHOTS.get()
++    if snapshots is not None and script in snapshots:
++        return snapshots[script]
++    return _read_managed_script(script, read_limit=read_limit)
++
++
  def scripts_seen(job: dict[str, Any]) -> tuple:
      """Which code the job would run, by content: ``(key, path, sha256 or None)`` for its script and monitor
      script. Taken when a card is rendered and taken again at save; a file replaced while the card waited
@@ -30042,7 +30170,7 @@ index d04876f92d..9043fb08dc 100644
          if not job.get(key):
              continue
 +        if managed_ssh:
-+            loaded = _read_managed_script(job[key])
++            loaded = _snapshot_or_read_managed_script(job[key])
 +            if loaded is not None:
 +                path_str, data, _ = loaded
 +                digest: str | None = hashlib.sha256(data).hexdigest()
@@ -30053,12 +30181,12 @@ index d04876f92d..9043fb08dc 100644
          try:  # streamed: a large file is hashed in chunks, never held whole
              path = _script_path(job[key])
              with path.open("rb") as handle:
-@@ -172,6 +197,15 @@ def _require_as_shown(job: dict[str, Any], scripts: tuple) -> None:
+@@ -172,6 +236,15 @@ def _require_as_shown(job: dict[str, Any], scripts: tuple) -> None:
  def _script_shown(job: dict[str, Any], key: str = "script") -> str:
      """The script a job runs, with its first lines when it can be read: a card never hides code."""
      script = job.get(key) or ""
 +    if _managed_executor_active():
-+        loaded = _read_managed_script(script, read_limit=_PREVIEW_BYTES + 1)
++        loaded = _snapshot_or_read_managed_script(script, read_limit=_PREVIEW_BYTES + 1)
 +        if loaded is None:
 +            return f"script {script}"
 +        _, head, total_size = loaded
@@ -30069,8 +30197,140 @@ index d04876f92d..9043fb08dc 100644
      try:  # a bounded read: a huge monitor file costs a preview, never its whole size in memory
          with _script_path(script).open("rb") as handle:
              head = handle.read(_PREVIEW_BYTES + 1)
+@@ -548,10 +621,14 @@ class NewJobConsent:
+         return self._proposal_card(job, request)
+ 
+     def _own_card(self, job: dict[str, Any], request: Optional[str], outward: list[str]) -> None:
+-        seen = scripts_seen(job)
++        with _script_snapshot_scope(job):
++            seen = scripts_seen(job)
++            description = (
++                f"Schedule {_summary(job)}\n{_why(request)}\nAsks every time: {'; '.join(outward)}"
++                f"{_answer_by(job.get('next_run_at'))}"
++            )
+         shown = ask_card(action="create", name=job["name"], once_only=True, pattern_key=_OUTWARD_KEY,
+-                         description=f"Schedule {_summary(job)}\n{_why(request)}\nAsks every time: {'; '.join(outward)}"
+-                                     f"{_answer_by(job.get('next_run_at'))}",
++                         description=description,
+                          display_target=f"<cronjob_manage> (schedule \"{job['name']}\")")
+         if shown is not None and _passed_while_waiting(job.get("next_run_at")):
+             raise _stale()
+@@ -565,9 +642,11 @@ class NewJobConsent:
+             if gate.is_approved(gate.get_current_session_key(), CREATE_KEY):
+                 self.notice = undo_line(job)
+             return
+-        seen = scripts_seen(job)
++        with _script_snapshot_scope(job):
++            seen = scripts_seen(job)
++            description = f"Schedule {_summary(job)}\n{_why(request)}{_answer_by(job.get('next_run_at'))}"
+         result = ask_card(action="create", name=job["name"],
+-                          description=f"Schedule {_summary(job)}\n{_why(request)}{_answer_by(job.get('next_run_at'))}",
++                          description=description,
+                           display_target=f"<cronjob_manage> (schedule \"{job['name']}\")")
+         if result is not None and _passed_while_waiting(job.get("next_run_at")):
+             raise _stale()
+@@ -657,8 +736,45 @@ def _ran_since(job: dict[str, Any], current: dict[str, Any]) -> bool:
+         or (current.get("repeat") or {}).get("completed") != (job.get("repeat") or {}).get("completed")
+ 
+ 
++def prepare_managed_save_edit(
++    job: dict[str, Any], updates: dict[str, Any], *, asked: bool, resume: bool = False,
++    shown_inputs: Optional[tuple] = None,
++) -> tuple[Optional[_PreparedManagedSave], Optional[str]]:
++    """Run managed SSH validation outside ``cron_jobs._jobs_lock()`` before committing."""
++    if not _managed_executor_active():
++        return None, None
++    pre_current = cron_jobs.get_job(job["id"])
++    if pre_current is None:
++        return None, "That job was removed before this change was saved; nothing was saved."
++    if asked and _edit_fingerprint(pre_current) != _edit_fingerprint(job):
++        return None, ("That job was changed while this card waited (paused, resumed or edited elsewhere); "
++                      "nothing was saved. Look at the job again before offering the change.")
++    prepared_updates = dict(updates)
++    workdir_normalized = False
++    if shown_inputs is not None:
++        if changed := changed_since_card({**pre_current, **prepared_updates}, *shown_inputs):
++            return None, changed
++        if "workdir" in prepared_updates:
++            prepared_updates["workdir"] = shown_inputs[1]
++            workdir_normalized = True
++    elif "workdir" in prepared_updates:
++        prepared_updates["workdir"] = cron_jobs._normalize_workdir(prepared_updates["workdir"])
++        workdir_normalized = True
++    inspected = None
++    if not resume and any(key in prepared_updates for key in _LIFECYCLE_FIELDS):
++        from cron.lifecycle_guard import check_job_gateway_lifecycle  # health: allow PLC0415 -- lazy to avoid tools -> cron import cycle
++        for key in ("script", "monitor_script"):
++            if key in prepared_updates:
++                prepared_updates[key] = cron_jobs._normalize_job_optional_text(prepared_updates[key])
++        inspected = {key: prepared_updates.get(key, pre_current.get(key)) for key in _LIFECYCLE_FIELDS}
++        inspected["prompt"] = cron_jobs._coerce_job_text(inspected["prompt"])
++        check_job_gateway_lifecycle(**inspected)
++    return _PreparedManagedSave(pre_current, prepared_updates, inspected, workdir_normalized), None
++
++
+ def save_edit(job: dict[str, Any], updates: dict[str, Any], *, asked: bool, resume: bool = False,
+-              shown_next_run: Optional[str] = None, shown_inputs: Optional[tuple] = None):
++              shown_next_run: Optional[str] = None, shown_inputs: Optional[tuple] = None,
++              prepared: Optional[_PreparedManagedSave] = None):
+     """Save an edit unless the job is gone or (``asked``) changed since it was read: ``(saved job, None)``
+     or ``(None, why nothing was saved)``. ``resume`` resumes the job instead of applying
+     *updates*. Caller holds the jobs lock.
+@@ -672,14 +788,23 @@ def save_edit(job: dict[str, Any], updates: dict[str, Any], *, asked: bool, resu
+     if asked and _edit_fingerprint(current) != _edit_fingerprint(job):
+         return None, ("That job was changed while this card waited (paused, resumed or edited elsewhere); "
+                       "nothing was saved. Look at the job again before offering the change.")
++    if prepared is not None:
++        if any(current.get(key) != prepared.pre_current.get(key) for key in _LIFECYCLE_FIELDS):
++            return None, "Cron job changed during script inspection. Reload the job and retry."
+     # The code the card showed, by content, and the folder, against what the saved job would use now: never two
+     # re-renders of the same (possibly replaced) file. Before a merge, which raises on a missing folder.
+-    if shown_inputs is not None and (changed := changed_since_card({**current, **updates}, *shown_inputs)):
++    elif shown_inputs is not None and (changed := changed_since_card({**current, **updates}, *shown_inputs)):
+         return None, changed
+     if shown_next_run and (_passed_while_waiting(shown_next_run) or _ran_since(job, current)):
+         shown_next_run = None
+     if resume:
+         return cron_jobs.resume_job(job["id"], next_run_at=shown_next_run), None
++    if prepared is not None:
++        return cron_jobs.update_job(
++            job["id"], prepared.updates, shown_next_run=shown_next_run,
++            _workdir_normalized=prepared.workdir_normalized,
++            _prechecked_lifecycle=prepared.inspected,
++        ), None
+     # One write: a recomputed time must never reach disk, not even until a second write corrects it.
+     return cron_jobs.update_job(job["id"], updates, shown_next_run=shown_next_run), None
+ 
+@@ -724,16 +849,17 @@ def approve_job_edit(job: dict[str, Any], after: dict[str, Any], updates: dict[s
+     of ``changed_since_card``; None with no card), for ``save_edit`` to keep and re-check. ``resume`` words
+     a run that is already overdue. Raises ``ScheduleDeclined`` when the user does not approve, or when a one-shot's new time passed while the
+     card waited (a decline, never an error after consent)."""
+-    changes = [f"{label}: {show(job) or '(none)'} -> {show(after) or '(none)'}"
+-               for key, label, show in EDIT_CARD_FIELDS if _edit_changed(key, show, job, after)]
+-    done = (job.get("repeat") or {}).get("completed") or 0
+-    if "repeat" in updates and done:  # "runs: 5 -> 2" with 3 done leaves none: say so
+-        changes.append(f"{done} runs already done")
+-    if not changes:
+-        return None, None  # only fields the card does not list (name, response wrapper): nothing to consent to
+-    # Read with the card: the code it shows is the code that may be saved. A folder already gone or moved before
+-    # the card does not block an unrelated edit; one that changes while the card waits does.
+-    seen = (scripts_seen(after), after.get("workdir") or None if "workdir" in updates else folder_seen(after))
++    with _script_snapshot_scope(job, after):
++        changes = [f"{label}: {show(job) or '(none)'} -> {show(after) or '(none)'}"
++                   for key, label, show in EDIT_CARD_FIELDS if _edit_changed(key, show, job, after)]
++        done = (job.get("repeat") or {}).get("completed") or 0
++        if "repeat" in updates and done:  # "runs: 5 -> 2" with 3 done leaves none: say so
++            changes.append(f"{done} runs already done")
++        if not changes:
++            return None, None  # only fields the card does not list (name, response wrapper): nothing to consent to
++        # Read with the card: the code it shows is the code that may be saved. A folder already gone or moved before
++        # the card does not block an unrelated edit; one that changes while the card waits does.
++        seen = (scripts_seen(after), after.get("workdir") or None if "workdir" in updates else folder_seen(after))
+     previewed = after.get("next_run_at") if cron_jobs.effective_job_state(after) != "paused" else None
+     if previewed:
+         changes.append(resume.next_run if resume and resume.next_run else f"next run {_local(previewed)}")
 diff --git a/tools/cronjob_tools.py b/tools/cronjob_tools.py
-index 343d1a0743..ed7f56be2a 100644
+index 343d1a0743..39df7fa563 100644
 --- a/tools/cronjob_tools.py
 +++ b/tools/cronjob_tools.py
 @@ -2,17 +2,20 @@
@@ -30174,7 +30434,39 @@ index 343d1a0743..ed7f56be2a 100644
  
      dispatch = dispatch_async_delegation(
          goal=f"Manual run of cron job '{job_name}' ({job_id})",
-@@ -1245,6 +1255,31 @@ def _script_description(home: str) -> str:
+@@ -1101,9 +1111,14 @@ def _action_update(job: dict[str, Any], a: dict[str, Any]) -> str:
+             shown_next_run, shown_inputs = consent.approve_job_edit(job, after, updates)
+         except consent.ScheduleDeclined as declined:
+             return declined.args[0]
++    prepared, pre_refused = consent.prepare_managed_save_edit(
++        job, updates, asked=a["approve"], shown_inputs=shown_inputs,
++    )
++    if pre_refused:
++        return tool_error(pre_refused, success=False)
+     with cron_jobs._jobs_lock():  # the job checked is the job saved: no pause or delete slips in between
+         updated, refused = consent.save_edit(job, updates, asked=a["approve"], shown_next_run=shown_next_run,
+-                                             shown_inputs=shown_inputs)
++                                             shown_inputs=shown_inputs, prepared=prepared)
+     if refused:
+         return tool_error(refused, success=False)
+     _notify_provider_jobs_changed_safe()
+@@ -1141,9 +1156,14 @@ def _action_resume(job: dict[str, Any], a: dict[str, Any]) -> str:
+                                                                  resume=preview)
+     except consent.ScheduleDeclined as declined:
+         return declined.args[0]
++    prepared, pre_refused = consent.prepare_managed_save_edit(
++        job, {}, asked=True, resume=True, shown_inputs=shown_inputs,
++    )
++    if pre_refused:
++        return tool_error(pre_refused, success=False)
+     with cron_jobs._jobs_lock():
+         updated, refused = consent.save_edit(job, {}, asked=True, resume=True, shown_next_run=shown_next_run,
+-                                             shown_inputs=shown_inputs)
++                                             shown_inputs=shown_inputs, prepared=prepared)
+     return tool_error(refused, success=False) if refused else _job_state_result_or_missing(job["id"], updated)
+ 
+ 
+@@ -1245,6 +1265,31 @@ def _script_description(home: str) -> str:
              "On update, '' clears.")
  
  
@@ -30206,13 +30498,53 @@ index 343d1a0743..ed7f56be2a 100644
  CRONJOB_SCHEMA: dict[str, Any] = {
      "name": "cronjob_manage",
      "description": """Schedule reminders, follow-ups and checks: once, a few times, or recurring.
-@@ -1415,5 +1450,6 @@ registry.register(
+@@ -1415,5 +1460,6 @@ registry.register(
      handler=_cronjob_handler,
      check_fn=check_cronjob_requirements,
      emoji="⏰",
 +    dynamic_schema_overrides=_cronjob_schema_overrides,
      compat_args=(*_HANDLER_FORWARDED_ARGS, "include_disabled", "monitor_script", "monitor_url"),
  )
+diff --git a/tools/cronjob_turn_proposals.py b/tools/cronjob_turn_proposals.py
+index 9b4dc3671e..f3d23a8609 100644
+--- a/tools/cronjob_turn_proposals.py
++++ b/tools/cronjob_turn_proposals.py
+@@ -152,21 +152,23 @@ def _ask(proposals: list[_Proposal]) -> tuple[set[int], str]:
+     from tools import cronjob_consent as consent  # health: allow PLC0415 -- consent imports this module
+     jobs = [p.job for p in proposals]
+     request = jobs[0].get(REQUEST)  # one turn's proposals share its message
+-    for job in jobs:  # the code each row shows, by content, for the save to check against
+-        job[SCRIPTS_SEEN] = consent.scripts_seen(job)
+-    if len(jobs) == 1:
+-        description = f"Schedule {consent._summary(jobs[0])}\n{consent._why(request)}"
+-    else:
+-        description = "\n".join([f"Schedule these {len(jobs)} jobs:",
+-                                 *(f"{i}. {consent._summary(j)}" for i, j in enumerate(jobs, 1)),
+-                                 consent._why(request)])
+-    description += consent._answer_by(*(j.get("next_run_at") for j in jobs),
+-                                      names=[j["name"] for j in jobs] if len(jobs) > 1 else None)
++    with consent._script_snapshot_scope(*jobs):
++        for job in jobs:  # the code each row shows, by content, for the save to check against
++            job[SCRIPTS_SEEN] = consent.scripts_seen(job)
++        if len(jobs) == 1:
++            description = f"Schedule {consent._summary(jobs[0])}\n{consent._why(request)}"
++        else:
++            description = "\n".join([f"Schedule these {len(jobs)} jobs:",
++                                     *(f"{i}. {consent._summary(j)}" for i, j in enumerate(jobs, 1)),
++                                     consent._why(request)])
++        description += consent._answer_by(*(j.get("next_run_at") for j in jobs),
++                                          names=[j["name"] for j in jobs] if len(jobs) > 1 else None)
++        card_jobs = [{"index": i, "name": j["name"], "summary": consent._summary(j)}
++                     for i, j in enumerate(jobs, 1)] if len(jobs) > 1 else None
+     try:
+         result = consent.ask_card(action="create", name=jobs[0]["name"], description=description,
+                                   display_target=f"<cronjob_manage> (schedule \"{jobs[0]['name']}\")",
+-                                  jobs=[{"index": i, "name": j["name"], "summary": consent._summary(j)}
+-                                        for i, j in enumerate(jobs, 1)] if len(jobs) > 1 else None)
++                                  jobs=card_jobs)
+     except consent.ScheduleDeclined as declined:
+         return set(), str(json.loads(declined.args[0]).get("error") or "not approved")
+     if result is None:  # no card could be shown by the turn's end
 diff --git a/tools/deferral.py b/tools/deferral.py
 index 8ca0ea07b3..71d1171dbd 100644
 --- a/tools/deferral.py

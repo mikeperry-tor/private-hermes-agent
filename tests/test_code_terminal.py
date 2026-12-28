@@ -28,6 +28,7 @@ class ManagedPolicyTests(unittest.TestCase):
                 config, env = managed.policy(dict(SERVING, WEBAPP_TERMINAL_ENVIRONMENT=selection))
                 self.assertEqual(config["webapp"]["terminal_environment"], mode)
                 self.assertEqual(config["webapp"]["executor_ssh_config"], config["terminal"]["ssh_config"])
+                self.assertIs(config["webapp"]["isolate_listener"], False)
                 self.assertEqual(config["terminal"]["backend"], "ssh")
                 self.assertNotIn("cwd", config["terminal"])
                 self.assertNotIn("TERMINAL_CWD", env)

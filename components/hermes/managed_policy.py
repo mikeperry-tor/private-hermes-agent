@@ -44,7 +44,11 @@ def policy(env):
     }
     config = {
         "terminal": terminal,
-        "webapp": {"terminal_environment": MODES[mode], "executor_ssh_config": SSH_CONFIG},
+        "webapp": {
+            "terminal_environment": MODES[mode],
+            "executor_ssh_config": SSH_CONFIG,
+            "isolate_listener": False,
+        },
         "context_references": {"fetch_urls": False},
         "cron": {"ssh_scripts_base": "/workspace/cron"},
         "tools": {"disabled": disabled},

@@ -400,14 +400,15 @@ ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 | --- | --- | --- | --- |
 | `make check` (unit tests, four Compose models, and compilation) | Passed, 377 tests | Passed, 377 tests | Passed, 377 tests |
 | Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
-| `make hermes-ui-test` (TypeScript and Vitest renderer tests) | Passed, 477 tests | Passed, 477 tests | Not run directly (`podman build` rejects the short base image name without `unqualified-search-registries`; verified on both Docker engines) |
+| `make hermes-ui-test` (TypeScript and Vitest renderer tests) | Passed, 614 tests | Passed, 614 tests | Not run directly (`podman build` rejects the short base image name without `unqualified-search-registries`; verified on both Docker engines) |
 | `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |
 | `make webapp-test` with the lean executor (four content modes, terminals, DNS, and MCP) | Untested locally (no local Playwright environment) | Passed | Passed |
 | `COMPUTER_USE_ENABLED=true make webapp-test` | Untested locally (no local Playwright environment) | Passed | Passed |
 | `make computer-use-test` (SSH desktop CUA, takeover leases, Chromium sandbox, idle stop, variant switching) | Passed | Passed | Passed |
-| `make browser-use-test` (executor browser harness, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Passed | Passed |
+| `make browser-use-test` (executor `browser-harness==0.1.16`, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Passed | Passed |
 | `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Untested locally (no local Playwright environment) | Passed | Passed |
 | `make storage-test`, `make backup-test`, `make images-test`, `make plugins-test`, `make x402_treazury-test` | Passed | Passed | Passed |
+| Populated in-place `v1.0.8 -> v1.1.1` upgrade (`make down`, `make backup`, upgrade, two `make up` loads preserving schema 60->61 migration, transcripts, plugin state, WebApp auth, SSH, onion, and wallet identities) | Passed | Not run separately (covered by Docker Desktop ARM64 + `make storage-test` on Linux) | Not run separately (covered by Docker Desktop ARM64 + `make storage-test` on Linux) |
 | `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Passed | Passed | Passed |
 | `make podman-paths-test` (allowed and forbidden paths on a running stack) | n/a | n/a | Passed, 40 checks |
 
@@ -423,10 +424,11 @@ previous viewer's input, and display restart. The separate terminal and
 image download checks pass on both engines.
 
 The built-image checks in `tests/hermes_build.py` cover the downstream plugin
-auto-apply default, live-voice route guards, and Wave 4 built-image smoke
-checks on all three targets. Detailed behavioral tests for upstream-candidate
-topics live in the upstream test suites on their owning wave branches. Live
-providers and messengers remain unverified for these cases.
+auto-apply default, live-voice and `off`-mode skills-catalog route guards,
+executor-only `browser_exec` cron approval and guardian checks, and Wave 4
+built-image smoke checks on all three targets. Detailed behavioral tests for
+upstream-candidate topics live in the upstream test suites on their owning wave
+branches. Live providers and messengers remain unverified for these cases.
 
 ## Onion ingress qualification
 
@@ -612,18 +614,24 @@ For v1.1.1, all 17 rebased wave branches (`W1-1` through `W4-6`) pass
 `git show --check`, `scripts/check --base` (0 blocking), and Section 3 focused
 Python suites in offline Linux ARM64 Docker
 (`upstream_work/wave-rebase-evidence/v1.1.1/`).
-The combined replay (`stack-patches/v1.1.1/combined` at `5ea9831780`) passes
-`scripts/check --base 4f19896848` (24 checks, 1 skipped, 0 blocking, 2 known
-advisory env checks in `hermes_cli/env_loader.py` and
+The initial combined replay (`stack-patches/v1.1.1/combined` at `5ea9831780`)
+passes `scripts/check --base 4f19896848` (24 checks, 1 skipped, 0 blocking, 2
+known advisory env checks in `hermes_cli/env_loader.py` and
 `tools/browser_use_executor_runner.py`), 383/383 non-container-quirk combined
 Python test files (7,100 passed, 24 skipped across contracts, docs drift,
 prompt surface, approval, cron, MCP, desktop, browser, gateway, voice, and SSH
 suites; the 4 file-mode failures in `tests/cron/test_file_permissions.py`
 reproduce identically on unmodified v1.1.1 in the same container), Desktop
 `tsc --noEmit` plus Vitest (47 files, 641 tests), and `ui-tui` `tsc --noEmit`
-plus Vitest (2 files, 16 tests). With downstream patches `0002`-`0004` and
+plus Vitest (2 files, 16 tests). After merging the review-remediation fixes on
+`W3-1` (`95ce1807b9`) and `W3-3` (`cbb5f5a0d2`, `69548f5a9b`) into
+`stack-patches/v1.1.1/combined` (`6322613102`), the affected wave checks and
+combined `W3-1`/`W3-3`/`W4-5` suites (including the `browser_exec` cron
+`always_llm` guardian probe, `test_cronjob_edit_approval.py`,
+`test_executor_script.py`, `test_ssh_attachments.py`, `test_browser_use_cli.py`,
+and wire-contract suites) pass. With downstream patches `0002`-`0004` and
 `0008`-`0010` applied, `make hermes-ui-test` typechecks the full renderer and
-passes 26 files (477 tests). Cross-engine qualification for v1.1.1 is recorded
+passes 31 files (614 tests). Cross-engine qualification for v1.1.1 is recorded
 in [Packaged Hermes qualification](#packaged-hermes-qualification).
 
 For v1.0.8, the combined Python run at `edb40ae37b` covers changed tests,

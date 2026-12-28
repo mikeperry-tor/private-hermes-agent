@@ -20,7 +20,7 @@ upgrades.
   `backup/v1.0.6/*`, `backup/59e88db4b9/*`, `backup/v1.0.2/*`,
   `backup/0b92776a3d/*`, `backup/v1.0.0/*`, `backup/v0.23.5/*`,
   `backup/04be1bc06/*`, `backup/88a1c1f4b/*`, `backup/v0.23.4/*`,
-  `stack-patches/v1.1.1/combined` (`5ea9831780`),
+  `stack-patches/v1.1.1/combined` (`6322613102`),
   `stack-patches/v1.0.8/combined` (`3684e0e8ae`),
   `stack-patches/v1.0.6/combined` (`cfdc4c6123`),
   `stack-patches/v1.0.2/combined` (`a61a967fbe`),
@@ -106,26 +106,27 @@ Update this table in place as each phase and branch completes.
 | `W2-1` Explicit SSH client config | `feat/ssh-client-config` | `7cacd92886` | `ddb352a984` | 25 checks and focused Python suites (`v1.1.1/W2-1.log`) | `W2-1-ssh-client-config.md` | Reviewed | Done |
 | `W2-2` URL reference opt-out | `feat/url-reference-fetching` | `7cacd92886` | `2ae1ccb357` | 25 checks and focused Python suites (`v1.1.1/W2-2.log`) | `W2-2-url-reference-fetching.md` | Reviewed | Done |
 | `W2-3` Managed tool denials | `feat/managed-tool-denials` | `7cacd92886` | `2d89438da3` | 25 checks, prompt surface, and policy suites (`v1.1.1/W2-3.log`) | `W2-3-managed-tool-denials.md` | Reviewed | Done |
-| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `366378bb2d` | `60281cbe81` | 25 checks and focused Python suites including QuickJS refusal (`v1.1.1/W3-1.log`, `combined-polish.log`) | `W3-1-executor-desktop-placement.md` | Reviewed | Done |
+| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `366378bb2d` | `95ce1807b9` | 25 checks and focused Python suites including QuickJS refusal and executor-only `browser_exec` approval (`v1.1.1/W3-1.log`, `W3-1-approval.log`) | `W3-1-executor-desktop-placement.md` | Reviewed | Done |
 | `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `d2e90cfa7e` | `cade761c58` | 25 checks, wire contracts, ledger, and shell suites (`v1.1.1/W3-2.log`) | `W3-2-webapp-executor-terminals.md` | Reviewed | Done |
-| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `a26948ea6d` | `7c78f64a21` | 25 checks, wire contracts, ledger, cron consent, peer-files refusal, attachments, and SSH suites (`v1.1.1/W3-3.log`, `combined-polish.log`) | `W3-3-ssh-executor-isolation.md` | Reviewed | Done |
+| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `a26948ea6d` | `69548f5a9b` | 22-25 checks, wire contracts, ledger, cron consent snapshot and pre-lock inspection, edit-approval workdir, peer-files refusal, `native-inputs` and composer-paste attachments, and SSH suites (`v1.1.1/W3-3.log`, `W3-3-review-tests.log`) | `W3-3-ssh-executor-isolation.md` | Reviewed | Done |
 | `W4-1` MCP improvements | `feat/mcp-improvements` | `4f19896848` | `15f732386c` | 25 checks and full `tests/tools/mcp/` (`v1.1.1/W4-1.log`) | `W4-1-mcp-improvements.md` | Reviewed | Done |
 | `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `4f19896848` | `b3236aa5d7` | 25 checks (`v1.1.1/W4-2.log`) and combined Desktop `tsc` and `fallback.test.ts` (`v1.1.1/combined-ts-vitest.log`) | `W4-2-webapp-technical-json-highlighting.md` | Reviewed | Done |
 | `W4-3` Messaging connectors | `feat/messaging-connectors` | `4f19896848` | `bada243a98` | 25 checks and messaging suites (`v1.1.1/W4-3.log`) | `W4-3-messaging-connectors.md` | Reviewed | Done |
 | `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `4f19896848` | `8a2fe90d09` | 25 checks, voice, media, chunker, docs-drift, and schema suites, Desktop `tsc`, and voice, speech, and settings Vitest (`v1.1.1/W4-4.log`, `combined-ts-vitest.log`) | `W4-4-voice-stt-tts.md` | Reviewed | Done |
 | `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `4f19896848` | `e7298de9c4` | 25 checks and full `tests/approval/` (`v1.1.1/W4-5.log`) | `W4-5-tool-call-approval-hardening.md` | Reviewed | Done |
 | `W4-6` General bug fixes | `fix/general-bugfixes` | `4f19896848` | `eb95c0ad31` | 25 checks, PM baseline refresh, and cron and media suites (`v1.1.1/W4-6.log`) | `W4-6-general-bugfixes.md` | Reviewed | Done |
-| Phase 2: Combined replay | `stack-patches/v1.1.1/combined` | `4f19896848` | `5ea9831780` | 24 checks (1 skipped), 383/383 non-container-quirk Python files (7,100 passed, 24 skipped), Desktop `tsc` and Vitest (47 files, 641 tests), `ui-tui` `tsc` and Vitest (16/16) | n/a | Reviewed | Done |
+| Phase 2: Combined replay | `stack-patches/v1.1.1/combined` | `4f19896848` | `6322613102` | 24 checks (1 skipped), combined W3-1/W3-3/W4-5 Python suites (including `browser_exec` cron `always_llm` guardian probe, edit-approval, attachments, and contract tests), full Desktop `tsc` and Vitest (`make hermes-ui-test`, 31 files, 614 tests), and prior full-tree 7,100 Python + 641 Desktop + 16 `ui-tui` baseline | n/a | Reviewed | Done |
 | Pause: Private Hermes v1.1.1 | Candidate export and downstream patches | `4f19896848` | `0001`-`0004` and `0008`-`0010` (`0011`-`0014` dropped) | All seven patches apply in order; cross-engine qualification passed on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux Docker, and Debian 13 ARM64 rootless Podman | n/a | Reviewed (paused for optional full-series audit) | Done |
 | Phase 3: Rebase for submission | `W1-1` through `W4-6` | `5a5d37bc4d` (latest `origin/main`) | Pending operator go-ahead | Pending Stage 2 | 17 drafts to refresh | Pending | Pending |
 
 #### Open findings and next action
 
 - Stage 1 (`v1.1.1`) wave rebase, `stack-patches/v1.1.1/combined`
-  (`5ea9831780`), patch export (`0001`-`0004`, `0008`-`0010`; `0011`-`0014`
-  dropped), and cross-engine qualification on macOS Docker Desktop ARM64,
-  Debian 13 ARM64 native Linux Docker, and Debian 13 ARM64 rootless Podman are
-  complete.
+  (`6322613102`), patch export (`0001`-`0004`, `0008`-`0010`; `0011`-`0014`
+  dropped), review-fix remediation, populated `v1.0.8 -> v1.1.1` in-place
+  upgrade qualification, and cross-engine qualification on macOS Docker Desktop
+  ARM64, Debian 13 ARM64 native Linux Docker, and Debian 13 ARM64 rootless
+  Podman are complete.
 - Paused per operator instruction for the optional full-series audit of all
   carried Hermes patches on `v1.1.1`, and before Stage 2 (`origin/main`
   `5a5d37bc4d`) and `upstream_work/submissions/W*.md` refresh.
@@ -268,7 +269,7 @@ cross-engine qualification and the operator confirms Stage 2 timing:
 
 ### v1.1.1 build provenance
 
-`stack-patches/v1.1.1/combined` (`5ea9831780`)
+`stack-patches/v1.1.1/combined` (`6322613102`)
 includes all 17 local wave branches on Hermes v1.1.1
 (`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`, image index
 `sha256:ddd4943cdf27b97202d3d045490bc4413cddfffd7d91ba7b04f06964b977ec6f`,
@@ -276,8 +277,8 @@ renderer `sourceHash`
 `2dc98b5acb17f3cb60080b3410a6e7133d631e88012fb477ad1e2957f4314d95`). The
 [export rules](../update-workflow.md#rebuild-the-candidate-patch-for-a-new-release)
 produce `components/hermes/patches/0001-upstream-candidates.patch`
-(419 paths, SHA-256
-`1c43033af8105210897814456d80dd813eb3c4c81d6968a5dfcc0397be157c2b`).
+(422 paths, SHA-256
+`1f8d966a4a0fae2dbdab3c75a9c142640f68faa2f04eab07b05f4f4e16560a65`).
 Standalone patches `0011`-`0014` are folded into `0001` via `W3-3`, `W4-4`, and
 `W4-6`. All seven patches (`0001`-`0004` and `0008`-`0010`) apply in order to
 the pinned source, and cross-engine qualification is recorded in

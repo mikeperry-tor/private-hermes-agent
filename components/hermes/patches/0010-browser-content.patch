@@ -1,3 +1,47 @@
+diff --git a/apps/desktop/src/api/skill-catalog.ts b/apps/desktop/src/api/skill-catalog.ts
+index 98f8001303..be62037c9b 100644
+--- a/apps/desktop/src/api/skill-catalog.ts
++++ b/apps/desktop/src/api/skill-catalog.ts
+@@ -1,7 +1,11 @@
+ import { capabilityScoped, type ProfileScope, profileScopeKey } from '@/api/client'
++import { browserContentMode } from '@/components/ui/private-content'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+ import type { CatalogAction, CatalogOperation, CatalogPreview, CatalogProvider, CatalogReview } from '@/types/skill-catalog'
+ import type { SkillHubResult } from '@/types/skill-hub'
+ 
++const EXTERNAL_CATALOG_DISABLED = 'External catalog browsing is disabled by deployment policy.'
++
+ export interface ProviderSearchPage {
+   results: (SkillHubResult & { provider?: CatalogProvider })[]
+   next_cursor?: string | null
+@@ -29,9 +33,13 @@ export function searchProvider(profile: ProfileScope, source: string, query: str
+ 
+   if (cursor) { params.set('cursor', cursor) }
+ 
+-  const request = (searchQueues.get(scope) ?? Promise.resolve()).then(() => {
++  const request = (searchQueues.get(scope) ?? Promise.resolve()).then(async () => {
+     // Query text or source changes can retire this search while it waits for its turn.
+     signal?.throwIfAborted()
++    if (isBrowserHostedDesktop() && (await browserContentMode()) === 'off') {
++      throw new Error(EXTERNAL_CATALOG_DISABLED)
++    }
++    signal?.throwIfAborted()
+ 
+     return catalogRequest<ProviderSearchPage>(pin, `search?${params}`)
+   })
+@@ -45,7 +53,11 @@ export function searchProvider(profile: ProfileScope, source: string, query: str
+   return request
+ }
+ 
+-export function previewProvider(profile: ProfileScope, identifier: string, version?: string) {
++export async function previewProvider(profile: ProfileScope, identifier: string, version?: string) {
++  if (isBrowserHostedDesktop() && (await browserContentMode()) === 'off') {
++    throw new Error(EXTERNAL_CATALOG_DISABLED)
++  }
++
+   const params = new URLSearchParams({ identifier })
+ 
+   if (version) { params.set('version', version) }
 diff --git a/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx b/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx
 index 6c66d196d7..30cdc8deb1 100644
 --- a/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx
@@ -269,6 +313,233 @@ index 0000000000..d59bfaa1e5
 +  await vi.runAllTimersAsync()
 +  expect(prefetchQuery).toHaveBeenCalledOnce()
 +})
+diff --git a/apps/desktop/src/app/capabilities/catalog/private-provider-catalog.test.tsx b/apps/desktop/src/app/capabilities/catalog/private-provider-catalog.test.tsx
+new file mode 100644
+index 0000000000..7bbc0c2652
+--- /dev/null
++++ b/apps/desktop/src/app/capabilities/catalog/private-provider-catalog.test.tsx
+@@ -0,0 +1,149 @@
++// @vitest-environment jsdom
++import { QueryClientProvider } from '@tanstack/react-query'
++import { cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
++import { createElement, type ReactNode } from 'react'
++import { MemoryRouter } from 'react-router'
++import { afterEach, expect, it, vi } from 'vitest'
++
++import { queryClient } from '@/lib/query-client'
++import type { SkillInfo } from '@/types/hermes'
++
++import official from './provider-fixtures/official-ready.json'
++import preview from './provider-fixtures/preview-ready.json'
++import search from './provider-fixtures/search-first-page.json'
++
++const sources = official.provider_sources
++
++afterEach(() => {
++  cleanup()
++  queryClient.clear()
++  delete document.documentElement.dataset.hermesDesktopHost
++  vi.restoreAllMocks()
++  vi.unstubAllGlobals()
++  vi.resetModules()
++})
++
++function stubLocalPolicy(mode: string) {
++  document.documentElement.dataset.hermesDesktopHost = 'browser'
++  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
++    const url = String(input)
++
++    if (url === '/api/private-content/policy') {
++      return new Response(JSON.stringify({ mode, origins: [] }), {
++        headers: { 'Content-Type': 'application/json' }
++      })
++    }
++
++    throw new Error('Unexpected fetch request: ' + url)
++  })
++  vi.stubGlobal('fetch', fetchMock)
++  return fetchMock
++}
++
++const wrapper = ({ children }: { children: ReactNode }) =>
++  createElement(QueryClientProvider, { client: queryClient }, children)
++
++it.each([
++  ['local gateway', { connectionId: 'local', profile: 'alice' }],
++  ['saved gateway', { connectionId: 'saved-remote', profile: 'remote-alice' }]
++])('blocks provider search and preview in off mode for %s while keeping installed skills', async (_label, profile) => {
++  const fetchMock = stubLocalPolicy('off')
++  const api = vi.fn(async ({ path }: { path: string }) => {
++    if (path === '/api/skills/hub/official') { return official }
++
++    if (path === '/api/skills/hub/updates') { return { updates: [] } }
++
++    if (path.startsWith('/api/skills/hub/search') || path.startsWith('/api/skills/hub/preview')) {
++      throw new Error('Provider discovery must not run in off mode: ' + path)
++    }
++
++    throw new Error('Unexpected api request: ' + path)
++  })
++  window.hermesDesktop = { api } as unknown as typeof window.hermesDesktop
++
++  const { previewProvider, searchProvider } = await import('@/api/skill-catalog')
++  const { useProviderCatalog } = await import('./provider-catalog')
++  const { ProviderDetail } = await import('./provider-detail')
++  const { SkillCatalog } = await import('./skill-catalog')
++
++  await expect(searchProvider(profile, sources[0].id, '', null)).rejects.toThrow(
++    'External catalog browsing is disabled by deployment policy.'
++  )
++  await expect(previewProvider(profile, search.results[0].identifier)).rejects.toThrow(
++    'External catalog browsing is disabled by deployment policy.'
++  )
++
++  const hook = renderHook(
++    ({ q }: { q: string }) => useProviderCatalog(sources as never, profile, q),
++    { wrapper, initialProps: { q: '' } }
++  )
++  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/private-content/policy', expect.anything()))
++  hook.rerender({ q: 'deploy' })
++  await new Promise(resolve => setTimeout(resolve, 25))
++  expect(hook.result.current.entries).toEqual([])
++  hook.unmount()
++
++  const entry = {
++    id: search.results[0].identifier,
++    name: search.results[0].name,
++    description: search.results[0].description,
++    source: sources[0].id,
++    identifier: search.results[0].identifier,
++    installIdentifier: search.results[0].identifier,
++    provider: search.results[0].provider
++  }
++  render(createElement(QueryClientProvider, { client: queryClient },
++    createElement(ProviderDetail, { entry: entry as never, profile })
++  ))
++  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('External catalog browsing is disabled by deployment policy.'))
++  cleanup()
++
++  const installedSkill: SkillInfo = {
++    name: 'Local notes',
++    category: 'productivity',
++    description: 'Local installed skill',
++    enabled: true,
++    provenance: 'agent'
++  }
++  render(createElement(
++    MemoryRouter,
++    null,
++    createElement(
++      QueryClientProvider,
++      { client: queryClient },
++      createElement(SkillCatalog, {
++        installedPending: false,
++        profile,
++        renderInstalledAction: skill => createElement('button', { type: 'button' }, `Toggle ${skill.name}`),
++        renderInstalledDetail: skill => createElement('p', null, skill.description),
++        skills: [installedSkill]
++      })
++    )
++  ))
++  await waitFor(() => expect(screen.getByText('Local Notes')).toBeTruthy())
++  expect(screen.getByText('Toggle Local notes')).toBeTruthy()
++  expect(api.mock.calls.some(([req]) => req.path.startsWith('/api/skills/hub/search') || req.path.startsWith('/api/skills/hub/preview'))).toBe(false)
++})
++
++it('allows provider search and preview in tor_proxied mode', async () => {
++  stubLocalPolicy('tor_proxied')
++  const profile = { connectionId: 'local', profile: 'alice' }
++  const api = vi.fn(async ({ path }: { path: string }) => {
++    if (path.startsWith('/api/skills/hub/search')) { return search }
++
++    if (path.startsWith('/api/skills/hub/preview')) { return preview }
++
++    throw new Error('Unexpected api request: ' + path)
++  })
++  window.hermesDesktop = { api } as unknown as typeof window.hermesDesktop
++
++  const { previewProvider } = await import('@/api/skill-catalog')
++  const { useProviderCatalog } = await import('./provider-catalog')
++
++  const hook = renderHook(() => useProviderCatalog(sources as never, profile, ''), { wrapper })
++  await waitFor(() => expect(hook.result.current.entries).toHaveLength(search.results.length))
++  const detail = await previewProvider(profile, search.results[0].identifier)
++  expect(detail.skill_md).toBe(preview.skill_md)
++  expect(api.mock.calls.some(([req]) => req.path.startsWith('/api/skills/hub/search'))).toBe(true)
++  expect(api.mock.calls.some(([req]) => req.path.startsWith('/api/skills/hub/preview'))).toBe(true)
++})
+diff --git a/apps/desktop/src/app/capabilities/catalog/provider-catalog.ts b/apps/desktop/src/app/capabilities/catalog/provider-catalog.ts
+index 8310894dd6..c4f09cf81a 100644
+--- a/apps/desktop/src/app/capabilities/catalog/provider-catalog.ts
++++ b/apps/desktop/src/app/capabilities/catalog/provider-catalog.ts
+@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react'
+ import { type ProfileScope, profileScopeKey } from '@/api/client'
+ import { type ProviderSearchPage, searchProvider } from '@/api/skill-catalog'
+ import { getSkillHubUpdates, type SkillHubUpdatesResponse } from '@/api/skills'
++import { useExternalPolicy } from '@/components/ui/private-content'
+ import { memoArgs } from '@/lib/memo-args'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+ import { queryClient } from '@/lib/query-client'
+ import { HUB_SOURCES_KEY } from '@/store/hub-actions'
+ import type { CatalogSource } from '@/types/skill-catalog'
+@@ -129,7 +131,10 @@ function nextCursor(pages: SourcePage[] | undefined): string | null {
+  * cursors again to the depth it had reached, never another source's.
+  */
+ export function useProviderCatalog(sources: CatalogSource[], profile: ProfileScope, query: string) {
+-  const ready = sources.filter(source => source.state === 'ready' && source.searchable)
++  const browserHosted = isBrowserHostedDesktop()
++  const policy = useExternalPolicy()
++  const externalAllowed = !browserHosted || Boolean(policy && policy.mode !== 'off')
++  const ready = externalAllowed ? sources.filter(source => source.state === 'ready' && source.searchable) : []
+   const scope = profileScopeKey(profile)
+   const liveKey = ready.map(source => source.id).join('\n')
+   const [loadingMore, setLoadingMore] = useState<ReadonlySet<string>>(new Set())
+diff --git a/apps/desktop/src/app/capabilities/catalog/provider-detail.tsx b/apps/desktop/src/app/capabilities/catalog/provider-detail.tsx
+index daa4d43769..dc55c5ba71 100644
+--- a/apps/desktop/src/app/capabilities/catalog/provider-detail.tsx
++++ b/apps/desktop/src/app/capabilities/catalog/provider-detail.tsx
+@@ -3,7 +3,9 @@ import { useQuery } from '@tanstack/react-query'
+ import { type ProfileScope, profileScopeKey } from '@/api/client'
+ import { previewProvider } from '@/api/skill-catalog'
+ import { Button } from '@/components/ui/button'
++import { useExternalPolicy } from '@/components/ui/private-content'
+ import { useI18n } from '@/i18n'
++import { isBrowserHostedDesktop } from '@/lib/platform'
+ import type { CatalogAction, CatalogSource } from '@/types/skill-catalog'
+ 
+ import { CatalogAlert } from './catalog-alert'
+@@ -38,18 +40,28 @@ export function ProviderNotices({ catalog, check, sources, onRefresh }: { catalo
+ export function ProviderDetail({ entry, profile }: { entry: CatalogEntry; profile: ProfileScope }) {
+   const { t } = useI18n()
+   const c = t.catalog.provider
++  const browserHosted = isBrowserHostedDesktop()
++  const policy = useExternalPolicy()
++  const externalAllowed = !browserHosted || Boolean(policy && policy.mode !== 'off')
+ 
+   const query = useQuery({
+     queryKey: [PROVIDER_PREVIEW_KEY, profileScopeKey(profile), entry.identifier, entry.version],
+     queryFn: () => previewProvider(profile, entry.identifier, entry.version || undefined),
++    enabled: externalAllowed,
+     staleTime: 60_000, retry: false
+   })
+ 
+   return <section className="space-y-3">
+     <p>{c.status[entry.management?.managed_state ?? entry.provider!.managed_state]}</p>
+     {entry.management?.managed_state === 'installed' && <p>{c.managed}</p>}
+-    {query.isPending && <p role="status">{t.skills.loading}</p>}
+-    {query.error && <><p role="alert">{query.error.message}</p><Button onClick={() => void query.refetch()} size="sm" variant="secondary">{t.catalog.retry}</Button></>}
+-    {query.data && <><h4>{c.preview}</h4><pre className="whitespace-pre-wrap break-words text-xs text-(--ui-text-secondary)">{query.data.skill_md}</pre></>}
++    {browserHosted && policy?.mode === 'off' ? (
++      <p role="alert">External catalog browsing is disabled by deployment policy.</p>
++    ) : (
++      <>
++        {(!externalAllowed || query.isPending) && <p role="status">{t.skills.loading}</p>}
++        {externalAllowed && query.error && <><p role="alert">{query.error.message}</p><Button onClick={() => void query.refetch()} size="sm" variant="secondary">{t.catalog.retry}</Button></>}
++        {externalAllowed && query.data && <><h4>{c.preview}</h4><pre className="whitespace-pre-wrap break-words text-xs text-(--ui-text-secondary)">{query.data.skill_md}</pre></>}
++      </>
++    )}
+   </section>
+ }
 diff --git a/apps/desktop/src/app/chat/composer/attachments.tsx b/apps/desktop/src/app/chat/composer/attachments.tsx
 index f332ff4f8d..cd44886273 100644
 --- a/apps/desktop/src/app/chat/composer/attachments.tsx

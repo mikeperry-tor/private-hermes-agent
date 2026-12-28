@@ -464,7 +464,7 @@ asyncio.run(check())
         raise RuntimeError(result.stderr)
     result = run('run', '--rm', '--network', 'none', '-e', 'WEBAPP_EXTERNAL_CONTENT=tor_proxied',
                  '--entrypoint', PYTHON, IMAGE, '-c', r"""
-import asyncio, inspect, shutil
+import asyncio, inspect, json, os, shutil
 from fastapi import HTTPException
 from approval.context import get_cron_job_context
 from gateway.config import GatewayConfig
@@ -475,6 +475,7 @@ from plugins.platforms.google_chat.adapter import GoogleChatAdapter
 from plugins.platforms.signal.adapter import _encode_attachment_data_uri
 from plugins.platforms.simplex.adapter import _SHARED_FILES
 from speech.synthesis.openai_compatible import _is_response_format_rejection
+from tools import browser_use_cli
 from tools.calls import CallIds, _pre_dispatch_guards
 from tools.mcp.manager import get_mcp_server_instructions
 from tools.mcp.policy import _McpUnwrappedResult
@@ -504,6 +505,30 @@ async def check_voice_live_routes():
 
 asyncio.run(check_voice_live_routes())
 
+# Combined W3-1 + W4-5: executor-only browser_exec enforces cron deny and always_llm guardian before dispatch.
+dispatched = []
+guardian_calls = []
+
+def fake_browser_exec(cache_key, code, session, timeout_s, task_id):
+    dispatched.append(code)
+    return json.dumps({'success': True})
+
+with patch.dict(os.environ, {'HERMES_CRON_SESSION': '1', 'HERMES_CRON_JOB_ID': 'build-probe'}), \
+     patch('bots.desktop.placement.executor_only', return_value=True), \
+     patch('tools.browser_use_executor.execute', side_effect=fake_browser_exec):
+    with patch('approval.context._get_cron_approval_mode', return_value='deny'):
+        res = json.loads(browser_use_cli.browser_exec(code='print(1)', task_id='build-probe'))
+        assert 'error' in res and not dispatched, (res, dispatched)
+    with patch('approval.context._get_cron_approval_mode', return_value='always_llm'), \
+         patch('approval.smart._smart_approve', side_effect=lambda cmd, _d: (guardian_calls.append(cmd), 'deny')[1]):
+        res = json.loads(browser_use_cli.browser_exec(code='print(2)', task_id='build-probe'))
+        assert 'error' in res and not dispatched and len(guardian_calls) == 1, (res, dispatched, guardian_calls)
+    guardian_calls.clear()
+    with patch('approval.context._get_cron_approval_mode', return_value='always_llm'), \
+         patch('approval.smart._smart_approve', side_effect=lambda cmd, _d: (guardian_calls.append(cmd), 'approve')[1]):
+        res = json.loads(browser_use_cli.browser_exec(code='print(3)', task_id='build-probe'))
+        assert res.get('success') is True and dispatched == ['print(3)'] and len(guardian_calls) == 1, (res, dispatched, guardian_calls)
+
 # Built-image smoke checks for promoted Wave 4 upstream candidates (full behavioral
 # coverage runs in upstream pytest on W4-3, W4-4, and W4-5).
 assert shutil.which('ffmpeg') and shutil.which('ffprobe')
@@ -519,7 +544,61 @@ assert blocked is not None and blocked[1] == 'plugin_block' and 'sentinel' not i
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
-    print('PASS: downstream plugin auto-apply default, live-voice route guards, and Wave 4 built-image smoke checks')
+    # Downstream 0008: skills hub search/preview (stock and plugin provider) fail closed in off mode,
+    # and /api/skills/hub/sources skips hermes-index availability/featured network fetches.
+    result = run('run', '--rm', '--network', 'none', '-e', 'WEBAPP_EXTERNAL_CONTENT=off',
+                 '--entrypoint', PYTHON, IMAGE, '-c', r"""
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import patch
+from fastapi import HTTPException
+from hermes_cli.skill_catalog import http as skill_catalog_http
+from hermes_cli.web_routers import skills as skills_routes
+
+async def check():
+    for path in ('/api/skills/hub/search', '/api/skills/hub/preview'):
+        req = SimpleNamespace(url=SimpleNamespace(path=path), query_params={}, method='GET')
+        try:
+            await skill_catalog_http.delegate(req, lambda _r: None)
+        except HTTPException as exc:
+            assert exc.status_code == 403, exc
+        else:
+            raise AssertionError(f'Expected 403 from CatalogRoute.delegate for {path} in off mode')
+    for call in (
+        skills_routes.search_skills_hub(q='weather', source='all'),
+        skills_routes.preview_skill_hub(identifier='plugin.corp:weather'),
+    ):
+        try:
+            await call
+        except HTTPException as exc:
+            assert exc.status_code == 403, exc
+        else:
+            raise AssertionError('Expected 403 from skills hub route in off mode')
+
+    class ForbiddenIndexSource:
+        def source_id(self):
+            return 'hermes-index'
+
+        @property
+        def is_available(self):
+            raise AssertionError('hermes-index is_available must not be read in off mode')
+
+        def search(self, *args, **kwargs):
+            raise AssertionError('hermes-index search must not run in off mode')
+
+    with patch.object(skills_routes, '_hub_sources', return_value=[ForbiddenIndexSource()]), \
+         patch.object(skills_routes, '_installed_hub_identifiers', return_value={'official/demo': {'name': 'demo'}}), \
+         patch('tools.skills_hub_search.searched_sources', side_effect=lambda srcs: srcs):
+        payload = await skills_routes.list_skills_hub_sources()
+        assert payload['index_available'] is False and payload['featured'] == [], payload
+        assert payload['sources'] == [{'id': 'hermes-index', 'label': 'Hermes Index', 'available': False, 'searchable': True}], payload
+        assert payload['installed'] == {'official/demo': {'name': 'demo'}}, payload
+
+asyncio.run(check())
+""", check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
+    print('PASS: downstream plugin auto-apply default, live-voice/catalog route guards, and Wave 4 built-image smoke checks')
     print('PASS: native dispatch/version, selected rebuilt renderer, strict modes and profile-override resistance')
 
 
