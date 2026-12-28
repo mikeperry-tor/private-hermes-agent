@@ -1,8 +1,8 @@
 diff --git a/agent/system_prompt.py b/agent/system_prompt.py
-index 4fdf019627..f2808bdca9 100644
+index 1356dd2afb..eabfbed206 100644
 --- a/agent/system_prompt.py
 +++ b/agent/system_prompt.py
-@@ -478,6 +478,9 @@ def _default_platform_hint(platform_key: str, tool_names: Any = ()) -> str:
+@@ -545,6 +545,9 @@ def _default_platform_hint(platform_key: str, tool_names: Any = ()) -> str:
                  hint = " ".join([hint.rstrip(), *_notes])
          except Exception:
              pass
@@ -31,12 +31,12 @@ index bbe2bd619f..6ddefbbea8 100644
  _bootstrap_applied = False
  _HAPPY_EYEBALLS_DELAY_SECONDS = 0.25
 diff --git a/hermes_cli/config_defaults.py b/hermes_cli/config_defaults.py
-index dbaf7ba2e2..f51f84b963 100644
+index 982b588234..c5562d5867 100644
 --- a/hermes_cli/config_defaults.py
 +++ b/hermes_cli/config_defaults.py
-@@ -1660,9 +1660,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
-         # Updates found are applied by auto_apply; `hermes plugins update <name>` applies one now
-         # (catalog and tracked git plugins, scan-gated by that same pipeline).
+@@ -1652,9 +1652,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
+         # Plugin update-check cadence, hours (gateway tick; 0 disables checks AND auto_apply below).
+         # auto_apply applies what it finds; `hermes plugins update <name>` applies one now (same scan gate).
          "auto_update_check_hours": 24,
 -        # Unattended apply, on by default (off: `hermes plugins auto-update off` / Desktop's Plugins
 -        # tab). Same scan/consent pipeline as the manual update; anything needing consent is skipped.
@@ -44,9 +44,9 @@ index dbaf7ba2e2..f51f84b963 100644
 +        # Private Hermes keeps unattended plugin auto-apply disabled by default;
 +        # operators can still opt in explicitly in config.yaml.
 +        "auto_apply": False,
+         # Characters all plugin system-prompt sections share. 0 = what a file such as AGENTS.md gets.
+         "system_prompt_sections_max_chars": 0,
          # Where third-party Python plugins run. in_process: imported into Hermes (default).
-         # host: one plugin-host process per profile runs them and they reach Hermes only through
-         # ctx (a crashing or hanging plugin takes down its host, which restarts; Hermes keeps
 diff --git a/hermes_cli/plugins_cadence.py b/hermes_cli/plugins_cadence.py
 index 41dbc28683..671f9230ca 100644
 --- a/hermes_cli/plugins_cadence.py
@@ -70,7 +70,7 @@ index 41dbc28683..671f9230ca 100644
  
  def _read_config_value(section: str, key: str):
 diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
-index d727edce23..9b16463545 100644
+index 7afeb9947d..04b13b4c31 100644
 --- a/hermes_cli/web_server.py
 +++ b/hermes_cli/web_server.py
 @@ -215,6 +215,9 @@ def _get_pty_active_session_files(app: FastAPI) -> dict[str, Path]:

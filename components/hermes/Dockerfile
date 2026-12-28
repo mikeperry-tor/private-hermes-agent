@@ -1,5 +1,5 @@
-# Official v1.0.8, source a6a705983d77be85fa50121eb5f7768f4f6c321d.
-FROM nousresearch/hermes-agent@sha256:9e2becbb852d515be0261ae813bffbfc5bd0389446e90e7518f93b4d58be90a0 AS upstream
+# Official v1.1.1, source 4f19896848cf7d09d934ec99c12f1c2e6c7de6ec.
+FROM nousresearch/hermes-agent@sha256:ddd4943cdf27b97202d3d045490bc4413cddfffd7d91ba7b04f06964b977ec6f AS upstream
 
 FROM upstream AS webapp-build
 COPY components/hermes/verify-build.mjs /tmp/verify-build.mjs

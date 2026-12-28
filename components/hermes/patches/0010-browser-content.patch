@@ -1,5 +1,5 @@
 diff --git a/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx b/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx
-index d2a4b44ab7..81045b2147 100644
+index 6c66d196d7..30cdc8deb1 100644
 --- a/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx
 +++ b/apps/desktop/src/app/capabilities/catalog/catalog-card.tsx
 @@ -1,3 +1,4 @@
@@ -17,7 +17,7 @@ index d2a4b44ab7..81045b2147 100644
        className={cn('block w-full object-contain', className)}
        decoding="async"
 diff --git a/apps/desktop/src/app/capabilities/catalog/catalog-data.ts b/apps/desktop/src/app/capabilities/catalog/catalog-data.ts
-index b2e14b2175..ba7d7d9188 100644
+index 700f175e45..a83172e22a 100644
 --- a/apps/desktop/src/app/capabilities/catalog/catalog-data.ts
 +++ b/apps/desktop/src/app/capabilities/catalog/catalog-data.ts
 @@ -1,6 +1,8 @@
@@ -28,8 +28,8 @@ index b2e14b2175..ba7d7d9188 100644
 +import { isBrowserHostedDesktop } from '@/lib/platform'
  import { CATALOG_ORIGIN } from '@/lib/plugin-catalog'
  import { queryClient } from '@/lib/query-client'
- 
-@@ -240,6 +242,14 @@ export function parseCatalog(kind: CatalogKind, data: unknown): CatalogEntry[] {
+ import type { CatalogManagedInstallation, CatalogProvider } from '@/types/skill-catalog'
+@@ -248,6 +250,14 @@ export function parseCatalog(kind: CatalogKind, data: unknown): CatalogEntry[] {
  }
  
  export async function fetchCatalog(kind: CatalogKind): Promise<CatalogEntry[]> {
@@ -44,7 +44,7 @@ index b2e14b2175..ba7d7d9188 100644
    // Bound inactivity, not total transfer time: a large skills snapshot can
    // take minutes on a healthy slow connection. Headers and each body chunk
    // get the same deadline; an actually stalled download still terminates.
-@@ -255,12 +265,22 @@ export async function fetchCatalog(kind: CatalogKind): Promise<CatalogEntry[]> {
+@@ -263,12 +273,22 @@ export async function fetchCatalog(kind: CatalogKind): Promise<CatalogEntry[]> {
  
    try {
      // Same published snapshots as the docs galleries; no per-entry fan-out.
@@ -71,7 +71,7 @@ index b2e14b2175..ba7d7d9188 100644
        throw new Error(`Catalog HTTP ${response.status}`)
      }
  
-@@ -334,29 +354,49 @@ export function useCatalog(kind: CatalogKind, wanted = true) {
+@@ -342,29 +362,49 @@ export function useCatalog(kind: CatalogKind, wanted = true) {
  
  /** Warm a catalog while the browser is idle so switching tabs doesn't pay the fetch + parse. */
  export function prefetchCatalogWhenIdle(kind: CatalogKind) {
@@ -355,7 +355,7 @@ index 47b5387683..37f9e38df0 100644
 +  return () => { disposed = true; cleanup() }
 +}
 diff --git a/apps/desktop/src/app/chat/right-rail/preview-file.tsx b/apps/desktop/src/app/chat/right-rail/preview-file.tsx
-index 8913b2b582..55ad8fd1de 100644
+index 4a9f87eaf6..5a2bc0c2cd 100644
 --- a/apps/desktop/src/app/chat/right-rail/preview-file.tsx
 +++ b/apps/desktop/src/app/chat/right-rail/preview-file.tsx
 @@ -1,3 +1,4 @@
@@ -363,7 +363,7 @@ index 8913b2b582..55ad8fd1de 100644
  import { fileUrlToNativePath } from '@hermes/shared'
  import { useStore } from '@nanostores/react'
  import type * as React from 'react'
-@@ -403,7 +404,7 @@ function MarkdownTable({ className, ...rest }: ComponentProps<'table'>) {
+@@ -404,7 +405,7 @@ function MarkdownTable({ className, ...rest }: ComponentProps<'table'>) {
  
  function MarkdownImage({ alt, src, ...rest }: ComponentProps<'img'>) {
    return (
@@ -372,7 +372,7 @@ index 8913b2b582..55ad8fd1de 100644
        alt={alt ?? ''}
        className="my-3 max-h-96 w-auto max-w-full rounded-lg border border-border object-contain shadow-sm"
        src={src}
-@@ -1428,7 +1429,7 @@ export function LocalFilePreview({ autoReloadKey = 0, initialSource = false, onC
+@@ -1464,7 +1465,7 @@ export function LocalFilePreview({ autoReloadKey = 0, initialSource = false, onC
    if (isImage && state.dataUrl) {
      return (
        <div className="flex h-full w-full items-center justify-center overflow-auto bg-transparent p-4">
@@ -381,7 +381,7 @@ index 8913b2b582..55ad8fd1de 100644
            alt={target.label}
            className="max-h-full max-w-full rounded-lg object-contain shadow-sm"
            draggable={false}
-@@ -1441,7 +1442,7 @@ export function LocalFilePreview({ autoReloadKey = 0, initialSource = false, onC
+@@ -1477,7 +1478,7 @@ export function LocalFilePreview({ autoReloadKey = 0, initialSource = false, onC
    if (isPdf && state.dataUrl && pdfUrl) {
      return (
        <div className="h-full w-full overflow-hidden bg-transparent">
@@ -512,10 +512,10 @@ index fa2b554ada..138615db01 100644
      ) : null
    ].filter(Boolean)
 diff --git a/apps/desktop/src/app/context-menu/target.ts b/apps/desktop/src/app/context-menu/target.ts
-index 367ed60679..9edb2fce90 100644
+index 0c0bb17ad1..dfde018f3b 100644
 --- a/apps/desktop/src/app/context-menu/target.ts
 +++ b/apps/desktop/src/app/context-menu/target.ts
-@@ -23,6 +23,7 @@ export interface ContextMenuDomTarget {
+@@ -24,6 +24,7 @@ export interface ContextMenuDomTarget {
    linkUrl: string
    /** Source URL of the clicked image, when the click landed on one. */
    imageUrl: string
@@ -523,16 +523,16 @@ index 367ed60679..9edb2fce90 100644
    /** True when the click landed on an `<img>` (imageUrl may still be empty
     *  for a broken image; Copy image works through coordinates either way). */
    onImage: boolean
-@@ -107,6 +108,7 @@ export function resolveDomTarget(element: Element | null): ContextMenuDomTarget
+@@ -108,6 +109,7 @@ export function resolveDomTarget(element: Element | null): ContextMenuDomTarget
      // A placeholder anchor is not a link the menu can act on.
      linkUrl: linkUrl === '#' ? '' : linkUrl,
      imageUrl: image instanceof HTMLImageElement ? image.currentSrc || image.src : '',
 +    imageSuggestedName: image instanceof HTMLImageElement ? image.dataset.privateImageFilename : undefined,
      onImage: Boolean(image),
-     selectionText: window.getSelection()?.toString().trim() ?? '',
-     reply: replyMenuTarget(element, window.getSelection()?.toString().trim() ?? '')
+     // An intact select-all of a windowed file preview copies its whole buffer,
+     // not the rendered rows the DOM selection holds.
 diff --git a/apps/desktop/src/app/library/library-collections.tsx b/apps/desktop/src/app/library/library-collections.tsx
-index d5d84bd5ea..753f9316ef 100644
+index 8103de0dd6..ae337c4046 100644
 --- a/apps/desktop/src/app/library/library-collections.tsx
 +++ b/apps/desktop/src/app/library/library-collections.tsx
 @@ -1,3 +1,4 @@
@@ -540,7 +540,7 @@ index d5d84bd5ea..753f9316ef 100644
  import { memo, useEffect, useState } from 'react'
  
  import { CopyButton } from '@/components/ui/copy-button'
-@@ -72,7 +73,7 @@ export const ItemThumb = memo(function ItemThumb({ chat, className, item }: Thum
+@@ -77,7 +78,7 @@ export const ItemThumb = memo(function ItemThumb({ chat, className, item }: Thum
          </span>
        ) : (
          src && (
@@ -550,7 +550,7 @@ index d5d84bd5ea..753f9316ef 100644
        )}
      </span>
 diff --git a/apps/desktop/src/app/library/library-image-view.tsx b/apps/desktop/src/app/library/library-image-view.tsx
-index 6c1321a4e5..3e0731503c 100644
+index 235a74d7df..d5b8f125a5 100644
 --- a/apps/desktop/src/app/library/library-image-view.tsx
 +++ b/apps/desktop/src/app/library/library-image-view.tsx
 @@ -1,3 +1,5 @@
@@ -562,7 +562,7 @@ index 6c1321a4e5..3e0731503c 100644
 @@ -91,6 +93,8 @@ export function ImagePreview(props: ImagePreviewProps) {
    const item = items[index]!
    const chat = chatOfItem(chats, item)
-   const { failed, src } = useItemImageSrc(item, chat)
+   const { failed, src } = useItemImageSrc(item, chat, 'open')
 +  const browser = isBrowserHostedDesktop()
 +  const ImageOpener = browser ? 'span' : 'button'
    const [zoom, setZoom] = useState<null | number>(null)
@@ -691,7 +691,7 @@ index 3eedfc0b77..e871e82754 100644
  
        <span className="max-w-40 truncate text-[0.64rem] font-medium text-foreground/50">{name || 'Reference'}</span>
 diff --git a/apps/desktop/src/app/settings/appearance-settings.tsx b/apps/desktop/src/app/settings/appearance-settings.tsx
-index e00dcc2556..73fdbcf16d 100644
+index a39105a744..ecd4081a2d 100644
 --- a/apps/desktop/src/app/settings/appearance-settings.tsx
 +++ b/apps/desktop/src/app/settings/appearance-settings.tsx
 @@ -1,3 +1,5 @@
@@ -700,7 +700,7 @@ index e00dcc2556..73fdbcf16d 100644
  import { useStore } from '@nanostores/react'
  import { useQuery } from '@tanstack/react-query'
  import { type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
-@@ -1128,6 +1130,7 @@ function LinkPreviewsRow({ copy }: RowProps) {
+@@ -1133,6 +1135,7 @@ function LinkPreviewsRow({ copy }: RowProps) {
    const { t } = useI18n()
    const a = t.settings.appearance
    const labels = usePortalShell() ? a.redesign : a
@@ -708,7 +708,7 @@ index e00dcc2556..73fdbcf16d 100644
    const embedMode = useStore($embedMode)
    const embedAllowed = useStore($embedAllowed)
  
-@@ -1138,26 +1141,40 @@ function LinkPreviewsRow({ copy }: RowProps) {
+@@ -1143,26 +1146,40 @@ function LinkPreviewsRow({ copy }: RowProps) {
    ] as const satisfies readonly { id: EmbedMode; label: string }[]
  
    return (
@@ -787,7 +787,7 @@ index 9d34a048a8..127b2a1335 100644
          className={cn('pointer-events-none absolute inset-0 size-full max-w-none object-cover', BLEND_CLASS[art.blend])}
          src={art.src}
 diff --git a/apps/desktop/src/app/settings/config-settings.tsx b/apps/desktop/src/app/settings/config-settings.tsx
-index 9e12fcd708..b55661bb47 100644
+index 88412e44bb..ef110714a1 100644
 --- a/apps/desktop/src/app/settings/config-settings.tsx
 +++ b/apps/desktop/src/app/settings/config-settings.tsx
 @@ -64,6 +64,7 @@ import {
@@ -814,7 +814,7 @@ index 9e12fcd708..b55661bb47 100644
  
    return voiceFiltered.filter(
      ([key]) =>
-@@ -729,6 +734,8 @@ function ConfigSettingsInner({
+@@ -761,6 +766,8 @@ function ConfigSettingsInner({
        : agentModel || subpage === undefined || configSubpageForField(activeSectionId, key) === subpage
    )
  
@@ -823,7 +823,7 @@ index 9e12fcd708..b55661bb47 100644
    const { showModelSettings, showDesktopSettings, showAttachments, portalSafety, showSharedMetrics } =
      useConfigSectionVisibility({ activeSectionId, agentModel, subpage, hasOwner: Boolean(owner) })
  
-@@ -856,7 +863,14 @@ function ConfigSettingsInner({
+@@ -888,7 +895,14 @@ function ConfigSettingsInner({
      )
    }
  
@@ -839,7 +839,7 @@ index 9e12fcd708..b55661bb47 100644
    if (portalSafety) {
      return renderPage(
        <PortalSafetySettings
-@@ -884,7 +898,14 @@ function ConfigSettingsInner({
+@@ -915,7 +929,14 @@ function ConfigSettingsInner({
  
    const renderField = ([key, field]: [string, ConfigFieldSchema]) => (
      <div className="scroll-mt-6 rounded-lg" id={`setting-field-${key}`} key={key}>
@@ -855,7 +855,7 @@ index 9e12fcd708..b55661bb47 100644
          <SubagentModelGate scope={writeScope ?? scopeProfile}>
            <DelegationRouteRow config={config} onConfigChange={updateConfig} scope={writeScope ?? scopeProfile} />
          </SubagentModelGate>
-@@ -945,7 +966,7 @@ function ConfigSettingsInner({
+@@ -977,7 +998,7 @@ function ConfigSettingsInner({
            value={configFieldValue(config, key)}
          />
        )}
@@ -1351,7 +1351,7 @@ index 35037adab2..6a2af91123 100644
      <span aria-hidden className="text-[0.8125rem] leading-none">
        🤖
 diff --git a/apps/desktop/src/components/assistant-ui/thread/user-message.tsx b/apps/desktop/src/components/assistant-ui/thread/user-message.tsx
-index 48814b57c5..42e76d0cd9 100644
+index 4ec38eddec..2236daa234 100644
 --- a/apps/desktop/src/components/assistant-ui/thread/user-message.tsx
 +++ b/apps/desktop/src/components/assistant-ui/thread/user-message.tsx
 @@ -1,3 +1,4 @@
@@ -1359,7 +1359,7 @@ index 48814b57c5..42e76d0cd9 100644
  import { ActionBarPrimitive, BranchPickerPrimitive, MessagePrimitive, useAuiState } from '@assistant-ui/react'
  import { useStore } from '@nanostores/react'
  import { type FC, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-@@ -242,7 +243,7 @@ const AgentMessageNote: FC<{ text: string }> = ({ text }) => {
+@@ -240,7 +241,7 @@ const AgentMessageNote: FC<{ text: string }> = ({ text }) => {
      >
        <span className="flex items-center justify-center gap-1.5">
          {avatar ? (
@@ -1747,10 +1747,10 @@ index ca9dc9a01c..e36dc8b68a 100644
        data-guest-shell=""
        loading="lazy"
 diff --git a/apps/desktop/src/global.d.ts b/apps/desktop/src/global.d.ts
-index 06deb40717..fd3767451f 100644
+index 34dbfff136..899d8c7864 100644
 --- a/apps/desktop/src/global.d.ts
 +++ b/apps/desktop/src/global.d.ts
-@@ -432,7 +432,7 @@ declare global {
+@@ -436,7 +436,7 @@ declare global {
          /** The chat the clip belongs to: its `/workspace` is that session's sandbox. */
          sessionId?: string
        }) => Promise<string>
@@ -2124,7 +2124,7 @@ index e8438e0a2e..90ce32a162 100644
        }
  
 diff --git a/apps/desktop/src/lib/media.remote.test.ts b/apps/desktop/src/lib/media.remote.test.ts
-index 3a79d04c98..52825d1d60 100644
+index bffb7e0902..80eb40632b 100644
 --- a/apps/desktop/src/lib/media.remote.test.ts
 +++ b/apps/desktop/src/lib/media.remote.test.ts
 @@ -7,7 +7,6 @@ import { $connection } from '@/store/session'
@@ -2132,11 +2132,11 @@ index 3a79d04c98..52825d1d60 100644
    downloadGatewayMediaFile,
    filePathFromMediaPath,
 -  gatewayImageProxyDataUrl,
-   gatewayMediaDataUrl,
-   isInlineMediaSrc,
    mediaExternalUrl,
-@@ -372,56 +371,6 @@ describe('gatewayMediaDataUrl', () => {
-   })
+   mediaGatewayStreamUrl,
+   resolveMediaDisplaySrc,
+@@ -334,56 +333,6 @@ describe('resolveMediaPlaybackSrc', () => {
+ 
  })
  
 -describe('gatewayImageProxyDataUrl (#74564)', () => {
@@ -2193,10 +2193,10 @@ index 3a79d04c98..52825d1d60 100644
    const saveGatewayFile = vi.fn(async () => ({ path: '/Users/me/Downloads/report.md', saved: true }))
  
 diff --git a/apps/desktop/src/lib/media.ts b/apps/desktop/src/lib/media.ts
-index 23e339d309..a7c66a1a36 100644
+index ca17e31aa8..a979dc4ee1 100644
 --- a/apps/desktop/src/lib/media.ts
 +++ b/apps/desktop/src/lib/media.ts
-@@ -566,30 +566,6 @@ export async function gatewayMediaDataUrl(path: string, scope?: DesktopFsSession
+@@ -590,30 +590,6 @@ export async function gatewayMediaDataUrl(path: string, scope?: DesktopFsSession
    return readDesktopFileDataUrl(filePathFromMediaPath(path), scope)
  }
  
@@ -2796,10 +2796,10 @@ index 7e568e0fda..c06f3dbc2e 100644
      }
    }
 diff --git a/apps/desktop/src/lib/voice-live.ts b/apps/desktop/src/lib/voice-live.ts
-index e32ba73b2f..a6392be1cc 100644
+index 520b9ecac7..b48fabd6c5 100644
 --- a/apps/desktop/src/lib/voice-live.ts
 +++ b/apps/desktop/src/lib/voice-live.ts
-@@ -7,7 +7,9 @@ import {
+@@ -8,7 +8,9 @@ import {
    type ResolvedOwner,
    resolveOwnerNow
  } from '@/api/client'
@@ -2809,19 +2809,19 @@ index e32ba73b2f..a6392be1cc 100644
  import { LiveCommentaryQueue } from '@/lib/voice-live-commentary'
  import { LiveUtteranceHold } from '@/lib/voice-live-utterance-hold'
  import { decodeServerEvent, encodeClientEvent, type LiveWireProtocol, parseWireProtocol } from '@/lib/voice-live-wire'
-@@ -332,6 +334,11 @@ export function parseVoiceLiveStatus(response: Record<string, unknown>): VoiceLi
- /** The talked-to profile's status, or `scope`'s (a Settings page editing another agent). */
- export async function fetchVoiceLiveStatus(scope?: ProfileScope): Promise<null | VoiceLiveStatus> {
+@@ -349,6 +351,11 @@ export async function fetchVoiceLiveStatus(
+   { fresh = false }: { fresh?: boolean } = {}
+ ): Promise<null | VoiceLiveStatus> {
    try {
 +    // Null selects chained voice and hides the composer's gateway mode picker.
 +    if (isBrowserHostedDesktop() && (await browserContentMode()) !== 'browser_native') {
 +      return null
 +    }
 +
-     const response = await hermesApi<{ ok: boolean } & Record<string, unknown>>({
+     const response = await (fresh ? hermesApiFresh : hermesApi)<{ ok: boolean } & Record<string, unknown>>({
        ...(scope === undefined ? profileScoped() : capabilityScoped(scope)),
        path: '/api/audio/voice-live/status'
-@@ -623,7 +630,23 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+@@ -661,7 +668,23 @@ export class VoiceLiveSession implements VoiceLiveTransport {
      return transcriptWindow(this.transcript)
    }
  
@@ -2845,7 +2845,7 @@ index e32ba73b2f..a6392be1cc 100644
      if (this.peer) {
        throw new Error('GPT-Live session already started')
      }
-@@ -704,6 +727,8 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+@@ -742,6 +765,8 @@ export class VoiceLiveSession implements VoiceLiveTransport {
      await connection.setLocalDescription(offer)
      await waitForIceGathering(connection)
  
@@ -2854,7 +2854,7 @@ index e32ba73b2f..a6392be1cc 100644
      if (this.finalized) {
        return
      }
-@@ -753,6 +778,9 @@ export class VoiceLiveSession implements VoiceLiveTransport {
+@@ -791,6 +816,9 @@ export class VoiceLiveSession implements VoiceLiveTransport {
      if (fallback) {
        this.handlers.onAuthFallback?.(fallback)
      }

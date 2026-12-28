@@ -28,7 +28,7 @@ browser's connection.
 
 ## Components and the problems they solve
 
-- **[Hermes Agent v1.0.8](https://github.com/NousResearch/hermes-agent)**
+- **[Hermes Agent v1.1.1](https://github.com/NousResearch/hermes-agent)**
   provides chat, tool use, skills, and subagent orchestration. Its webapp and
   terminal client let you work with the same persistent agent. This stack
   supports both Docker and rootless Podman with
@@ -459,7 +459,7 @@ archives off-machine for disaster recovery. See
 ## Service hardening
 
 Private Hermes adds substantially stronger containment than the
-[stock Hermes v1.0.8 Compose setup](https://github.com/NousResearch/hermes-agent/blob/v1.0.8/docker-compose.yml),
+[stock Hermes v1.1.1 Compose setup](https://github.com/NousResearch/hermes-agent/blob/v1.1.1/docker-compose.yml),
 which uses host networking.
 
 The additional controls limit what malicious tool output, prompt-injected

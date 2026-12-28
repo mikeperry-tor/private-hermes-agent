@@ -1,5 +1,5 @@
 diff --git a/hermes_cli/web_routers/audio.py b/hermes_cli/web_routers/audio.py
-index c39d68be3e..5ba480ce95 100644
+index 842f5cebef..aed8cb7f3f 100644
 --- a/hermes_cli/web_routers/audio.py
 +++ b/hermes_cli/web_routers/audio.py
 @@ -186,6 +186,20 @@ async def get_voice_live_status(profile: Optional[str] = None):
@@ -66,10 +66,10 @@ index c39d68be3e..5ba480ce95 100644
          DEFAULT_GEMINI_LIVE_MODEL,
          list_gemini_live_models,
 diff --git a/hermes_cli/web_routers/files.py b/hermes_cli/web_routers/files.py
-index 2598b253cf..6baed0329f 100644
+index 323482a969..1e236ed698 100644
 --- a/hermes_cli/web_routers/files.py
 +++ b/hermes_cli/web_routers/files.py
-@@ -590,102 +590,6 @@ async def get_media(path: str):
+@@ -590,104 +590,6 @@ async def get_media(path: str):
      return {"data_url": f"data:{_MEDIA_CONTENT_TYPES[target.suffix.lower()]};base64,{encoded}"}
  
  
@@ -89,6 +89,8 @@ index 2598b253cf..6baed0329f 100644
 -
 -def _media_proxy_host_allowed(host: str) -> bool:
 -    host = host.lower().rstrip(".")
+-    if "%" in host:  # an IPv6 zone ID ("::1%.fal.media") is free text, not a domain suffix
+-        return False
 -    return any(
 -        host == allowed.lstrip("*.") or (allowed.startswith("*.") and host.endswith(allowed[1:]))
 -        for allowed in _MEDIA_PROXY_ALLOWED_HOSTS
@@ -209,10 +211,10 @@ index ad2a583651..1309d592e4 100644
          _linear_issue_preview.validate_issue_ref(workspace, identifier)
          async with _linear_issue_semaphore():
 diff --git a/hermes_cli/web_server.py b/hermes_cli/web_server.py
-index 54fbe423da..c249ef423f 100644
+index 04b13b4c31..7588ba2609 100644
 --- a/hermes_cli/web_server.py
 +++ b/hermes_cli/web_server.py
-@@ -865,6 +865,9 @@ import hermes_cli.web_routers.uploads as _upload_routes
+@@ -932,6 +932,9 @@ import hermes_cli.web_routers.uploads as _upload_routes
  from fastapi import Depends as _Depends
  from hermes_cli.web_server_surface import private_launch, route_on as _route_on
  

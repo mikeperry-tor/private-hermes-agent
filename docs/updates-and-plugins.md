@@ -266,7 +266,14 @@ Private Hermes:
   startup plugin-catalog fetches, remote-triggered default plugin installs,
   automatic Nous guest registration, and 20-minute background model-catalog
   polling. Explicit operator plugin installs (`make plugins`) and local model
-  snapshots stay available.
+  snapshots stay available. Upstream v1.1.1's skill-revocation checker
+  (`tools/skill_revocation.py`) stays silent when no skills-hub lockfile
+  (`.hub/lock.json`) is present; on explicit skills-hub install and update
+  commands, and at most once per hour during prompt builds or skill loads once
+  a `.hub/lock.json` exists, it fetches
+  `https://hermes-assets.nousresearch.com/api/revoked-skills.json` (with
+  fallback to `https://hermes-agent.nousresearch.com/docs/api/revoked-skills.json`)
+  over Tor (upstream exposes no config opt-out).
 - **Font and style CSP:** HAProxy adds a `Content-Security-Policy` restricting
   fonts and styles to local resources and inline styles, which browsers
   intersect with Hermes's own CSP. This blocks Google Fonts on local, Funnel,
@@ -278,8 +285,8 @@ Private Hermes:
 ## Derived Hermes build and patch maintenance
 
 The derived Hermes image (`<COMPOSE_PROJECT_NAME>-agent:local`, default
-`private-hermes-agent:local`) builds from official Hermes v1.0.8 (source
-commit `a6a705983d77be85fa50121eb5f7768f4f6c321d`). In a separate frontend
+`private-hermes-agent:local`) builds from official Hermes v1.1.1 (source
+commit `4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`). In a separate frontend
 build stage, `components/hermes/verify-build.mjs` verifies the base image's
 install stamp, source hash, and renderer receipt before applying the ordered
 patch series under `components/hermes/patches/`.
@@ -305,17 +312,13 @@ for upgrade steps.
 
 | Patch | Responsibility | Checks and removal condition |
 | --- | --- | --- |
-| `0001-upstream-candidates` | Managed configuration and SSH trust, workspace selection and project operations, guarded file tools, executor shells and Python, SSH checkpoint refusal, desktop and browser transport, skills and cron placement, checks for ambiguous script paths and concurrent job edits, artifact delivery, MCP redirects and keepalive handling, MCP server instructions and unwrapped tool results, WebApp Technical-mode JSON highlighting, Matrix card settings and validation, session cleanup and desktop control, saved gateway and live voice ownership, Signal inline data-URI attachments and AAC voice notes, Google Chat audio MIME detection, SimpleX opt-in transfer directory, `stt.include_audio_path`, OpenAI-compatible TTS MP3 fallback, voice reply delivery preservation, fail-closed `pre_tool_call` hook dispatch, and cron `smart`/`always_llm` approval guardrails. | Drop adopted portions once the official Hermes release includes them and packaged tests pass. |
+| `0001-upstream-candidates` | Managed configuration and SSH trust, workspace selection and project operations, guarded file tools, executor shells and Python, SSH checkpoint refusal, desktop and browser transport, host QuickJS `computer_use` program refusal under executor-only placement, skills and cron placement (including SSH script consent reads and `/api/peer-files` refusal under managed SSH), checks for ambiguous script paths and concurrent job edits, SSH attachment sync and prompt guidance, artifact delivery, MCP redirects and keepalive handling, MCP server instructions and unwrapped tool results, WebApp Technical-mode JSON highlighting, Matrix card settings and validation, session cleanup and desktop control, saved gateway and live voice ownership, Signal inline data-URI attachments and AAC voice notes, Google Chat audio MIME detection, SimpleX opt-in transfer directory, `stt.include_audio_path`, OpenAI-compatible TTS MP3 fallback, voice conversation options (`voice.spoken_acks`, `voice.cap_spoken_replies`), CommonMark fenced-code speech chunking, voice reply delivery preservation, fail-closed `pre_tool_call` hook dispatch, cron `smart`/`always_llm` approval guardrails, and platform-filtered PM baseline gap refreshes. | Drop adopted portions once the official Hermes release includes them and packaged tests pass. |
 | `0002-managed-policy` | Generates root-owned files in `/etc/hermes` at startup and requires applied workspace grants for managed SSH writes. | Verify effective settings under conflicting profile input, reloads, and offline jobs. Keep the missing-grant check until Hermes can require the list for a managed deployment. |
 | `0003-desktop-and-terminal-policy` | Enforces explicit desktop enablement and recovery diagnostics, local Code and Agent terminal labels and startup acknowledgement, and safe absolute Code `cwd` handling. | Keep until upstream deployment controls satisfy the desktop and terminal checks. |
 | `0004-deployment-policy` | Captures `WEBAPP_EXTERNAL_CONTENT` and `COMPUTER_USE_ENABLED` before profile dotenv loading, validates WebApp content policy, keeps `plugins.auto_apply` disabled by default (while allowing explicit opt-in in `config.yaml`), and replaces the desktop HTML-widget system-prompt hint with Mermaid, SVG, and `MEDIA:` PNG guidance in private modes. | Keep until upstream deployment config preserves the same authority and default. |
 | `0008-private-image-routes` | Authenticated Tor image proxy (bounded public IPv4 raster retrieval), Market catalog JSON proxy (`/api/private-content/catalog/{plugins,skills}`), and origin-consent APIs, plus private-mode gating of automatic GitHub PR and Linear link-preview fetches (`/api/git/github-pr`, `/api/linear/issue`) and direct-browser live voice endpoints (`/api/audio/voice-live/status`, `/api/audio/voice-live/session`, `/api/audio/voice-live/release`, `/api/audio/voice-live/gemini/models`). | Verify with `make images-test`, CDN consumer, outage, and `tests/hermes_build.py` route checks. |
 | `0009-browser-response-policy` | Response CSP, trusted bootstrap headers (including `/webapp/launch` and `/webapp/window`), clickjacking and CSP headers on `native_auth` HTML pages (including `/webapp/gateway-connections/oauth/callback`), exact-origin WebSockets, inert private previews, authentication on metadata API routes, and removal of Google Fonts preconnect and stylesheet tags from the login, private-launch, and exported session HTML templates. | Verify with browser response, WebSocket, active-file, pre-auth route, HTML export, and cross-browser external-tunnel checks. |
 | `0010-browser-content` | Shared content rendering (including media attachments, library views, agent orb, and portal agent screens), Tor-proxied Market catalog fetches (with idle prefetch suppressed in `ask` and `off` modes), image consent UI, image Save and Copy through the Tor proxy, saved gateway previews and speech through the local WebApp, and local policy checks for all live voice engines (GPT-Live, Grok Voice, Gemini Live, and ElevenLabs Realtime). | Verify with renderer unit tests (`make hermes-ui-test`) and cross-browser tests across all four content modes. |
-| `0011-pm-baseline-gaps-platform-filter` | Preserves the full `_baseline_gaps()` list for `_image_covers_selection()` while filtering `pm.recovery.refresh_dependencies()` to `pm.extras.extra_supported()` extras for currency checks, `sync_venv()`, and fallback recording, so `stage2-hook.sh` upgrade refreshes reuse matching images and do not fail on baked extras unsupported by the container's Python version (such as `neutts` on Python 3.14). | Verified with `tests/pm/test_baked_selection.py` (34 passed) on `W4-6`. Drop on next release upgrade; already in `W4-6` on `origin/main`. |
-| `0012-voice-conversation-options` | Adds `voice.spoken_acks` and `voice.cap_spoken_replies` boolean options (defaulting to `false`, registered in Settings -> Voice -> Conversation with translations across all locale overlays) to gate spoken waiting acknowledgements, progress lines, and `capSpokenReply()` ("The full answer is in the chat.") truncation in chained and live voice conversations independently of `voice.concise_responses`. | Verified with `tests/hermes_cli/test_web_server_voice_schema.py`, Desktop `tsc --noEmit`, and voice, settings, and i18n Vitest suites (29 files, 233 tests) on `W4-4`. Drop on next release upgrade; already in `W4-4` on `origin/main` (note: defaults are `false` for Private Hermes; review default values during upstream submission). |
-| `0013-voice-fenced-code-chunking` | Uses CommonMark line-anchored fence matching (` ``` ` and `~~~`, 3+ fence chars) across `SentenceChunker`, `strip_markdown_for_tts`, `cutSentences`, `cutSpeechChunks`, `replySentences`, and `sanitizeTextForSpeech()`, holds idle flushes in `/api/audio/speak-stream` and `speech/synthesis/speaker.py` while a think tag, open fence, or partial opening fence is buffered, drops unterminated trailing fences on flush, avoids letting stripped code inflate minimum chunk lengths, and strips fenced code blocks before line-break normalization in `sanitizeTextForSpeech()`. | Verified with `tests/speech/test_sentence_chunker.py`, `test_tts_prepare_spoken.py`, `test_voice_cli_integration.py`, Desktop `tsc --noEmit`, `speech-text.test.ts`, `speech-text.identifier-corpus.test.ts`, `voice-live-reply.test.ts`, and `voice-playback*.test.ts` on `W4-4`. Drop on next release upgrade; already in `W4-4` on `origin/main`. |
-| `0014-ssh-attachments` | Lets vision read verified WebApp inputs, refreshes SSH copies for shell and Python commands, and explains attachment paths in managed SSH prompts. | Verify with `tests/agent/test_ssh_attachments.py`, `tests/terminal_backends/test_ssh_environment.py` and `make test`. Drop on next release upgrade, already in `W3-3` on `origin/main`. |
 
 ### Managed container config and executor packaging
 
@@ -363,9 +366,9 @@ engines after modifying patches or base pins.
 ### Local preparation package dispositions
 
 The 17 local `fix/*` and `feat/*` branches in `upstream_work/hermes-agent/`
-target Hermes v1.0.8 for the release replay. The drafts in
+target Hermes v1.1.1 for the release replay. The drafts in
 `upstream_work/submissions/W*.md` still describe the earlier `origin/main`
-base (`35d95cbeab`). Refresh them during Stage 2. The deferred WebApp design
+base (`5ed9f859d0`). Refresh them during Stage 2. The deferred WebApp design
 lives alongside them in `deferred-webapp-content-privacy.md`. The fork
 also carries release and qualification refs. Submissions target
 `NousResearch/hermes-agent` (`origin`) under author identity
@@ -384,15 +387,15 @@ merge order in the
 | `W2-1` | `feat/ssh-client-config` | Explicit `terminal.ssh_config` client options across SSH backend, workspace browser, streams, and Doctor (builds on `W1-1`; prerequisite for `W3-1` and `W3-3`). |
 | `W2-2` | `feat/url-reference-fetching` | Managed `context_references.fetch_urls: false` for normal and config-bypass turns (builds on `W1-1`). |
 | `W2-3` | `feat/managed-tool-denials` | Managed `tools.disabled` enforcement across discovery, prompt guidance, background review, CLI banners, and connectors without dropping registered MCP servers (builds on `W1-1`). |
-| `W3-1` | `feat/executor-desktop-placement` | Executor-only desktop and browser placement, executor browser harness, SSH transport, and `browser.require_sandbox` (builds on `W2-1` and `W1-3`). |
+| `W3-1` | `feat/executor-desktop-placement` | Executor-only desktop and browser placement, host QuickJS `computer_use` program refusal under executor-only placement, executor browser harness, SSH transport, and `browser.require_sandbox` (builds on `W2-1` and `W1-3`). |
 | `W3-2` | `feat/webapp-executor-terminals` | Executor and gateway terminal selection backing Code and Agent modes, relayed `terminal.read` scoping, and managed `!` operator shell routing across gateway, Ink TUI, and classic CLI (builds on `W1-1` and `W1-4`). |
-| `W3-3` | `feat/ssh-executor-isolation` | Managed SSH project workspaces, context files, `@` references, `/init`, `/diff`, WebApp files and read-only Git, delegation and task-aligned transcripts, Kanban boundaries, gateway media, remote Python `cwd`, project skills, SSH file-sync opt-out across results, hooks, images, TTS, and profile commands, explicit executor attachment paths, and managed cron execution (builds on `W1-1`, `W1-2`, and `W2-1`). |
+| `W3-3` | `feat/ssh-executor-isolation` | Managed SSH project workspaces, context files, `@` references, `/init`, `/diff`, WebApp files (including `/api/peer-files` refusal under managed SSH) and read-only Git, delegation and task-aligned transcripts, Kanban boundaries, gateway media, remote Python `cwd`, project skills, SSH file-sync opt-out across results, hooks, images, TTS, and profile commands, explicit executor attachment paths and sync, and managed cron execution including SSH script consent reads (builds on `W1-1`, `W1-2`, and `W2-1`). |
 | `W4-1` | `feat/mcp-improvements` | Handles redirects and stateless keepalive probes, scopes server instructions to the active profile and available tools, and preserves plain results and explicit errors. |
 | `W4-2` | `feat/webapp-technical-json-highlighting` | Highlights JSON in Technical mode, preserves numeric tokens, and limits formatting work on large traces. |
 | `W4-3` | `feat/messaging-connectors` | Adds Matrix card settings, Signal attachment and voice note handling, Google Chat audio detection, and an opt-in SimpleX transfer directory (`platforms.simplex.extra.files_folder`). |
-| `W4-4` | `feat/voice-stt-tts` | Controls audio paths in transcripts, handles MP3 fallback, preserves stored JSON media during bare-path extraction, and restores voice delivery only when all selected audio files qualify. |
+| `W4-4` | `feat/voice-stt-tts` | Controls audio paths in transcripts, handles MP3 fallback, adds `voice.spoken_acks` and `voice.cap_spoken_replies` conversation options, uses CommonMark fenced-code speech chunking, preserves stored JSON media during bare-path extraction, and restores voice delivery only when all selected audio files qualify. |
 | `W4-5` | `feat/tool-call-approval-hardening` | Blocks dispatch after hook failures and applies guardian policy to scheduled jobs, including the script supplied to the gateway browser harness. |
-| `W4-6` | `fix/general-bugfixes` | Validates Matrix encryption and session settings, records saved manual cron report paths in the execution ledger (including external-worker runs), repairs mixed-case screenshot media tags, and fixes browser retirement, desktop control, SSH file inspection and cleanup, saved gateway removal, and live voice ownership. |
+| `W4-6` | `fix/general-bugfixes` | Validates Matrix encryption and session settings, records saved manual cron report paths in the execution ledger (including external-worker runs), repairs mixed-case screenshot media tags, filters unsupported platform extras during PM baseline gap refreshes, and fixes browser retirement, desktop control, SSH file inspection and cleanup, saved gateway removal, and live voice ownership. |
 | Deferred | `upstream-pr/webapp-content-privacy` | Design only. Private Hermes retains its downstream content, raster-proxy, and consent patches (`0008`-`0010`). |
 
 WebApp content privacy (`deferred-webapp-content-privacy.md`) is not

@@ -387,20 +387,20 @@ Debian 13 ARM64 rootless Podman 5.4.2 (Compose 5.7.1) includes:
 
 ## Packaged Hermes qualification
 
-The wrapper pins Hermes v1.0.8. See the
+The wrapper pins Hermes v1.1.1. See the
 [release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance)
 for the base image, combined commit, and candidate patch digest, and the
 [patch inventory](updates-and-plugins.md#downstream-responsibility-inventory)
 for the changes applied to that release.
 
-The table records the v1.0.8 qualification matrix across macOS Docker Desktop
+The table records the v1.1.1 qualification matrix across macOS Docker Desktop
 ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 
 | Check or contract | Docker Desktop ARM64 | Native Linux Docker ARM64 | Rootless Podman ARM64 |
 | --- | --- | --- | --- |
 | `make check` (unit tests, four Compose models, and compilation) | Passed, 377 tests | Passed, 377 tests | Passed, 377 tests |
 | Derived image build, source verification, and delivered renderer receipt (`tests/hermes_build.py`) | Passed | Passed | Passed |
-| `make hermes-ui-test` (TypeScript and Vitest renderer tests) | Passed, 474 tests | Passed, 474 tests | Not run directly (`podman build` rejects the short base image name without `unqualified-search-registries`; verified on both Docker engines) |
+| `make hermes-ui-test` (TypeScript and Vitest renderer tests) | Passed, 477 tests | Passed, 477 tests | Not run directly (`podman build` rejects the short base image name without `unqualified-search-registries`; verified on both Docker engines) |
 | `make test` (SSH execution, remote Python, Teep and MCP, forbidden paths, Tor outage) | Passed | Passed | Passed |
 | `make webapp-test` with the lean executor (four content modes, terminals, DNS, and MCP) | Untested locally (no local Playwright environment) | Passed | Passed |
 | `COMPUTER_USE_ENABLED=true make webapp-test` | Untested locally (no local Playwright environment) | Passed | Passed |
@@ -608,6 +608,24 @@ tracks local branch heads in `upstream_work/hermes-agent/`. The
 use disposable Linux ARM64 containers on Docker Desktop, isolated homes,
 read-only source mounts, and no network or engine socket.
 
+For v1.1.1, all 17 rebased wave branches (`W1-1` through `W4-6`) pass
+`git show --check`, `scripts/check --base` (0 blocking), and Section 3 focused
+Python suites in offline Linux ARM64 Docker
+(`upstream_work/wave-rebase-evidence/v1.1.1/`).
+The combined replay (`stack-patches/v1.1.1/combined` at `5ea9831780`) passes
+`scripts/check --base 4f19896848` (24 checks, 1 skipped, 0 blocking, 2 known
+advisory env checks in `hermes_cli/env_loader.py` and
+`tools/browser_use_executor_runner.py`), 383/383 non-container-quirk combined
+Python test files (7,100 passed, 24 skipped across contracts, docs drift,
+prompt surface, approval, cron, MCP, desktop, browser, gateway, voice, and SSH
+suites; the 4 file-mode failures in `tests/cron/test_file_permissions.py`
+reproduce identically on unmodified v1.1.1 in the same container), Desktop
+`tsc --noEmit` plus Vitest (47 files, 641 tests), and `ui-tui` `tsc --noEmit`
+plus Vitest (2 files, 16 tests). With downstream patches `0002`-`0004` and
+`0008`-`0010` applied, `make hermes-ui-test` typechecks the full renderer and
+passes 26 files (477 tests). Cross-engine qualification for v1.1.1 is recorded
+in [Packaged Hermes qualification](#packaged-hermes-qualification).
+
 For v1.0.8, the combined Python run at `edb40ae37b` covers changed tests,
 cron, MCP, and related suites. It reports 5,352 passes, 45 skips, and 28
 failures across 406 files. The same tests fail on unmodified v1.0.8 in
@@ -634,8 +652,8 @@ expects exactly one Content Security Policy header. Private Hermes keeps
 the upstream `sandbox` header and adds two policies. Separate fixture checks
 confirm all three headers, attachment handling, cache restrictions, blocked
 redirects, and authentication on transfer and experiment routes. Cross-engine
-and browser qualification for v1.0.8 is recorded in
-[Packaged Hermes qualification](#packaged-hermes-qualification).
+qualification for v1.0.8 passed on all three targets before being superseded by
+v1.1.1 above.
 
 For `origin/main` (`5ed9f859d0`), all 17 rebased wave branches (`W1-1` through
 `W4-6`) pass `git show --check`, `scripts/check --base` (25 checks, 0 blocking),
