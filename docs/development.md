@@ -663,13 +663,25 @@ redirects, and authentication on transfer and experiment routes. Cross-engine
 qualification for v1.0.8 passed on all three targets before being superseded by
 v1.1.1 above.
 
-For `origin/main` (`5ed9f859d0`), all 17 rebased wave branches (`W1-1` through
-`W4-6`) pass `git show --check`, `scripts/check --base` (25 checks, 0 blocking),
-and Section 3 focused Python suites in offline Linux ARM64 Docker. A temporary
-17-branch combined merge (`000c7b08be`) passes `scripts/check --base 5ed9f859d0`
-(25 checks, 0 blocking), combined Python suites, Desktop `tsc --noEmit` (0
-errors), Desktop and Electron Vitest (19 `ui-node` + 119 `electron` passed, 4
-skipped), and `ui-tui` `tsc --noEmit` plus Vitest (16/16).
+For `origin/main` (`6f45ed3342`), all 17 rebased wave branches (`W1-1` through
+`W4-6`) pass `git show --check` (all 110 commits), `scripts/check --base`
+(0 blocking), and focused Python and Desktop suites in offline Linux ARM64
+Docker (`upstream_work/wave-rebase-evidence/main/`). A tree-equivalent
+temporary 17-branch combined merge (`a3a6d57736`, removed after verification;
+subsequent `W1-2` intermediate commit-3 cleanup and `W4-1` and `W4-4`
+commit-message cleanups left identical branch trees) passes
+`scripts/check --base 6f45ed3342` (24 checks, 1 skipped, 0 blocking, 2 known
+advisory env checks), combined Python suites (621 passed and 10 skipped across
+two batches, including zero-diff OpenRPC contracts, prompt surface,
+serve-handler ledger, and docs drift), Desktop and Electron `tsc --noEmit` (0
+errors), and Desktop and Electron Vitest (22 files, 615 passed, 4 skipped),
+plus the 11 `W4-4` voice Desktop Vitest suites (157 passed in
+`main/W4-4-desktop.log`). `ui-tui` `tsc` and Vitest were not re-run on this
+`origin/main` hop because the offline Desktop build image omits
+`ui-tui/node_modules`. Earlier `origin/main` (`5ed9f859d0`) verification
+(`000c7b08be`) also passed `scripts/check --base 5ed9f859d0` (25 checks, 0
+blocking), Desktop and Electron Vitest (19 `ui-node` and 119 `electron`
+passed, 4 skipped), and `ui-tui` `tsc --noEmit` plus 16 Vitest tests.
 
 For v1.0.6 the review covers all 17 branches and the remaining downstream
 patches. The combined Desktop and Electron run passes 485 tests with four

@@ -368,11 +368,11 @@ engines after modifying patches or base pins.
 ### Local preparation package dispositions
 
 The 17 local `fix/*` and `feat/*` branches in `upstream_work/hermes-agent/`
-target Hermes v1.1.1 for the release replay. The drafts in
-`upstream_work/submissions/W*.md` still describe the earlier `origin/main`
-base (`5ed9f859d0`). Refresh them during Stage 2. The deferred WebApp design
-lives alongside them in `deferred-webapp-content-privacy.md`. The fork
-also carries release and qualification refs. Submissions target
+and their drafts in `upstream_work/submissions/W*.md` target `origin/main`
+(`6f45ed3342`), while `stack-patches/v1.1.1/combined` (`6322613102`) and
+`backup/v1.1.1/*` preserve the packaged Hermes v1.1.1 replay. The deferred
+WebApp design lives alongside them in `deferred-webapp-content-privacy.md`.
+The fork also carries release and qualification refs. Submissions target
 `NousResearch/hermes-agent` (`origin`) under author identity
 `Mike Perry <mikeperry-git@untrusted.systems>`. Follow the branch heads and
 merge order in the

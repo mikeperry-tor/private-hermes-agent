@@ -13,9 +13,10 @@ upgrades.
 - **Wrapper branch and starting commit:** `hermes_v111` at `e113d21`
 - **Stage 1 (`v1.1.1`)** replay, packaging, and cross-engine qualification are
   complete across macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux
-  Docker, and Debian 13 ARM64 rootless Podman. Work is paused before the
-  optional full-series audit and Stage 2 (`origin/main` `5a5d37bc4d`). Prior
-  heads are preserved under `backup/5ed9f859d0/*`,
+  Docker, and Debian 13 ARM64 rootless Podman. **Stage 2 (`origin/main`
+  `6f45ed3342`)** wave rebases, temporary combined verification (`a3a6d57736`),
+  and submission-draft refreshes are complete. Prior heads are preserved under
+  `backup/v1.1.1/*`, `backup/5ed9f859d0/*`,
   `backup/v1.0.8/*`, `backup/35d95cbeab/*`,
   `backup/v1.0.6/*`, `backup/59e88db4b9/*`, `backup/v1.0.2/*`,
   `backup/0b92776a3d/*`, `backup/v1.0.0/*`, `backup/v0.23.5/*`,
@@ -97,41 +98,45 @@ Update this table in place as each phase and branch completes.
 
 | Phase or item | Target branch | Target base | Commit or ref | Validation (`scripts/check` and Docker tests) | Planned draft | Review | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Phase 0: Pre-flight, `backup/5ed9f859d0/*`, image verification, and security audit | `v1.1.1` (`4f19896848`) | `v1.1.1` (`4f19896848`) | `4f19896848` (`a6a705983d -> 5ed9f859d0 -> 4f19896848 -> 5a5d37bc4d`) | `backup/5ed9f859d0/*` saved; official `v1.1.1` digest (`sha256:ddd4943cdf27`), source commit (`4f19896848`, `dirty: false`), and renderer `sourceHash` (`2dc98b5acb17`) verified; `typescript` 6.0.3 unchanged; `0011`-`0014` confirmed on `W4-6`, `W4-4`, and `W3-3`; security audit completed | n/a | Reviewed | Done |
-| `W1-1` Managed config | `fix/managed-config` | `4f19896848` | `7cacd92886` | 25 checks and focused Python suites (`v1.1.1/W1-1.log`) | `W1-1-managed-config.md` | Reviewed | Done |
-| `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `4f19896848` | `5a7c3967c2` | 25 checks and focused Python suites (`v1.1.1/W1-2.log`) | `W1-2-ssh-workspace-fixes.md` | Reviewed | Done |
-| `W1-3` Desktop and browser fixes | `fix/executor-desktop-browser` | `4f19896848` | `40408d3815` | 25 checks and focused Python suites (`v1.1.1/W1-3.log`) | `W1-3-executor-desktop-browser-fixes.md` | Reviewed | Done |
-| `W1-4` Literal SSH and OSC 7 `cwd` | `fix/terminal-ssh-cwd` | `4f19896848` | `ef3193dd28` | 25 checks and focused Python suites (`v1.1.1/W1-4.log`) | `W1-4-terminal-ssh-cwd.md` | Reviewed | Done |
-| `W1-5` Speech output placement | `fix/tts-output-placement` | `4f19896848` | `ec2ce2b342` | 25 checks and focused Python suites (`v1.1.1/W1-5.log`) | `W1-5-tts-output-placement.md` | Reviewed | Done |
-| `W2-1` Explicit SSH client config | `feat/ssh-client-config` | `7cacd92886` | `ddb352a984` | 25 checks and focused Python suites (`v1.1.1/W2-1.log`) | `W2-1-ssh-client-config.md` | Reviewed | Done |
-| `W2-2` URL reference opt-out | `feat/url-reference-fetching` | `7cacd92886` | `2ae1ccb357` | 25 checks and focused Python suites (`v1.1.1/W2-2.log`) | `W2-2-url-reference-fetching.md` | Reviewed | Done |
-| `W2-3` Managed tool denials | `feat/managed-tool-denials` | `7cacd92886` | `2d89438da3` | 25 checks, prompt surface, and policy suites (`v1.1.1/W2-3.log`) | `W2-3-managed-tool-denials.md` | Reviewed | Done |
-| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `366378bb2d` | `95ce1807b9` | 25 checks and focused Python suites including QuickJS refusal and executor-only `browser_exec` approval (`v1.1.1/W3-1.log`, `W3-1-approval.log`) | `W3-1-executor-desktop-placement.md` | Reviewed | Done |
-| `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `d2e90cfa7e` | `cade761c58` | 25 checks, wire contracts, ledger, and shell suites (`v1.1.1/W3-2.log`) | `W3-2-webapp-executor-terminals.md` | Reviewed | Done |
-| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `a26948ea6d` | `69548f5a9b` | 22-25 checks, wire contracts, ledger, cron consent snapshot and pre-lock inspection, edit-approval workdir, peer-files refusal, `native-inputs` and composer-paste attachments, and SSH suites (`v1.1.1/W3-3.log`, `W3-3-review-tests.log`) | `W3-3-ssh-executor-isolation.md` | Reviewed | Done |
-| `W4-1` MCP improvements | `feat/mcp-improvements` | `4f19896848` | `15f732386c` | 25 checks and full `tests/tools/mcp/` (`v1.1.1/W4-1.log`) | `W4-1-mcp-improvements.md` | Reviewed | Done |
-| `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `4f19896848` | `b3236aa5d7` | 25 checks (`v1.1.1/W4-2.log`) and combined Desktop `tsc` and `fallback.test.ts` (`v1.1.1/combined-ts-vitest.log`) | `W4-2-webapp-technical-json-highlighting.md` | Reviewed | Done |
-| `W4-3` Messaging connectors | `feat/messaging-connectors` | `4f19896848` | `bada243a98` | 25 checks and messaging suites (`v1.1.1/W4-3.log`) | `W4-3-messaging-connectors.md` | Reviewed | Done |
-| `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `4f19896848` | `8a2fe90d09` | 25 checks, voice, media, chunker, docs-drift, and schema suites, Desktop `tsc`, and voice, speech, and settings Vitest (`v1.1.1/W4-4.log`, `combined-ts-vitest.log`) | `W4-4-voice-stt-tts.md` | Reviewed | Done |
-| `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `4f19896848` | `e7298de9c4` | 25 checks and full `tests/approval/` (`v1.1.1/W4-5.log`) | `W4-5-tool-call-approval-hardening.md` | Reviewed | Done |
-| `W4-6` General bug fixes | `fix/general-bugfixes` | `4f19896848` | `eb95c0ad31` | 25 checks, PM baseline refresh, and cron and media suites (`v1.1.1/W4-6.log`) | `W4-6-general-bugfixes.md` | Reviewed | Done |
-| Phase 2: Combined replay | `stack-patches/v1.1.1/combined` | `4f19896848` | `6322613102` | 24 checks (1 skipped), combined W3-1/W3-3/W4-5 Python suites (including `browser_exec` cron `always_llm` guardian probe, edit-approval, attachments, and contract tests), full Desktop `tsc` and Vitest (`make hermes-ui-test`, 31 files, 614 tests), and prior full-tree 7,100 Python + 641 Desktop + 16 `ui-tui` baseline | n/a | Reviewed | Done |
-| Pause: Private Hermes v1.1.1 | Candidate export and downstream patches | `4f19896848` | `0001`-`0004` and `0008`-`0010` (`0011`-`0014` dropped) | All seven patches apply in order; cross-engine qualification passed on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux Docker, and Debian 13 ARM64 rootless Podman | n/a | Reviewed (paused for optional full-series audit) | Done |
-| Phase 3: Rebase for submission | `W1-1` through `W4-6` | `5a5d37bc4d` (latest `origin/main`) | Pending operator go-ahead | Pending Stage 2 | 17 drafts to refresh | Pending | Pending |
+| Phase 0: Pre-flight, `backup/5ed9f859d0/*`, `backup/v1.1.1/*`, image verification, and security audit | `v1.1.1` (`4f19896848`) and `origin/main` (`6f45ed3342`) | `4f19896848` and `6f45ed3342` | `6f45ed3342` (`a6a705983d -> 5ed9f859d0 -> 4f19896848 -> 6f45ed3342`) | `backup/5ed9f859d0/*` and `backup/v1.1.1/*` saved; official `v1.1.1` digest (`sha256:ddd4943cdf27`), source commit (`4f19896848`, `dirty: false`), and renderer `sourceHash` (`2dc98b5acb17`) verified; `typescript` 6.0.3 unchanged; `0011`-`0014` confirmed on `W4-6`, `W4-4`, and `W3-3`; security audit completed | n/a | Reviewed | Done |
+| `W1-1` Managed config | `fix/managed-config` | `6f45ed3342` | `3d5cd102e3` | 21 checks (0 blocking, 1 advisory) and 317 Python tests (7 skipped; 2 container-only update lock tests deselected; `main/W1-1.log`) | `W1-1-managed-config.md` | Reviewed | Done |
+| `W1-2` SSH workspace fixes | `fix/ssh-workspace` | `6f45ed3342` | `5d6c6a10a7` | 23 checks (0 blocking), 137 Python tests (1 skipped; `main/W1-2.log` on tree-identical `e1ced592f6`), Desktop `tsc` (`main/combined-main.log`), and per-commit `git show --check` after commit 3 cleanup | `W1-2-ssh-workspace-fixes.md` | Reviewed | Done |
+| `W1-3` Desktop and browser fixes | `fix/executor-desktop-browser` | `6f45ed3342` | `c70f36a493` | 23 checks (0 blocking), 212 Python tests (1 skipped; `main/W1-3.log`), Desktop `tsc`, and 32 Vitest tests (`main/combined-main.log`) | `W1-3-executor-desktop-browser-fixes.md` | Reviewed | Done |
+| `W1-4` Literal SSH and OSC 7 `cwd` | `fix/terminal-ssh-cwd` | `6f45ed3342` | `07fd786811` | 22 checks (0 blocking), Python (`main/W1-4.log`), Desktop and Electron `tsc`, and 154 Vitest tests (4 skipped; `main/combined-main.log`) | `W1-4-terminal-ssh-cwd.md` | Reviewed | Done |
+| `W1-5` Speech output placement | `fix/tts-output-placement` | `6f45ed3342` | `e8e2829b71` | 22 checks (0 blocking) and 10 focused Python tests (`main/W1-5.log`) | `W1-5-tts-output-placement.md` | Reviewed | Done |
+| `W2-1` Explicit SSH client config | `feat/ssh-client-config` | `3d5cd102e3` | `2d8176103a` | 22 checks (0 blocking) and focused SSH and managed Python suites (`main/W2-1.log`; 16 container-baseline Doctor tests fail in Docker) | `W2-1-ssh-client-config.md` | Reviewed | Done |
+| `W2-2` URL reference opt-out | `feat/url-reference-fetching` | `3d5cd102e3` | `0699bd3358` | 21 checks (0 blocking) and 66 Python tests (`main/W2-2.log`) | `W2-2-url-reference-fetching.md` | Reviewed | Done |
+| `W2-3` Managed tool denials | `feat/managed-tool-denials` | `3d5cd102e3` | `ea2bb3d0cf` | 22 checks (0 blocking), refreshed `surfaces.json`, prompt surface, docs drift, and policy suites (72 passed in `main/combined-main.log`; 535 passed in `main/W2-3.log` with 16 container-baseline Doctor tests) | `W2-3-managed-tool-denials.md` | Reviewed | Done |
+| `W3-1` Executor desktop and browser | `feat/executor-desktop-placement` | `3a8dfb9200` | `82fdaf318f` | 22 checks (0 blocking, 1 advisory) and 436 Python tests (1 skipped) including QuickJS refusal and executor-only `browser_exec` approval (`main/W3-1.log`) | `W3-1-executor-desktop-placement.md` | Reviewed | Done |
+| `W3-2` Operator shells and terminals | `feat/webapp-executor-terminals` | `c1948f7070` | `ab950aebd9` | 22 checks (0 blocking), regenerated OpenRPC contracts, ledger, 371 Python tests (`main/W3-2.log`) plus 16 contract and ledger tests, Desktop `tsc`, and 203 Vitest tests (`main/combined-main.log`) | `W3-2-webapp-executor-terminals.md` | Reviewed | Done |
+| `W3-3` Managed SSH isolation (workspaces, skills, and cron) | `feat/ssh-executor-isolation` | `4ec08a0b52` | `f26b2a453e` | 24 checks (0 blocking), regenerated OpenRPC contracts, ledger, 901 Python tests plus 99 follow-up tests (`main/W3-3.log` on tree-identical `a2044a2ede`), Desktop `tsc`, and 186 Vitest tests (`main/combined-main.log`) | `W3-3-ssh-executor-isolation.md` | Reviewed | Done |
+| `W4-1` MCP improvements | `feat/mcp-improvements` | `6f45ed3342` | `3914f82173` | 22 checks (0 blocking) and `tests/tools/mcp/` suites (128 passed in batch and 7 passed standalone for `test_mcp_trust_and_capabilities.py`; `main/W4-1.log` on tree-identical `577eedc101`) | `W4-1-mcp-improvements.md` | Reviewed | Done |
+| `W4-2` WebApp Technical-mode JSON highlighting | `feat/webapp-technical-json-highlighting` | `6f45ed3342` | `9415d9faf8` | 10 checks (0 blocking; `main/W4-2.log`), Desktop `tsc`, and 33 Vitest tests (`main/combined-main.log`) | `W4-2-webapp-technical-json-highlighting.md` | Reviewed | Done |
+| `W4-3` Messaging connectors | `feat/messaging-connectors` | `6f45ed3342` | `746e3b1a76` | 22 checks (0 blocking), 55 Python tests (`main/W4-3.log`), and Desktop `tsc` (`main/combined-main.log`) | `W4-3-messaging-connectors.md` | Reviewed | Done |
+| `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `6f45ed3342` | `2eaad023a7` | 22 checks (0 blocking), 155 Python tests (12 skipped; `main/W4-4.log` on tree-identical `fbeaf418ac`), Desktop `tsc`, and 11 voice Vitest suites totaling 157 passed (`main/W4-4-desktop.log`) | `W4-4-voice-stt-tts.md` | Reviewed | Done |
+| `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `6f45ed3342` | `1d341654ad` | 22 checks (0 blocking) and 44 approval and hook Python tests (`main/W4-5.log`) | `W4-5-tool-call-approval-hardening.md` | Reviewed | Done |
+| `W4-6` General bug fixes | `fix/general-bugfixes` | `6f45ed3342` | `1d1bd9a8dc` | 23 checks (0 blocking), 253 Python tests (10 skipped; `main/W4-6.log`), Desktop `tsc`, and 8 voice live-grant and routing Vitest tests (`main/combined-main.log`) | `W4-6-general-bugfixes.md` | Reviewed | Done |
+| Phase 2: Combined replay | `stack-patches/v1.1.1/combined` | `4f19896848` | `6322613102` | 24 checks (1 skipped), combined W3-1, W3-3, and W4-5 Python suites (including `browser_exec` cron `always_llm` guardian probe, edit-approval, attachments, and contract tests), full Desktop `tsc` and Vitest (`make hermes-ui-test`, 31 files, 614 tests), and prior full-tree 7,100 Python, 641 Desktop, and 16 `ui-tui` baseline | n/a | Reviewed | Done |
+| Pause: Private Hermes v1.1.1 | Candidate export and downstream patches | `4f19896848` | `0001`-`0004` and `0008`-`0010` (`0011`-`0014` dropped) | All seven patches apply in order; cross-engine qualification passed on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux Docker, and Debian 13 ARM64 rootless Podman | n/a | Reviewed | Done |
+| Phase 3: Rebase for submission | `W1-1` through `W4-6` | `6f45ed3342` (`origin/main`) | Tree-equivalent temporary combined merge `a3a6d57736` (removed after check); `stack-patches/v1.1.1/combined` untouched at `6322613102` | 24 checks (1 skipped, 0 blocking, 2 advisory), 621 combined Python tests across two batches (10 skipped, zero-diff OpenRPC contracts, prompt surface, ledger, docs drift), Desktop and Electron `tsc` (0 errors), 22 combined Vitest files (615 passed, 4 skipped), and 11 `W4-4` voice Vitest files (157 passed); `main/combined-main.log` and `main/W4-4-desktop.log` | All 17 drafts refreshed | Reviewed | Done |
 
 #### Open findings and next action
 
-- Stage 1 (`v1.1.1`) wave rebase, `stack-patches/v1.1.1/combined`
-  (`6322613102`), patch export (`0001`-`0004`, `0008`-`0010`; `0011`-`0014`
-  dropped), review-fix remediation, populated `v1.0.8 -> v1.1.1` in-place
-  upgrade qualification, and cross-engine qualification on macOS Docker Desktop
-  ARM64, Debian 13 ARM64 native Linux Docker, and Debian 13 ARM64 rootless
-  Podman are complete.
-- Paused per operator instruction for the optional full-series audit of all
-  carried Hermes patches on `v1.1.1`, and before Stage 2 (`origin/main`
-  `5a5d37bc4d`) and `upstream_work/submissions/W*.md` refresh.
-- Evidence lives in `upstream_work/wave-rebase-evidence/v1.1.1/`.
-  `backup/5ed9f859d0/*` preserves the prior `origin/main` branch heads.
+- Stage 1 (`v1.1.1` at `6322613102`) and Stage 2 (`origin/main` at
+  `6f45ed3342`) are complete. `backup/v1.1.1/*` preserves all 17 packaged
+  v1.1.1 branch heads, and `stack-patches/v1.1.1/combined` (`6322613102`) and
+  `components/hermes/patches/0001-upstream-candidates.patch` are unchanged.
+  Temporary combined merge `a3a6d57736` has an identical tree to the final 17
+  wave heads (only `W1-2` commit 3 conflict-marker cleanup and `W4-1` and
+  `W4-4` commit-message cleanups followed, each verified zero-diff on the
+  resulting branch tree).
+- Evidence lives in `upstream_work/wave-rebase-evidence/v1.1.1/` and
+  `upstream_work/wave-rebase-evidence/main/`.
+- Next operator action: review the push command and push the refreshed wave
+  branches to `fork` when ready to open upstream PRs (do not push or open PRs
+  without explicit operator authorization). `ui-tui` `tsc` and Vitest were not
+  re-run during Stage 2 because the offline Desktop build image does not carry
+  `ui-tui/node_modules`.
 
 ## 1. Branches to submit
 
@@ -146,9 +151,9 @@ under `upstream_work/submissions/`.
 | **Wave 3** | Complete SSH executor isolation boundaries | Waves 1-2 | `W3-1` through `W3-3` |
 | **Wave 4** | Independent thematic multi-commit PRs (MCP, WebApp, messaging, voice, approval hardening, and general fixes) | `main` | `W4-1` through `W4-6` |
 
-The [checkpoint table](#execution-checkpoints) lists the v1.1.1 heads and
-bases. The drafts (`upstream_work/submissions/W*.md`) still describe
-`origin/main` (`5ed9f859d0`). See the
+The [checkpoint table](#execution-checkpoints) lists the `origin/main`
+(`6f45ed3342`) heads and bases matching the refreshed drafts in
+`upstream_work/submissions/W*.md`. See the
 [topic inventory](../updates-and-plugins.md#local-preparation-package-dispositions)
 for the scope of each branch. WebApp content privacy remains a deferred
 design in `deferred-webapp-content-privacy.md`.
