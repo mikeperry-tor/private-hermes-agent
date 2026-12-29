@@ -205,10 +205,179 @@ class PreparationTests(unittest.TestCase):
     def test_absent_status_does_not_create_wallet(self):
         (self.state / 'wallet.key').unlink()
         self.state.rmdir()
-        with patch.object(sys, 'argv', ['onboarding.py', 'status']):
+        with patch.object(sys, 'argv', ['onboarding.py', 'status']), \
+                contextlib.redirect_stdout(output := io.StringIO()):
             onboarding.main()
+        text = output.getvalue()
+        self.assertIn('Wallet has not been initialized.', text)
+        self.assertNotIn('"wallet_absent"', text)
         self.assertNotIn(['wallet', 'init'], self.calls)
         self.assertNotIn(['wallet', 'status'], self.calls)
+
+    def _run_action(self, action):
+        with patch.object(sys, 'argv', ['onboarding.py', action]), \
+                contextlib.redirect_stdout(output := io.StringIO()):
+            onboarding.main()
+        return output.getvalue()
+
+    def test_status_formats_human_readable_summary_without_json_blob(self):
+        # Unprepared wallet with no saved onboarding record.
+        text = self._run_action('status')
+        self.assertNotIn('"wallet_valid"', text)
+        self.assertIn('Preparation: pending', text)
+        self.assertIn('make x402_treazury-prepare', text)
+        self.assertIn('Hermes MCP activation (last recorded): not recorded', text)
+        self.assertIn('Saved wallet state (offline; balances are not refreshed):', text)
+
+        # Partial preparation failure records completed phase, exit code, and output.
+        self.fail = 'catalogs'
+        with self.assertRaises(onboarding.PhaseError):
+            onboarding.prepare()
+        self.fail = None
+        text = self._run_action('status')
+        self.assertNotIn('"prepared"', text)
+        self.assertIn('completed: bootstrap', text)
+        self.assertIn('Last failure: catalogs (exit 17', text)
+        self.assertIn('native operation failed', text)
+        self.assertIn('Hermes MCP activation (last recorded): disconnected', text)
+
+        # Completed preparation and activation transitions.
+        onboarding.prepare()
+        for activation, expected in (('connected', 'connected'),
+                                     ('disconnected', 'disconnected'),
+                                     ('activation-failed', 'failed (run make x402_treazury-prepare or make up to retry)')):
+            self._run_action(activation)
+            text = self._run_action('status')
+            self.assertNotIn('"prepared"', text)
+            self.assertIn('Preparation: complete (bootstrap, catalogs)', text)
+            self.assertIn(f'Hermes MCP activation (last recorded): {expected}', text)
+            self.assertNotIn('Last failure:', text)
+
+        # Machine-readable inspect action still emits JSON with treasury_id.
+        inspected = json.loads(self._run_action('inspect'))
+        self.assertTrue(inspected['prepared'])
+        self.assertEqual(inspected['treasury_id'], self.treasury_id)
+
+    def test_status_handles_mismatched_unreadable_and_failed_init_records(self):
+        # Mismatched treasury ID must not display the other wallet's completion or activation.
+        onboarding.prepare()
+        self._run_action('connected')
+        self.treasury_id = 'different-treasury-identity'
+        text = self._run_action('status')
+        self.assertIn('Preparation: pending', text)
+        self.assertIn('test-treasury-identity', text)
+        self.assertNotIn('complete', text)
+        self.assertNotIn('connected', text)
+
+        # Unsupported record schema (including JSON boolean true) reports pending rather than misleading fields.
+        for bad_schema in (99, True):
+            onboarding.write_record({'schema': bad_schema, 'treasury_id': self.treasury_id,
+                                     'completed': ['bootstrap', 'catalogs'], 'activation': 'connected'})
+            self.assertFalse(onboarding.inspect()['prepared'])
+            text = self._run_action('status')
+            self.assertIn(f'unsupported saved record schema: {bad_schema}', text)
+            self.assertNotIn('connected', text)
+
+        # Schema-1 record missing treasury_id must not show contradictory completed/connected state.
+        onboarding.write_record({'schema': 1, 'completed': ['bootstrap', 'catalogs'], 'activation': 'connected'})
+        text = self._run_action('status')
+        self.assertIn('saved record is missing a treasury ID', text)
+        self.assertNotIn('bootstrap', text)
+        self.assertNotIn('connected', text)
+
+        # Interrupted wallet-init record without treasury_id still surfaces its failure when wallet exists.
+        onboarding.write_record({'schema': 1, 'phase': 'wallet-init', 'completed': [], 'activation': 'disconnected',
+                                 'failure': {'phase': 'wallet creation', 'exit_code': 17, 'recent_output': 'interrupted'}})
+        text = self._run_action('status')
+        self.assertIn('Preparation: pending (run make x402_treazury-prepare to retry)', text)
+        self.assertIn('Last failure: wallet creation (exit 17', text)
+        self.assertIn('interrupted', text)
+
+        # Unreadable record reports the error while still displaying saved wallet state.
+        onboarding.RECORD.write_text('{corrupt')
+        text = self._run_action('status')
+        self.assertIn('Preparation: unavailable (Preparation record is unreadable:', text)
+        self.assertIn('Saved wallet state', text)
+
+        # Absent wallet with unreadable record refuses to advise initializing a new wallet.
+        (self.state / 'wallet.key').unlink()
+        self.state.rmdir()
+        text = self._run_action('status')
+        self.assertIn('preparation record cannot be read', text)
+        self.assertIn('inspect or restore state instead of initializing a new wallet', text)
+        self.assertNotIn('Run make x402_treazury-init to create it.', text)
+
+        # Absent wallet with retained treasury ID warns against replacing it and preserves failure details.
+        onboarding.write_record({'schema': 1, 'treasury_id': 'retained-treasury-id', 'completed': ['bootstrap'],
+                                 'failure': {'phase': 'catalogs', 'exit_code': 17, 'recent_output': 'catalog error'}})
+        text = self._run_action('status')
+        self.assertIn('retained-treasury-id', text)
+        self.assertIn('inspect or restore state instead of replacing it', text)
+        self.assertIn('Last failure: catalogs (exit 17', text)
+        self.assertIn('catalog error', text)
+        self.assertNotIn('Run make x402_treazury-init to create it.', text)
+
+        # Absent wallet with damaged record retaining completed steps or non-wallet-init state
+        # without treasury_id blocks both status init advice and initialize().
+        for damaged in (
+            {'schema': 1, 'phase': 'prepared', 'completed': ['bootstrap', 'catalogs']},
+            {'schema': 1, 'phase': 'wallet-created', 'completed': []},
+            {'schema': 99, 'phase': 'wallet-init', 'completed': []},
+        ):
+            onboarding.write_record(damaged)
+            text = self._run_action('status')
+            self.assertIn('retains a prior or damaged preparation record', text)
+            self.assertIn('inspect or restore state instead of replacing it', text)
+            self.assertNotIn('Run make x402_treazury-init to create it.', text)
+            with self.assertRaises(RuntimeError):
+                onboarding.initialize()
+            self.assertNotIn(['wallet', 'init'], self.calls)
+
+        # Falsy non-object JSON values in preparation.json must also block fresh initialization.
+        for raw_non_dict in ('null', '[]', '""', '0', 'false'):
+            onboarding.RECORD.write_text(raw_non_dict)
+            text = self._run_action('status')
+            self.assertIn('preparation record cannot be read', text)
+            self.assertNotIn('Run make x402_treazury-init to create it.', text)
+            with self.assertRaises(RuntimeError):
+                onboarding.initialize()
+            self.assertNotIn(['wallet', 'init'], self.calls)
+
+        # Failed wallet creation while wallet remains absent displays the recorded failure.
+        onboarding.RECORD.unlink()
+        self.fail = 'wallet creation'
+        with self.assertRaises(onboarding.PhaseError):
+            onboarding.initialize()
+        self.fail = None
+        text = self._run_action('status')
+        self.assertIn('Wallet has not been initialized.', text)
+        self.assertIn('Last failure: wallet creation (exit 17', text)
+        self.assertIn('native operation failed', text)
+
+    def test_prepared_status_retains_recorded_failure_and_scrubs_surrogates(self):
+        onboarding.write_record({
+            'schema': 1,
+            'treasury_id': self.treasury_id,
+            'phase': 'prepared',
+            'completed': ['bootstrap', 'catalogs'],
+            'activation': 'disconnected',
+            'failure': {'phase': 'catalogs', 'exit_code': 1, 'recent_output': 'bad\ud800line'},
+        })
+        text = self._run_action('status')
+        self.assertIn('Preparation: complete (bootstrap, catalogs)', text)
+        self.assertIn('Last failure: catalogs (exit 1', text)
+        self.assertIn('bad?line', text)
+        self.assertNotIn('\ud800', text)
+        # Ensure UTF-8 encoding succeeds without UnicodeEncodeError.
+        text.encode('utf-8')
+
+    def test_invalid_wallet_status_prints_nothing_to_stdout_before_failing(self):
+        self.fail = 'wallet addresses'
+        with patch.object(sys, 'argv', ['onboarding.py', 'status']), \
+                contextlib.redirect_stdout(output := io.StringIO()), \
+                self.assertRaises(RuntimeError):
+            onboarding.main()
+        self.assertEqual(output.getvalue(), '')
 
     def test_init_failure_is_recorded_and_retry_preserves_later_preparation(self):
         (self.state / 'wallet.key').unlink()

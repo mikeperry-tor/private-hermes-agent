@@ -150,7 +150,8 @@ def inspect():
     try:
         treasury_id = wallet()
         result = {'prepared': False, 'wallet_absent': treasury_id is None,
-                  'wallet_valid': treasury_id is not None, 'record': {},
+                  'wallet_valid': treasury_id is not None, 'treasury_id': treasury_id,
+                  'record': {},
                   'reason': 'Wallet has not been initialized.' if treasury_id is None else 'Initial preparation has not completed for this wallet.'}
         try:
             record = json.loads(RECORD.read_text()) if RECORD.exists() else {}
@@ -158,14 +159,29 @@ def inspect():
                 raise ValueError('Preparation record must be an object')
         except (OSError, ValueError) as error:
             return {**result, 'reason': 'Preparation record is unreadable: ' + sanitize(str(error))}
-        valid = (treasury_id is not None and record.get('schema') == 1
+        valid = (treasury_id is not None and type(record.get('schema')) is int
+                 and record.get('schema') == 1
                  and record.get('treasury_id') == treasury_id
                  and record.get('completed') == ['bootstrap', 'catalogs'])
         return {**result, 'prepared': valid, 'record': record,
                 'reason': 'prepared' if valid else result['reason']}
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         return {'prepared': False, 'wallet_absent': False, 'wallet_valid': False,
-                'reason': sanitize(str(error)), 'record': {}}
+                'treasury_id': None, 'reason': sanitize(str(error)), 'record': {}}
+
+
+def _record_blocks_fresh_init(record):
+    """True when a saved record is not an empty object or an interrupted wallet-init."""
+    if not isinstance(record, dict):
+        return True
+    if not record:
+        return False
+    schema = record.get('schema')
+    if type(schema) is not int or schema != 1:
+        return True
+    if record.get('treasury_id'):
+        return True
+    return record.get('phase') != 'wallet-init' or bool(record.get('completed'))
 
 
 def initialize():
@@ -173,8 +189,8 @@ def initialize():
         context()
         if wallet() is None:
             previous = json.loads(RECORD.read_text()) if RECORD.exists() else {}
-            if not isinstance(previous, dict) or previous.get('treasury_id'):
-                raise RuntimeError('Onboarding records an existing treasury but its wallet is absent; inspect or restore state instead of replacing it.')
+            if _record_blocks_fresh_init(previous):
+                raise RuntimeError('Onboarding records an existing treasury or prior preparation state but its wallet is absent; inspect or restore state instead of replacing it.')
             record = {'schema': 1, 'phase': 'wallet-init', 'completed': [],
                       'activation': 'disconnected'}
             write_record(record)
@@ -236,6 +252,115 @@ def serve():
         native(['serve'], 'serving')
 
 
+def _format_activation(record, prepared):
+    activation = record.get('activation')
+    if activation == 'activation-failed':
+        return 'failed (run make x402_treazury-prepare or make up to retry)' if prepared else 'failed'
+    if isinstance(activation, str) and activation.strip():
+        return activation.strip()
+    return 'not recorded'
+
+
+def _format_failure(record, indent=''):
+    failure = record.get('failure')
+    if not isinstance(failure, dict):
+        return []
+    phase = failure.get('phase')
+    phase_text = str(phase) if phase else 'unknown phase'
+    details = []
+    if failure.get('exit_code') is not None:
+        details.append(f"exit {failure['exit_code']}")
+    updated_at = record.get('updated_at')
+    if isinstance(updated_at, str) and updated_at:
+        details.append(f'updated {updated_at}')
+    suffix = f" ({', '.join(details)})" if details else ''
+    lines = [f'{indent}Last failure: {phase_text}{suffix}']
+    recent = failure.get('recent_output')
+    if isinstance(recent, str) and recent.strip():
+        lines.append(f'{indent}Recent failure output:')
+        for line in recent.strip().splitlines():
+            lines.append(f'{indent}  {line}')
+    return lines
+
+
+def _safe_output(text):
+    encoding = getattr(sys.stdout, 'encoding', None) or 'utf-8'
+    return sanitize(text).encode(encoding, errors='replace').decode(encoding, errors='replace')
+
+
+def _format_status(result):
+    record = result.get('record') if isinstance(result.get('record'), dict) else {}
+    reason = result.get('reason') or ''
+    unreadable = reason.startswith('Preparation record is unreadable:')
+
+    if result.get('wallet_absent'):
+        if unreadable:
+            return _safe_output(
+                f'Wallet state is absent and the preparation record cannot be read ({reason}); '
+                'inspect or restore state instead of initializing a new wallet.'
+            )
+        if _record_blocks_fresh_init(record):
+            recorded_id = record.get('treasury_id')
+            if recorded_id:
+                headline = (
+                    f'Wallet state is absent, but onboarding records an existing treasury ({recorded_id}); '
+                    'inspect or restore state instead of replacing it.'
+                )
+            else:
+                headline = (
+                    'Wallet state is absent, but onboarding retains a prior or damaged preparation record; '
+                    'inspect or restore state instead of replacing it.'
+                )
+            lines = [headline]
+            lines.extend(_format_failure(record))
+            return _safe_output('\n'.join(lines))
+        lines = ['Wallet has not been initialized. Run make x402_treazury-init to create it.']
+        lines.extend(_format_failure(record))
+        return _safe_output('\n'.join(lines))
+
+    lines = ['Research onboarding (offline; saved state):']
+    if result.get('prepared'):
+        lines.append('  Preparation: complete (bootstrap, catalogs)')
+        lines.append(f'  Hermes MCP activation (last recorded): {_format_activation(record, prepared=True)}')
+        lines.extend(_format_failure(record, indent='  '))
+        return _safe_output('\n'.join(lines))
+
+    if unreadable:
+        lines.append(f'  Preparation: unavailable ({reason})')
+        return _safe_output('\n'.join(lines))
+
+    if record:
+        schema = record.get('schema')
+        if type(schema) is not int or schema != 1:
+            lines.append(f'  Preparation: pending (unsupported saved record schema: {schema}; '
+                         'run make x402_treazury-prepare when ready)')
+            return _safe_output('\n'.join(lines))
+
+        recorded_id = record.get('treasury_id')
+        treasury_id = result.get('treasury_id')
+        if recorded_id and treasury_id and recorded_id != treasury_id:
+            lines.append(f'  Preparation: pending (saved record belongs to treasury {recorded_id}; '
+                         'run make x402_treazury-prepare when ready)')
+            return _safe_output('\n'.join(lines))
+
+        if not recorded_id and not (record.get('phase') == 'wallet-init' and not record.get('completed')):
+            lines.append('  Preparation: pending (saved record is missing a treasury ID; '
+                         'run make x402_treazury-prepare when ready)')
+            return _safe_output('\n'.join(lines))
+
+    completed = record.get('completed')
+    completed_list = [step for step in completed if isinstance(step, str) and step] if isinstance(completed, list) else []
+    has_failure = isinstance(record.get('failure'), dict)
+    action = 'run make x402_treazury-prepare to retry' if has_failure else 'run make x402_treazury-prepare when ready'
+    if completed_list:
+        lines.append(f"  Preparation: pending (completed: {', '.join(completed_list)}; {action})")
+    else:
+        lines.append(f'  Preparation: pending ({action})')
+    lines.append(f'  Hermes MCP activation (last recorded): {_format_activation(record, prepared=False)}')
+    lines.extend(_format_failure(record, indent='  '))
+    return _safe_output('\n'.join(lines))
+
+
 def main():
     action = sys.argv[1]
     if action == 'inspect':
@@ -248,13 +373,11 @@ def main():
         prepare()
     elif action == 'status':
         result = inspect()
-        print(json.dumps(result, indent=2))
-        if result['wallet_absent']:
-            print('Wallet has not been initialized. Run make x402_treazury-init to create it.')
-        elif not result['wallet_valid']:
+        if not result['wallet_absent'] and not result['wallet_valid']:
             raise RuntimeError(result['reason'])
-        else:
-            print('Saved wallet state (offline; balances are not refreshed):', flush=True)
+        print(_format_status(result), flush=True)
+        if result['wallet_valid']:
+            print('\nSaved wallet state (offline; balances are not refreshed):', flush=True)
             native(['wallet', 'status'], 'wallet status', offline=True)
     elif action in ('connected', 'disconnected', 'activation-failed'):
         record = json.loads(RECORD.read_text()) if RECORD.exists() else {}
