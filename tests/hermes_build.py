@@ -638,6 +638,30 @@ assert mod.read_events_from_json(payloads) == [('https://a.example', 'retrieved'
 skill_text = Path('/opt/hermes/skills/web/blocked-page-recovery/SKILL.md').read_text(encoding='utf-8')
 assert 'Auth-wall redirects' in skill_text
 
+# Packaged Private Hermes host helper modules and SSH config are root-owned 0644
+# and readable/importable by UID 10000 regardless of host checkout umask.
+import importlib
+for helper_path in (
+    '/opt/hermes/hermes_cli/private_addressing.py',
+    '/opt/hermes/docker/private-managed-policy.py',
+    '/opt/hermes/hermes_cli/private_external_content.py',
+    '/opt/hermes/hermes_cli/private_public_images.py',
+    '/opt/hermes/hermes_cli/private_browser_policy.py',
+    '/etc/ssh/private-hermes-ssh.conf',
+):
+    info = Path(helper_path).stat()
+    assert (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (0, 0, 0o644), (
+        helper_path, info.st_uid, info.st_gid, oct(info.st_mode)
+    )
+    assert Path(helper_path).read_text(encoding='utf-8')
+for mod_name in (
+    'hermes_cli.private_addressing',
+    'hermes_cli.private_external_content',
+    'hermes_cli.private_public_images',
+    'hermes_cli.private_browser_policy',
+):
+    importlib.import_module(mod_name)
+
 # Bundled Private Hermes conditional skill: research/anymd-sidecar has normalized root-owned
 # world-readable permissions, syncs as UID 10000, and gates on mcp-anymd.
 from agent import prompt_builder

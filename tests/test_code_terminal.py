@@ -92,3 +92,32 @@ class ManagedPolicyTests(unittest.TestCase):
         self.assertNotIn("computer_use", off_env["HERMES_ENVIRONMENT_HINT"])
         self.assertIn("computer_use and browser_exec drive the isolated Linux executor desktop",
                       on_env["HERMES_ENVIRONMENT_HINT"])
+
+    def test_runtime_stage_host_file_copies_set_explicit_root_read_only_modes(self):
+        dockerfile = (ROOT / "components/hermes/Dockerfile").read_text(encoding="utf-8")
+        final_stage = dockerfile.rsplit("\nFROM ", 1)[-1]
+        host_copies = [
+            line.strip()
+            for line in final_stage.splitlines()
+            if line.startswith("COPY ") and "--from=" not in line
+        ]
+        expected_targets = {
+            "/opt/hermes/hermes_cli/private_addressing.py",
+            "/opt/hermes/docker/private-managed-policy.py",
+            "/opt/hermes/hermes_cli/private_external_content.py",
+            "/opt/hermes/hermes_cli/private_public_images.py",
+            "/opt/hermes/hermes_cli/private_browser_policy.py",
+            "/etc/ssh/private-hermes-ssh.conf",
+        }
+        seen_targets = set()
+        for line in host_copies:
+            tokens = line.split()
+            flags = [tok for tok in tokens[1:] if tok.startswith("--")]
+            paths = [tok for tok in tokens[1:] if not tok.startswith("--")]
+            self.assertGreaterEqual(len(paths), 2, line)
+            target = paths[-1]
+            self.assertIn("--chown=0:0", flags, line)
+            if not target.endswith("/"):
+                self.assertIn("--chmod=0644", flags, line)
+                seen_targets.add(target)
+        self.assertTrue(expected_targets.issubset(seen_targets), expected_targets - seen_targets)
