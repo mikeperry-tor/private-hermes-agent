@@ -1,0 +1,20 @@
+diff --git a/skills/web/blocked-page-recovery/SKILL.md b/skills/web/blocked-page-recovery/SKILL.md
+index 29253c4a0d..de5397c85d 100644
+--- a/skills/web/blocked-page-recovery/SKILL.md
++++ b/skills/web/blocked-page-recovery/SKILL.md
+@@ -129,6 +129,15 @@ Detection heuristics the script applies: body under a per-route byte floor;
+ meta-refresh/JS-redirect stubs whose target is the original host; interstitial
+ titles ("Just a moment", "Redirecting", "Google Search", "Attention Required").
+ 
++Manual check the script does not automate:
++
++- **Auth-wall redirects**: sites often return HTTP 200 after redirecting to a
++  login, SSO, or sign-up page (`/login`, `/signin`, `/auth`, `/sso`,
++  `?next=...`, or a body that is only a sign-in form). Check the final URL and
++  whether the body contains the requested content; treat a login shell as a
++  blocked fetch and fall back to archives or API endpoints instead of citing or
++  parsing it.
++
+ ## Proxy relays: don't
+ 
+ Generic "web proxy" relays are man-in-the-middle by construction. Never send

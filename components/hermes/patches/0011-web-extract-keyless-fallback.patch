@@ -1,0 +1,381 @@
+diff --git a/plugins/web/firecrawl/provider.py b/plugins/web/firecrawl/provider.py
+index 2e304a50a6..153e7198b0 100644
+--- a/plugins/web/firecrawl/provider.py
++++ b/plugins/web/firecrawl/provider.py
+@@ -73,20 +73,29 @@ def _env(name: str) -> str:
+     return (get_env_value(name) or "").strip()
+ 
+ 
+-def _get_direct_firecrawl_config() -> Optional[tuple]:
++def _get_direct_firecrawl_config(capability: Optional[str] = None) -> Optional[tuple]:
+     """Direct Firecrawl ``(mode, kwargs, cache_key)`` or None. ``mode`` is ``"sdk"`` (keyed / self-hosted) or
+-    ``"keyless"`` (explicit selection + no credentials → anonymous public cloud; the explicit selection is
+-    required so an unconfigured install never silently routes to it)."""
++    ``"keyless"`` (explicit selection for *capability* + no credentials + keyless enabled → anonymous public
++    cloud; the capability-scoped selection is required so an unconfigured install or a search-only Firecrawl
++    pin never silently routes extract to anonymous cloud)."""
+     api_key = _env("FIRECRAWL_API_KEY")
+     api_url = _env("FIRECRAWL_API_URL").rstrip("/")
+     if api_key or api_url:
+         return "sdk", {k: v for k, v in (("api_key", api_key), ("api_url", api_url)) if v}, ("direct", api_url or None, api_key or None)
+-    if _is_explicit_firecrawl_selection():
++    from plugins.web.keyless_mcp import use_keyless
++    if _is_explicit_firecrawl_selection(capability) and use_keyless("firecrawl", ""):
+         return "keyless", {"api_url": _FIRECRAWL_CLOUD_API_URL}, ("direct-keyless", _FIRECRAWL_CLOUD_API_URL, None)
+     return None
+ 
+ 
+-def _is_explicit_firecrawl_selection() -> bool:
++def _is_explicit_firecrawl_selection(capability: Optional[str] = None) -> bool:
++    if capability in ("search", "extract"):
++        import tools.web_tools as _wt
++        web_cfg = _wt._load_web_config()
++        pin = (web_cfg.get(f"{capability}_backend") or "").lower().strip()
++        if pin:
++            return pin == "firecrawl"
++        return (web_cfg.get("backend") or "").lower().strip() == "firecrawl"
+     from plugins.web.keyless_mcp import _web_config_selects
+     return _web_config_selects("firecrawl")
+ 
+@@ -100,7 +109,7 @@ def _use_keyless_ring(capability: Optional[str] = None) -> bool:
+     from plugins.web.keyless_mcp import use_keyless
+     # Both probes are optional layers: a failing probe never blocks the ring.
+     for probe in (lambda: read_web_capability_selection(capability) == NOUS_MANAGED_PROVIDER,
+-                  lambda: _is_tool_gateway_ready() and not _is_explicit_firecrawl_selection()):
++                  lambda: _is_tool_gateway_ready() and not _is_explicit_firecrawl_selection(capability)):
+         try:
+             if probe():
+                 return False
+@@ -148,13 +157,13 @@ def check_firecrawl_api_key() -> bool:
+     install, either route) is usable."""
+     from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection
+ 
+-    def _usable(selected) -> bool:
++    def _usable(selected, cap: str) -> bool:
+         if selected == NOUS_MANAGED_PROVIDER:
+             return _is_tool_gateway_ready()
+-        return _get_direct_firecrawl_config() is not None or (selected is None and _is_tool_gateway_ready())
++        return _get_direct_firecrawl_config(cap) is not None or (selected is None and _is_tool_gateway_ready())
+ 
+     # Search and extract can each pick their route (own key vs gateway); usable if either one is.
+-    return any(_usable(read_web_capability_selection(cap)) for cap in ("search", "extract"))
++    return any(_usable(read_web_capability_selection(cap), cap) for cap in ("search", "extract"))
+ 
+ 
+ def is_managed_route(capability: Optional[str] = None) -> bool:
+@@ -162,9 +171,9 @@ def is_managed_route(capability: Optional[str] = None) -> bool:
+     own key / instance — the same decision :func:`_get_firecrawl_client` makes, without building a client."""
+     from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection
+     selected = read_web_capability_selection(capability)
+-    if selected is not None or _is_explicit_firecrawl_selection():
++    if selected is not None or _is_explicit_firecrawl_selection(capability):
+         return selected == NOUS_MANAGED_PROVIDER
+-    return _get_direct_firecrawl_config() is None and _is_tool_gateway_ready()
++    return _get_direct_firecrawl_config(capability) is None and _is_tool_gateway_ready()
+ 
+ 
+ def _firecrawl_backend_help_suffix() -> str:
+@@ -180,7 +189,7 @@ def _get_firecrawl_client(capability: Optional[str] = None) -> Any:
+     wt = _wt()
+     from tools.tool_backend_helpers import NOUS_MANAGED_PROVIDER, read_web_capability_selection, selection_error
+     selected = read_web_capability_selection(capability)
+-    direct_config = _get_direct_firecrawl_config()
++    direct_config = _get_direct_firecrawl_config(capability)
+ 
+     def _managed():
+         gw = _gateway.resolve_managed_tool_gateway("firecrawl", token_reader=_gateway.read_nous_access_token)
+@@ -198,7 +207,7 @@ def _get_firecrawl_client(capability: Optional[str] = None) -> Any:
+     if selected == NOUS_MANAGED_PROVIDER:
+         resolved, log, message = _managed(), "the Nous Subscription web selection is stored but the tool gateway is unavailable.", lambda: selection_error(
+             "web", NOUS_MANAGED_PROVIDER, "the Nous Tool Gateway is not available (not entitled or unreachable)")
+-    elif selected is not None or _is_explicit_firecrawl_selection():
++    elif selected is not None or _is_explicit_firecrawl_selection(capability):
+         # Stored vendor selection (shared name, or a per-capability key naming firecrawl): direct only (no
+         # credentials → explicit selection unlocks keyless cloud mode). A per-capability key naming ANOTHER
+         # vendor is not a firecrawl selection: the other capability's ladder reached firecrawl on its own,
+diff --git a/tests/tools/test_web_extract_keyless_fallback.py b/tests/tools/test_web_extract_keyless_fallback.py
+new file mode 100644
+index 0000000000..c6741f0560
+--- /dev/null
++++ b/tests/tools/test_web_extract_keyless_fallback.py
+@@ -0,0 +1,181 @@
++"""Regression tests for unconfigured web_extract skipping search-only backends."""
++
++from __future__ import annotations
++
++from unittest.mock import patch
++
++
++def _clear_web_env(monkeypatch) -> None:
++    for key in (
++        "TAVILY_API_KEY", "PERPLEXITY_API_KEY", "EXA_API_KEY",
++        "PARALLEL_API_KEY", "KEENABLE_API_KEY", "FIRECRAWL_API_KEY",
++        "FIRECRAWL_API_URL", "SEARXNG_URL", "BRAVE_SEARCH_API_KEY",
++    ):
++        monkeypatch.delenv(key, raising=False)
++
++
++class TestExtractAutodetectSkipsSearchOnly:
++    """Unconfigured web_extract must skip search-only autodetect backends (such as
++    baked-in ddgs, SearXNG, or Brave Free) and reach extract-capable or keyless
++    backends, while explicit config pins remain strict."""
++
++    def test_unconfigured_extract_skips_ddgs_and_uses_keyless_ring(self, monkeypatch, tmp_path):
++        _clear_web_env(monkeypatch)
++        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++        from tools import web_tools
++
++        with patch.object(web_tools, "_load_web_config", return_value={}), \
++             patch.object(web_tools, "read_selection", return_value=None), \
++             patch.object(web_tools, "_is_tool_gateway_ready", return_value=False), \
++             patch.object(web_tools, "_ddgs_package_importable", return_value=True), \
++             patch("tools.managed_tool_gateway.peek_nous_access_token", return_value=None), \
++             patch("agent.web_search_registry._keyless_tier_enabled", return_value=True):
++            assert web_tools._get_search_backend() == "ddgs"
++            assert web_tools._get_extract_backend() in ("exa", "parallel", "firecrawl", "keenable")
++
++    def test_unconfigured_extract_skips_searxng_and_brave_free(self, monkeypatch, tmp_path):
++        _clear_web_env(monkeypatch)
++        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++        monkeypatch.setenv("SEARXNG_URL", "https://searx.example")
++        monkeypatch.setenv("BRAVE_SEARCH_API_KEY", "BSAkey")
++        from tools import web_tools
++
++        with patch.object(web_tools, "_load_web_config", return_value={}), \
++             patch.object(web_tools, "read_selection", return_value=None), \
++             patch.object(web_tools, "_is_tool_gateway_ready", return_value=False), \
++             patch.object(web_tools, "_ddgs_package_importable", return_value=True), \
++             patch("tools.managed_tool_gateway.peek_nous_access_token", return_value=None), \
++             patch("agent.web_search_registry._keyless_tier_enabled", return_value=True):
++            assert web_tools._get_search_backend() == "searxng"
++            assert web_tools._get_extract_backend() in ("exa", "parallel", "firecrawl", "keenable")
++
++    def test_unconfigured_extract_respects_keyless_fallback_false(self, monkeypatch, tmp_path):
++        _clear_web_env(monkeypatch)
++        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++        from tools import web_tools
++
++        with patch.object(web_tools, "_load_web_config", return_value={"keyless_fallback": False}), \
++             patch.object(web_tools, "read_selection", return_value=None), \
++             patch.object(web_tools, "_is_tool_gateway_ready", return_value=False), \
++             patch.object(web_tools, "_ddgs_package_importable", return_value=True), \
++             patch("tools.managed_tool_gateway.peek_nous_access_token", return_value=None), \
++             patch("agent.web_search_registry._keyless_tier_enabled", return_value=False):
++            assert web_tools._get_extract_backend() == "firecrawl"
++
++    def test_explicit_ddgs_pin_stays_strict_for_extract(self, monkeypatch, tmp_path):
++        _clear_web_env(monkeypatch)
++        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++        from tools import web_tools
++
++        for cfg in ({"backend": "ddgs"}, {"extract_backend": "ddgs"}):
++            with patch.object(web_tools, "_load_web_config", return_value=cfg), \
++                 patch.object(web_tools, "_ddgs_package_importable", return_value=True):
++                assert web_tools._get_extract_backend() == "ddgs"
++
++    def test_unconfigured_extract_prefers_keyed_extract_provider_over_ddgs(self, monkeypatch, tmp_path):
++        _clear_web_env(monkeypatch)
++        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++        monkeypatch.setenv("EXA_API_KEY", "exa-test-key")
++        from tools import web_tools
++
++        with patch.object(web_tools, "_load_web_config", return_value={}), \
++             patch.object(web_tools, "read_selection", return_value=None), \
++             patch.object(web_tools, "_is_tool_gateway_ready", return_value=False), \
++             patch.object(web_tools, "_ddgs_package_importable", return_value=True):
++            assert web_tools._get_extract_backend() == "exa"
++
++    def test_unconfigured_extract_skips_search_only_custom_plugin(self, monkeypatch, tmp_path):
++        _clear_web_env(monkeypatch)
++        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++        from tools import web_tools
++
++        class _SearchOnly:
++            name = "custom-search-only"
++
++            def is_available(self):
++                return True
++
++            def supports_extract(self):
++                return False
++
++        class _Extractable:
++            name = "custom-extractable"
++
++            def is_available(self):
++                return True
++
++            def supports_extract(self):
++                return True
++
++        with patch.object(web_tools, "_load_web_config", return_value={}), \
++             patch.object(web_tools, "read_selection", return_value=None), \
++             patch.object(web_tools, "_is_tool_gateway_ready", return_value=False), \
++             patch.object(web_tools, "_ddgs_package_importable", return_value=False), \
++             patch.object(web_tools, "_list_registered_web_providers",
++                          return_value=[_SearchOnly(), _Extractable()]):
++            assert web_tools._get_backend() == "custom-search-only"
++            assert web_tools._get_extract_backend() == "custom-extractable"
++
++    def test_resolve_extract_provider_uses_keyless_ring_unconfigured_and_rejects_explicit_ddgs(
++        self, monkeypatch, tmp_path
++    ):
++        _clear_web_env(monkeypatch)
++        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++        from tools import web_tools, web_tools_extract
++
++        web_tools._ensure_web_plugins_loaded()
++        with patch.object(web_tools, "_load_web_config", return_value={}), \
++             patch.object(web_tools, "read_selection", return_value=None), \
++             patch.object(web_tools, "_is_tool_gateway_ready", return_value=False), \
++             patch.object(web_tools, "_ddgs_package_importable", return_value=True), \
++             patch("tools.managed_tool_gateway.peek_nous_access_token", return_value=None), \
++             patch("agent.web_search_registry._keyless_tier_enabled", return_value=True):
++            provider, error_json = web_tools_extract._resolve_extract_provider(web_tools._get_extract_backend())
++            assert error_json is None
++            assert provider is not None and provider.supports_extract()
++
++        with patch.object(web_tools, "_load_web_config", return_value={"backend": "ddgs"}), \
++             patch.object(web_tools, "_ddgs_package_importable", return_value=True):
++            provider, error_json = web_tools_extract._resolve_extract_provider(web_tools._get_extract_backend())
++            assert provider is None
++            assert error_json is not None and "search-only" in error_json.lower()
++
++    def test_search_only_firecrawl_with_keyless_disabled_never_dispatches_anonymous_extract(
++        self, monkeypatch, tmp_path
++    ):
++        import asyncio
++        import json
++        from plugins.web.firecrawl import provider as firecrawl_provider
++        from tools import web_tools
++
++        _clear_web_env(monkeypatch)
++        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++        web_tools._firecrawl_client = None
++        web_tools._firecrawl_client_config = None
++        web_tools._ensure_web_plugins_loaded()
++
++        async def _allow_ssrf(_url: str) -> bool:
++            return True
++
++        for cfg in (
++            {"search_backend": "firecrawl", "keyless_fallback": False},
++            {"backend": "firecrawl", "keyless_fallback": False},
++        ):
++            web_tools._firecrawl_client = None
++            web_tools._firecrawl_client_config = None
++            with patch.object(web_tools, "_load_web_config", return_value=cfg), \
++                 patch.object(web_tools, "read_selection", return_value=None), \
++                 patch.object(web_tools, "_is_tool_gateway_ready", return_value=False), \
++                 patch.object(web_tools, "_ddgs_package_importable", return_value=True), \
++                 patch.object(web_tools, "async_is_safe_url", _allow_ssrf), \
++                 patch("tools.context.is_interrupted", return_value=False, create=True), \
++                 patch("tools.managed_tool_gateway.peek_nous_access_token", return_value=None), \
++                 patch("tools.managed_tool_gateway.read_nous_access_token", return_value=None), \
++                 patch("agent.web_search_registry._keyless_tier_enabled", return_value=False), \
++                 patch.object(firecrawl_provider.httpx, "post",
++                              side_effect=AssertionError("anonymous Firecrawl request must not fire")) as mock_post:
++                raw = asyncio.run(web_tools.web_extract_tool(["https://example.com"]))
++            mock_post.assert_not_called()
++            data = json.loads(raw)
++            results = data.get("results") or []
++            assert data.get("success") is False or (results and results[0].get("error")), data
+diff --git a/tools/web_tools.py b/tools/web_tools.py
+index 1226895be4..de346c0b90 100644
+--- a/tools/web_tools.py
++++ b/tools/web_tools.py
+@@ -97,12 +97,13 @@ def _probe(provider, method: str, context: str = "") -> Optional[bool]:
+         return None
+ 
+ 
+-def _get_backend() -> str:
++def _get_backend(*, extract: bool = False) -> str:
+     """Shared web backend name. A stored ``web.backend`` is returned as-is — no availability probe, no
+     fallback — so a broken selection surfaces the vendor's honest error rather than silently rerouting.
+     The managed ``use_gateway`` selection also resolves to firecrawl with no ladder. Autodetect runs
+     whenever no SHARED web selection was ever stored: per-capability keys (``web.search_backend``,
+-    ``web.extract_backend``) name only their own capability and never reroute the other (#113017)."""
++    ``web.extract_backend``) name only their own capability and never reroute the other (#113017).
++    When *extract* is True, autodetect skips search-only backends."""
+     configured = _configured_backend()
+     if configured:
+         # "nous" (managed subscription) is serviced by firecrawl, routed through the managed Tool Gateway.
+@@ -112,13 +113,17 @@ def _get_backend() -> str:
+         return "firecrawl"
+ 
+     # Never-configured install.
+-    return _autodetect_backend() or _keyless_backend() or "firecrawl"  # default (backward compat)
++    return _autodetect_backend(extract=extract) or _keyless_backend(extract=extract) or "firecrawl"  # default (backward compat)
+ 
+ 
+-def _autodetect_backend() -> Optional[str]:
++_SEARCH_ONLY_BUILTINS = frozenset({"searxng", "brave-free", "ddgs"})
++
++
++def _autodetect_backend(*, extract: bool = False) -> Optional[str]:
+     """Autodetect rungs above the keyless tier, or None. Explicit user credentials beat the managed-gateway
+     probe (a Nous OAuth token's tier may not grant web access; the gateway then fails at runtime with no
+-    fallback). Free tiers trail paid."""
++    fallback). Free tiers trail paid. When *extract* is True, search-only backends are skipped so an
++    unconfigured install reaches an extract-capable backend or the keyless ring."""
+     backend_candidates = (
+         ("tavily", _has_env("TAVILY_API_KEY")), ("perplexity", _has_env("PERPLEXITY_API_KEY")),
+         ("exa", _has_env("EXA_API_KEY")),
+@@ -128,17 +133,23 @@ def _autodetect_backend() -> Optional[str]:
+         ("brave-free", _has_env("BRAVE_SEARCH_API_KEY")), ("ddgs", _ddgs_package_importable()),
+     )
+     for backend, available in backend_candidates:
++        if extract and backend in _SEARCH_ONLY_BUILTINS:
++            continue
+         if available:
+             return backend
+ 
+     # Plugin-contributed providers (built-ins are covered above); probe the held object directly.
+     for provider in _list_registered_web_providers():
+-        if provider.name not in _LEGACY_WEB_BACKENDS and _probe(provider, "is_available"):
++        if provider.name in _LEGACY_WEB_BACKENDS:
++            continue
++        if extract and not _probe(provider, "supports_extract"):
++            continue
++        if _probe(provider, "is_available"):
+             return provider.name
+     return None
+ 
+ 
+-def _keyless_backend() -> Optional[str]:
++def _keyless_backend(*, extract: bool = False) -> Optional[str]:
+     """Keyless free-tier backend name, or None. Strictly the last autodetect rung so it never
+     pre-empts a keyed backend. Discovery must run first: reachable from contexts that haven't
+     loaded plugins (subprocess runs, delegate children)."""
+@@ -148,7 +159,11 @@ def _keyless_backend() -> Optional[str]:
+         if _keyless_tier_enabled():
+             for name in _keyless_preference():
+                 provider = _registered_web_provider(name)
+-                if provider is not None and _probe(provider, "is_keyless_available"):
++                if provider is None:
++                    continue
++                if extract and not _probe(provider, "supports_extract"):
++                    continue
++                if _probe(provider, "is_keyless_available"):
+                     return name
+     except Exception as exc:
+         logger.debug("keyless fallback walk failed: %s", exc)
+@@ -188,7 +203,7 @@ def _get_extract_backend() -> str:
+     """Backend for web_extract: ``web.extract_backend`` (strict, no probe) > ``web.backend`` > autodetect.
+     A ``nous`` pin is managed Firecrawl; the client picks the gateway route for that capability."""
+     pin = _configured_backend("extract_backend")
+-    return "firecrawl" if pin == NOUS_MANAGED_PROVIDER else pin or _get_backend()
++    return "firecrawl" if pin == NOUS_MANAGED_PROVIDER else pin or _get_backend(extract=True)
+ 
+ 
+ def _ddgs_package_importable() -> bool:
+@@ -433,8 +448,8 @@ async def web_extract_tool(urls: list[Any], format: str | None = None, char_limi
+ 
+         results = []
+         if safe_urls:
+-            backend = _get_extract_backend()
+             _ensure_web_plugins_loaded()
++            backend = _get_extract_backend()
+             provider, error_json = _resolve_extract_provider(backend)
+             if error_json is not None:
+                 return error_json

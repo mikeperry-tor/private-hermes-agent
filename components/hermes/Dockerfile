@@ -46,6 +46,7 @@ COPY --from=webapp-build /opt/hermes/plugins/platforms/matrix/ /opt/hermes/plugi
 COPY --from=webapp-build /opt/hermes/plugins/platforms/signal/ /opt/hermes/plugins/platforms/signal/
 COPY --from=webapp-build /opt/hermes/plugins/platforms/simplex/ /opt/hermes/plugins/platforms/simplex/
 COPY --from=webapp-build /opt/hermes/plugins/platforms/slack/ /opt/hermes/plugins/platforms/slack/
+COPY --from=webapp-build /opt/hermes/plugins/web/ /opt/hermes/plugins/web/
 COPY --from=webapp-build /opt/hermes/session_rules/ /opt/hermes/session_rules/
 COPY --from=webapp-build /opt/hermes/skills/ /opt/hermes/skills/
 COPY --from=webapp-build /opt/hermes/speech/ /opt/hermes/speech/

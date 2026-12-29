@@ -132,6 +132,19 @@ Update this table in place as each phase and branch completes.
   resulting branch tree).
 - Evidence lives in `upstream_work/wave-rebase-evidence/v1.1.1/` and
   `upstream_work/wave-rebase-evidence/main/`.
+- Standalone upstream candidates added after Stage 2 (outside the 17 active
+  waves, pending promotion to wave branches or upstream PRs):
+  - `components/hermes/patches/0011-web-extract-keyless-fallback.patch`: skips
+    search-only backends during unconfigured `web_extract` autodetection so
+    baked-in `ddgs` does not block Hermes's keyless extract ring, and scopes
+    direct Firecrawl keyless selection by capability and `keyless_fallback`.
+  - `components/hermes/patches/0012-grounded-citations-ingest.patch`: extends
+    `grounded-citations` `ingest` for multi-block JSON streams, redirect URL
+    priority (`finalUrl` and `metadata.url`), HTTP `>= 400` and `metadata.error`
+    classification, Exa and Markdown extractor shapes, and non-source `next`,
+    `related`, `entities`, and link-list filtering.
+  - `components/hermes/patches/0013-blocked-page-auth-wall.patch`: adds a
+    manual auth-wall-redirect check to `blocked-page-recovery/SKILL.md`.
 - Next operator action: review the push command and push the refreshed wave
   branches to `fork` when ready to open upstream PRs (do not push or open PRs
   without explicit operator authorization). `ui-tui` `tsc` and Vitest were not

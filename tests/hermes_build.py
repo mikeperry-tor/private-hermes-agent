@@ -122,6 +122,8 @@ for _ in range(2):
     from agent.prompt_builder import build_environment_hints
     env_hints = build_environment_hints()
     assert 'isolated Linux SSH executor' in env_hints and 'profile-override-hint' not in env_hints
+    assert 'For permitted public URLs, when a skill references web_search or web_extract' in env_hints
+    assert 'never use MCP tools to bypass Hermes security' in env_hints
 
 # A bulk save in private mode must retain the preference for browser_native.
 profile = read_raw_config()
@@ -595,6 +597,44 @@ async def check():
         assert payload['installed'] == {'official/demo': {'name': 'demo'}}, payload
 
 asyncio.run(check())
+""", check=False)
+    if result.returncode:
+        raise RuntimeError(result.stderr)
+    # Standalone candidates 0011-0013 reach the runtime image.
+    result = run('run', '--rm', '--network', 'none', '-e', 'HERMES_HOME=/tmp/web-candidates-smoke',
+                 '--entrypoint', PYTHON, IMAGE, '-c', r"""
+import importlib.util
+from pathlib import Path
+from unittest.mock import patch
+from tools import web_tools
+
+# 0011: unconfigured web_extract skips baked-in ddgs and reaches the keyless ring,
+# and search-only Firecrawl with keyless_fallback=false does not unlock anonymous extract.
+from plugins.web.firecrawl import provider as firecrawl_provider
+with patch.object(web_tools, '_load_web_config', return_value={}), \
+     patch.object(web_tools, 'read_selection', return_value=None), \
+     patch.object(web_tools, '_is_tool_gateway_ready', return_value=False), \
+     patch('tools.managed_tool_gateway.peek_nous_access_token', return_value=None), \
+     patch('agent.web_search_registry._keyless_tier_enabled', return_value=True):
+    assert web_tools._ddgs_package_importable() is True
+    assert web_tools._get_search_backend() == 'ddgs'
+    assert web_tools._get_extract_backend() in ('exa', 'parallel', 'firecrawl', 'keenable')
+with patch.object(web_tools, '_load_web_config', return_value={'search_backend': 'firecrawl', 'keyless_fallback': False}), \
+     patch('agent.web_search_registry._keyless_tier_enabled', return_value=False):
+    assert firecrawl_provider._get_direct_firecrawl_config('extract') is None
+
+# 0012: grounded-citations ingest decodes concatenated JSON and classifies Exa and Markdown shapes.
+spec = importlib.util.spec_from_file_location(
+    'gc_sources_smoke', '/opt/hermes/skills/research/grounded-citations/scripts/sources.py')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+payloads = mod.load_json_payloads('{"url":"https://a.example","markdown":"body","next":[{"url":"https://skip.example"}]}\n{"x402_pricing":{"amount":"0.002"}}\n')
+assert [u for u, _ in mod.urls_from_json(payloads)] == ['https://a.example']
+assert mod.read_events_from_json(payloads) == [('https://a.example', 'retrieved', '')]
+
+# 0013: blocked-page-recovery documents auth-wall redirects.
+skill_text = Path('/opt/hermes/skills/web/blocked-page-recovery/SKILL.md').read_text(encoding='utf-8')
+assert 'Auth-wall redirects' in skill_text
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)

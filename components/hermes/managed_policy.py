@@ -77,7 +77,12 @@ def policy(env):
         "inputs and save edits in the selected workspace. "
         "write_file, patch, vision_analyze, video_analyze, and MEDIA: on executor-created files "
         "require paths inside the selected workspace (/workspace/... or a mounted project root), "
-        "not ~/..., ~/.hermes/..., or /tmp/...."
+        "not ~/..., ~/.hermes/..., or /tmp/.... "
+        "For permitted public URLs, when a skill references web_search or web_extract and those "
+        "built-in tools are unavailable, fail on provider errors, or hit remote-site blocks "
+        "(such as 403, 429, or bot walls), substitute available web-search or URL and PDF reader "
+        "MCP tools instead; never use MCP tools to bypass Hermes security, secret-URL, "
+        "private-network, or website-policy refusals."
     )
     if desktop == "true":
         hint += (

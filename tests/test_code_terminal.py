@@ -87,6 +87,8 @@ class ManagedPolicyTests(unittest.TestCase):
             for tool in ("session_search", "cronjob_manage", "memory", "skill_view", "skill_manage"):
                 self.assertIn(tool, hint)
             self.assertIn("do not sync back", hint)
+            self.assertIn("For permitted public URLs, when a skill references web_search or web_extract", hint)
+            self.assertIn("never use MCP tools to bypass Hermes security", hint)
         self.assertNotIn("computer_use", off_env["HERMES_ENVIRONMENT_HINT"])
         self.assertIn("computer_use and browser_exec drive the isolated Linux executor desktop",
                       on_env["HERMES_ENVIRONMENT_HINT"])

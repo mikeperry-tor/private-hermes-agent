@@ -1,0 +1,623 @@
+diff --git a/skills/research/grounded-citations/scripts/citation_provenance.py b/skills/research/grounded-citations/scripts/citation_provenance.py
+index 31e91b85b9..3d7737afa1 100644
+--- a/skills/research/grounded-citations/scripts/citation_provenance.py
++++ b/skills/research/grounded-citations/scripts/citation_provenance.py
+@@ -164,16 +164,88 @@ def record_read(
+     return True
+ 
+ 
++_HTTP_STATUS_KEYS = ("httpStatus", "statusCode", "status_code", "http_status_code", "status")
++_TEXT_RESULT_MARKERS = (
++    "id", "publishedDate", "published_date", "author", "highlights",
++    "summary", "score", "httpStatus", "statusCode", "status_code", "http_status_code",
++    "metadata", "truncated", "subpages",
++)
++
++
++def _parse_http_error_code(value: Any) -> int | None:
++    if type(value) is int:
++        return value if 400 <= value <= 599 else None
++    if isinstance(value, str):
++        stripped = value.strip()
++        if len(stripped) == 3 and stripped.isascii() and stripped.isdigit():
++            code = int(stripped)
++            return code if 400 <= code <= 599 else None
++    return None
++
++
++def http_error_status(node: dict[str, Any]) -> int | None:
++    """Return an HTTP error status code (400..599) from *node* or its metadata."""
++    containers: list[dict[str, Any]] = [node]
++    meta = node.get("metadata")
++    if isinstance(meta, dict):
++        containers.append(meta)
++    for container in containers:
++        for key in _HTTP_STATUS_KEYS:
++            code = _parse_http_error_code(container.get(key))
++            if code is not None:
++                return code
++    return None
++
++
++def is_text_extraction_entry(node: dict[str, Any]) -> bool:
++    """True when ``node["text"]`` belongs to a search or extract result, not a link label."""
++    body = node.get("text")
++    return isinstance(body, str) and bool(body.strip()) and any(k in node for k in _TEXT_RESULT_MARKERS)
++
++
++def _error_note(error: Any) -> str:
++    if isinstance(error, dict):
++        parts = [
++            str(error[k])
++            for k in ("tag", "message", "code", "httpStatusCode")
++            if error.get(k) not in (None, "")
++        ]
++        return " ".join(parts) if parts else str(error)
++    return str(error)
++
++
++def _has_text_list(value: Any) -> bool:
++    return isinstance(value, list) and any(isinstance(item, str) and item.strip() for item in value)
++
++
+ def classify_tool_entry(node: dict[str, Any]) -> tuple[str, str]:
+-    """Map one web_search / web_extract result entry to (state, note)."""
++    """Map one web search or extract result entry to (state, note)."""
+     error = node.get("error")
++    if not error and isinstance(node.get("metadata"), dict):
++        error = node["metadata"].get("error")
+     if error:
+-        return "unavailable", str(error)
+-    content = node.get("content")
+-    if isinstance(content, str) and content.strip():
+-        if any(m in content for m in _TRUNCATION_MARKERS):
++        return "unavailable", _error_note(error)
++    if node.get("status") == "error":
++        return "unavailable", "retrieval failed"
++    status_code = http_error_status(node)
++    if status_code is not None:
++        return "unavailable", f"HTTP {status_code}"
++    for field in ("content", "markdown"):
++        body = node.get(field)
++        if isinstance(body, str) and body.strip():
++            if node.get("truncated") is True or any(m in body for m in _TRUNCATION_MARKERS):
++                return "partial", "page truncated at extraction"
++            return "retrieved", ""
++    if is_text_extraction_entry(node):
++        body = node["text"]
++        if node.get("truncated") is True or any(m in body for m in _TRUNCATION_MARKERS):
+             return "partial", "page truncated at extraction"
+         return "retrieved", ""
++    if _has_text_list(node.get("highlights")):
++        return "partial", "highlights excerpt only"
++    summary = node.get("summary")
++    if isinstance(summary, str) and summary.strip():
++        return "partial", "summary only"
+     return "discovered", ""
+ 
+ 
+diff --git a/skills/research/grounded-citations/scripts/sources.py b/skills/research/grounded-citations/scripts/sources.py
+index 0f27744891..f957b08899 100644
+--- a/skills/research/grounded-citations/scripts/sources.py
++++ b/skills/research/grounded-citations/scripts/sources.py
+@@ -106,25 +106,104 @@ def resolve_ledger_path(
+     return get_hermes_home() / "cache" / "citations" / "ledger.json"
+ 
+ 
++_NON_SOURCE_KEYS = frozenset({
++    "next", "related", "entities", "links", "richLinks", "imageLinks", "richImageLinks",
++})
++_EVENT_KEYS = ("content", "markdown", "highlights", "summary", "error", "description", "snippet")
++
++
++def load_json_payloads(raw: str) -> list[Any]:
++    """Decode a single JSON value or a stream of concatenated or NDJSON values.
++
++    Handles both single-document JSON and multi-block MCP tool outputs (such as
++    a response body followed by a separate JSON metadata block).
++    """
++    decoder = json.JSONDecoder()
++    payloads: list[Any] = []
++    index, length = 0, len(raw)
++    while index < length:
++        while index < length and raw[index].isspace():
++            index += 1
++        if index >= length:
++            break
++        value, index = decoder.raw_decode(raw, index)
++        payloads.append(value)
++    if not payloads:
++        raise json.JSONDecodeError("Empty JSON input", raw, 0)
++    return payloads
++
++
++def _entry_url_and_title(node: dict[str, Any]) -> tuple[str | None, str]:
++    url = (
++        node.get("finalUrl")
++        or node.get("final_url")
++        or node.get("url")
++        or node.get("link")
++        or node.get("source_url")
++        or node.get("sourceURL")
++    )
++    raw_title = node.get("title") or node.get("name") or ""
++    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
++        meta = node.get("metadata")
++        if isinstance(meta, dict):
++            url = (
++                meta.get("finalUrl")
++                or meta.get("final_url")
++                or meta.get("url")
++                or meta.get("sourceURL")
++                or meta.get("source_url")
++            )
++            if not raw_title:
++                raw_title = meta.get("title") or ""
++    if isinstance(url, str) and url.startswith(("http://", "https://")):
++        return url, raw_title if isinstance(raw_title, str) else ""
++    return None, ""
++
++
++def _status_error_url(node: dict[str, Any]) -> str | None:
++    """Return a URL from an Exa-style ``statuses[]`` error entry."""
++    if node.get("status") == "error" or node.get("error"):
++        url = node.get("id")
++        if isinstance(url, str) and url.startswith(("http://", "https://")):
++            return url
++    return None
++
++
++def _has_metadata_error(node: dict[str, Any]) -> bool:
++    meta = node.get("metadata")
++    return isinstance(meta, dict) and bool(meta.get("error"))
++
++
+ def urls_from_json(payload: Any) -> list[tuple[str, str]]:
+     """Walk arbitrary JSON tool output collecting (url, title) pairs.
+ 
+-    Handles web_search (``data.web[]``), web_extract (``results[]``) and any
+-    other nesting, in document order, deduped.
++    Handles ``web_search`` (``data.web[]``), ``web_extract`` (``results[]``),
++    Exa (``results[]`` and ``statuses[]`` errors), Firecrawl and Markdown
++    extractors (``data.markdown`` and ``metadata`` URL fields), and other
++    nesting in document order, deduped, while skipping non-source action and
++    entity metadata subtrees.
+     """
+     found: list[tuple[str, str]] = []
+     seen: set[str] = set()
+ 
++    def record(url: str, title: str) -> None:
++        key = normalize_url(url)
++        if key not in seen:
++            seen.add(key)
++            found.append((url, title))
++
+     def walk(node: Any) -> None:
+         if isinstance(node, dict):
+-            url = node.get("url") or node.get("link") or node.get("source_url")
+-            if isinstance(url, str) and url.startswith(("http://", "https://")):
+-                key = normalize_url(url)
+-                if key not in seen:
+-                    seen.add(key)
+-                    raw_title = node.get("title") or node.get("name") or ""
+-                    found.append((url, raw_title if isinstance(raw_title, str) else ""))
+-            for value in node.values():
++            url, title = _entry_url_and_title(node)
++            if url:
++                record(url, title)
++            else:
++                failed_url = _status_error_url(node)
++                if failed_url:
++                    record(failed_url, "")
++            for key, value in node.items():
++                if key in _NON_SOURCE_KEYS or (url and key == "metadata"):
++                    continue
+                 walk(value)
+         elif isinstance(node, list):
+             for item in node:
+@@ -137,20 +216,34 @@ def urls_from_json(payload: Any) -> list[tuple[str, str]]:
+ def read_events_from_json(payload: Any) -> list[tuple[str, str, str]]:
+     """(url, state, note) for each result entry whose shape says what was read.
+ 
+-    A ``web_extract`` entry carries ``content`` or ``error``; a ``web_search``
+-    entry carries a ``description`` snippet.  Other JSON yields no events, so
+-    ingesting unknown tool output never claims a read.
++    Recognizes full-body extract fields (``content``, ``markdown``, ``text``),
++    excerpt and snippet fields (``highlights``, ``summary``, ``description``,
++    ``snippet``), and failure shapes (``error``, ``metadata.error``, or
++    ``status == "error"``). Other JSON yields no events, so ingesting unknown
++    tool output never claims a read.
+     """
+     events: list[tuple[str, str, str]] = []
+ 
+     def walk(node: Any) -> None:
+         if isinstance(node, dict):
+-            url = node.get("url") or node.get("link") or node.get("source_url")
+-            if isinstance(url, str) and url.startswith(("http://", "https://")):
+-                if any(k in node for k in ("content", "error", "description", "snippet")):
++            url, _ = _entry_url_and_title(node)
++            if url and (
++                any(k in node for k in _EVENT_KEYS)
++                or provenance.is_text_extraction_entry(node)
++                or node.get("status") == "error"
++                or _has_metadata_error(node)
++                or provenance.http_error_status(node) is not None
++            ):
++                state, note = provenance.classify_tool_entry(node)
++                events.append((url, state, note))
++            elif not url:
++                failed_url = _status_error_url(node)
++                if failed_url:
+                     state, note = provenance.classify_tool_entry(node)
+-                    events.append((url, state, note))
+-            for value in node.values():
++                    events.append((failed_url, state, note))
++            for key, value in node.items():
++                if key in _NON_SOURCE_KEYS or (url and key == "metadata"):
++                    continue
+                 walk(value)
+         elif isinstance(node, list):
+             for item in node:
+@@ -313,8 +406,8 @@ def _build_parser() -> argparse.ArgumentParser:
+     p_add.add_argument("--via", default="", help="with --state: the tool or route")
+ 
+     p_ing = sub.add_parser("ingest", help="register every url in JSON tool output")
+-    p_ing.add_argument("file", help="JSON file, or - for stdin")
+-    p_ing.add_argument("--via", default="tool output", help="tool that produced it, e.g. web_extract")
++    p_ing.add_argument("file", help="JSON file (or concatenated or NDJSON stream), or - for stdin")
++    p_ing.add_argument("--via", default="tool output", help="tool that produced it, e.g. web_extract, exa_search, exa_contents")
+ 
+     p_q = sub.add_parser("quote", help="attach verbatim supporting evidence to a source")
+     p_q.add_argument("id", type=int, help="ledger id of the source the quote supports")
+@@ -391,18 +484,18 @@ def _cmd_add(args: argparse.Namespace, path: Path) -> int:
+ def _cmd_ingest(args: argparse.Namespace, path: Path) -> int:
+     raw = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+     try:
+-        payload = json.loads(raw)
++        payloads = load_json_payloads(raw)
+     except json.JSONDecodeError as exc:
+         print(f"error: input is not valid JSON ({exc})", file=sys.stderr)
+         return 2
+-    pairs = urls_from_json(payload)
++    pairs = urls_from_json(payloads)
+     if not pairs:
+         print("no urls found in input", file=sys.stderr)
+         return 1
+     for url, title in pairs:
+         entry = add_sources(path, [url], title=title or None)[0]
+         print(f"[{entry['id']}] {entry['url']}")
+-    record_reads(path, read_events_from_json(payload), via=args.via)
++    record_reads(path, read_events_from_json(payloads), via=args.via)
+     return 0
+ 
+ 
+diff --git a/tests/skills/test_grounded_citations_ingest.py b/tests/skills/test_grounded_citations_ingest.py
+new file mode 100644
+index 0000000000..2606e995f0
+--- /dev/null
++++ b/tests/skills/test_grounded_citations_ingest.py
+@@ -0,0 +1,324 @@
++"""Tests for grounded-citations ingest across multi-block MCP, Exa, and Firecrawl shapes."""
++
++from __future__ import annotations
++
++import importlib.util
++import json
++from pathlib import Path
++
++import pytest
++
++SKILL_DIR = Path(__file__).resolve().parents[2] / "skills" / "research" / "grounded-citations"
++SCRIPT = SKILL_DIR / "scripts" / "sources.py"
++
++
++@pytest.fixture(scope="module")
++def sources_mod():
++    spec = importlib.util.spec_from_file_location("gc_sources_ingest", SCRIPT)
++    assert spec is not None and spec.loader is not None
++    module = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++
++
++def _cli(sources_mod, capsys, *argv: str) -> tuple[int, str]:
++    code = sources_mod.main(list(argv))
++    captured = capsys.readouterr()
++    return code, captured.out + captured.err
++
++
++def test_ingest_handles_concatenated_mcp_json_and_exa_firecrawl_markdown_shapes(
++    sources_mod, tmp_path: Path, capsys
++) -> None:
++    ledger = str(tmp_path / "ledger.json")
++    pricing = json.dumps({"x402_pricing": {"amount": "0.004", "basis": "observed_offer", "currency": "USDC"}})
++
++    # 1. Exa search with highlights + trailing MCP pricing block -> partial read.
++    exa_search = {
++        "requestId": "req-1",
++        "results": [{
++            "id": "https://www.rfc-editor.org/info/rfc2606/",
++            "title": "RFC 2606",
++            "url": "https://www.rfc-editor.org/info/rfc2606/",
++            "highlights": ["Reserved Top Level DNS Names"],
++        }],
++    }
++    p1 = tmp_path / "exa_search.json"
++    p1.write_text(json.dumps(exa_search) + "\n" + pricing + "\n", encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p1), "--via", "exa_search")
++    assert code == 0
++
++    # 2. Exa contents with full text, entities metadata, and a failed status entry.
++    exa_contents = {
++        "requestId": "req-2",
++        "statuses": [
++            {"id": "https://example.com", "status": "success", "source": "cached"},
++            {"id": "https://missing.example/404", "status": "error",
++             "error": {"tag": "CRAWL_NOT_FOUND", "httpStatusCode": 404}},
++        ],
++        "results": [{
++            "id": "https://example.com",
++            "title": "Example Domain",
++            "url": "https://example.com",
++            "text": "This domain is for use in documentation examples.",
++            "entities": [{"id": "https://exa.ai/library/organization/123", "url": "https://exa.ai/should-ignore"}],
++        }],
++    }
++    p2 = tmp_path / "exa_contents.json"
++    p2.write_text(json.dumps(exa_contents) + "\n" + pricing + "\n", encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p2), "--via", "exa_contents")
++    assert code == 0
++
++    # 3. Markdown extractor with truncated=true and non-source next[] upsell URLs.
++    page_md = {
++        "ok": True,
++        "data": {
++            "url": "https://trunc.example/page",
++            "title": "Truncated Page",
++            "markdown": "# Heading\nPartial body",
++            "truncated": True,
++            "next": [{"slug": "web-read", "url": "https://upsell.example/api/read"}],
++        },
++    }
++    p3 = tmp_path / "page_md.json"
++    p3.write_text(json.dumps(page_md) + "\n" + pricing + "\n", encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p3), "--via", "page_markdown")
++    assert code == 0
++
++    # 4. Direct Firecrawl v1/v2 shape with markdown and metadata.sourceURL.
++    firecrawl_v1 = {
++        "success": True,
++        "data": {
++            "markdown": "# Direct Firecrawl\nFull body text.",
++            "metadata": {"sourceURL": "https://fc.example/doc", "title": "Firecrawl Doc"},
++        },
++    }
++    p4 = tmp_path / "firecrawl.json"
++    p4.write_text(json.dumps(firecrawl_v1), encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p4), "--via", "firecrawl")
++    assert code == 0
++
++    # 5. Wrapped extract payload with nested data.content + trailing MCP pricing block.
++    otto = {
++        "status": "success",
++        "data": {
++            "url": "https://otto.example/article",
++            "title": "Otto Article",
++            "content": "Extracted markdown body.",
++            "httpStatus": 200,
++            "description": "",
++        },
++    }
++    p5 = tmp_path / "otto.json"
++    p5.write_text(json.dumps(otto) + "\n" + pricing + "\n", encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p5), "--via", "otto_web_extract")
++    assert code == 0
++
++    by_url = {s["url"]: s for s in sources_mod.load_ledger(Path(ledger))["sources"]}
++    assert "https://upsell.example/api/read" not in by_url
++    assert "https://exa.ai/should-ignore" not in by_url
++    assert sources_mod.provenance.read_badge(by_url["https://www.rfc-editor.org/info/rfc2606"]) == "read in part"
++    assert sources_mod.provenance.read_badge(by_url["https://example.com"]) == "retrieved"
++    assert sources_mod.provenance.read_badge(by_url["https://missing.example/404"]) == "unavailable"
++    assert "CRAWL_NOT_FOUND 404" in by_url["https://missing.example/404"]["reads"][0]["note"]
++    assert sources_mod.provenance.read_badge(by_url["https://trunc.example/page"]) == "read in part"
++    assert sources_mod.provenance.read_badge(by_url["https://fc.example/doc"]) == "retrieved"
++    assert by_url["https://fc.example/doc"]["title"] == "Firecrawl Doc"
++    assert sources_mod.provenance.read_badge(by_url["https://otto.example/article"]) == "retrieved"
++
++    # Trailing malformed text after valid JSON must still fail cleanly with exit 2.
++    bad = tmp_path / "bad.json"
++    bad.write_text('{"url": "https://a.example"}\nnot-json', encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(bad))
++    assert code == 2
++
++    # Empty or whitespace-only input fails cleanly with exit 2.
++    empty = tmp_path / "empty.json"
++    empty.write_text("   \n\t ", encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(empty))
++    assert code == 2
++
++
++def test_ingest_metadata_redirects_errors_summaries_and_redaction(
++    sources_mod, tmp_path: Path, capsys
++) -> None:
++    ledger = str(tmp_path / "ledger.json")
++
++    # 1. Redirected Hermes web_extract entry must not add metadata.sourceURL as a second source.
++    redirected_extract = {
++        "results": [{
++            "url": "https://dest.example/final",
++            "title": "Final Page",
++            "content": "Extracted page body.",
++            "metadata": {
++                "sourceURL": "https://short.example/orig",
++                "title": "Final Page",
++                "description": "Meta description",
++            },
++        }]
++    }
++    p1 = tmp_path / "redirect_extract.json"
++    p1.write_text(json.dumps(redirected_extract), encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p1), "--via", "web_extract")
++    assert code == 0
++
++    # 2. Redirected Firecrawl v1/v2 scrape prefers metadata.url over metadata.sourceURL and
++    #    does not emit a second spurious discovered event from metadata.description.
++    fc_redirect = {
++        "success": True,
++        "data": {
++            "markdown": "# Redirected Firecrawl\nBody content.",
++            "metadata": {
++                "url": "https://fc-dest.example/canonical",
++                "sourceURL": "https://fc-src.example/redirect",
++                "title": "Canonical Doc",
++                "description": "Page description",
++            },
++        },
++    }
++    p2 = tmp_path / "fc_redirect.json"
++    p2.write_text(json.dumps(fc_redirect), encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p2), "--via", "firecrawl")
++    assert code == 0
++
++    # 3. Failed Firecrawl scrape with metadata.error and empty markdown records unavailable only.
++    fc_error = {
++        "success": True,
++        "data": {
++            "markdown": "",
++            "metadata": {
++                "sourceURL": "https://fc-blocked.example/secret",
++                "statusCode": 403,
++                "error": {"tag": "FORBIDDEN", "message": "Denied at https://fc-blocked.example/p?token=SECRET123"},
++            },
++        },
++    }
++    p3 = tmp_path / "fc_error.json"
++    p3.write_text(json.dumps(fc_error), encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p3), "--via", "firecrawl")
++    assert code == 0
++
++    # 4. Summary-only result -> partial, and status=="error" without error field -> unavailable.
++    mixed = {
++        "statuses": [{"id": "https://bare-err.example/page", "status": "error"}],
++        "results": [{"url": "https://summary-only.example/post", "title": "Summary", "summary": "Short summary."}],
++    }
++    p4 = tmp_path / "mixed.json"
++    p4.write_text(json.dumps(mixed), encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p4), "--via", "exa")
++    assert code == 0
++
++    by_url = {s["url"]: s for s in sources_mod.load_ledger(Path(ledger))["sources"]}
++    assert "https://short.example/orig" not in by_url
++    assert "https://fc-src.example/redirect" not in by_url
++    assert [r["state"] for r in by_url["https://dest.example/final"]["reads"]] == ["retrieved"]
++    assert [r["state"] for r in by_url["https://fc-dest.example/canonical"]["reads"]] == ["retrieved"]
++    assert by_url["https://fc-dest.example/canonical"]["title"] == "Canonical Doc"
++    assert sources_mod.provenance.read_badge(by_url["https://fc-blocked.example/secret"]) == "unavailable"
++    assert [r["state"] for r in by_url["https://fc-blocked.example/secret"]["reads"]] == ["unavailable"]
++    note = by_url["https://fc-blocked.example/secret"]["reads"][0]["note"]
++    assert "SECRET123" not in note and "REDACTED" in note
++    assert sources_mod.provenance.read_badge(by_url["https://summary-only.example/post"]) == "read in part"
++    assert sources_mod.provenance.read_badge(by_url["https://bare-err.example/page"]) == "unavailable"
++    assert by_url["https://bare-err.example/page"]["reads"][0]["note"] == "retrieval failed"
++
++
++def test_ingest_handles_http_error_pages_final_url_redirects_and_link_labels(
++    sources_mod, tmp_path: Path, capsys
++) -> None:
++    ledger = str(tmp_path / "ledger.json")
++
++    # 1. HTTP error pages (int or numeric string across statusCode, httpStatus,
++    #    http_status_code, and AGProxy numeric status) must be unavailable, not retrieved.
++    fc_404 = {
++        "success": True,
++        "data": {
++            "markdown": "# 404 Not Found\nThis page does not exist.",
++            "metadata": {"sourceURL": "https://missing-md.example/gone", "statusCode": "404"},
++        },
++    }
++    apex_403 = {
++        "ok": True,
++        "data": {
++            "url": "https://blocked-md.example/article",
++            "finalUrl": "https://blocked-md.example/article",
++            "httpStatus": 403,
++            "markdown": "Access denied",
++        },
++    }
++    parallel_404 = {
++        "url": "https://parallel-err.example/missing",
++        "http_status_code": 404,
++        "content": "Not found body",
++    }
++    parallel_200 = {
++        "url": "https://parallel-ok.example/article",
++        "http_status_code": 200,
++        "text": "Full article text from Parallel.",
++    }
++    agproxy_403 = {
++        "final_url": "https://agproxy-blocked.example/secret",
++        "status": 403,
++    }
++    non_ascii_status = {
++        "url": "https://weird-status.example/page",
++        "status": "⁴⁰⁴",
++        "content": "Valid page body despite non-ASCII status string.",
++    }
++    p1 = tmp_path / "http_errors.json"
++    p1.write_text(
++        "\n".join(
++            json.dumps(x)
++            for x in (fc_404, apex_403, parallel_404, parallel_200, agproxy_403, non_ascii_status)
++        )
++        + "\n",
++        encoding="utf-8",
++    )
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p1), "--via", "firecrawl")
++    assert code == 0
++
++    # 2. Redirected Markdown reader carrying finalUrl attributes content to finalUrl, not url.
++    apex_redirect = {
++        "ok": True,
++        "data": {
++            "url": "https://article.example/private-report",
++            "finalUrl": "https://article.example/login?next=/private-report",
++            "httpStatus": 200,
++            "title": "Sign in",
++            "markdown": "Please sign in to continue.",
++        },
++    }
++    p2 = tmp_path / "apex_redirect.json"
++    p2.write_text(json.dumps(apex_redirect), encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p2), "--via", "page_markdown")
++    assert code == 0
++
++    # 3. Arbitrary nested {url, text} link labels must not become retrieved full reads.
++    link_payload = {
++        "items": [
++            {"url": "https://anchor.example/dest", "text": "See also"},
++            {"url": "https://anchor.example/titled", "title": "Hover", "text": "Read more"},
++        ],
++        "links": [{"url": "https://nav-link.example/ignored", "text": "Footer link"}],
++    }
++    p3 = tmp_path / "links.json"
++    p3.write_text(json.dumps(link_payload), encoding="utf-8")
++    code, _ = _cli(sources_mod, capsys, "--ledger", ledger, "ingest", str(p3), "--via", "custom")
++    assert code == 0
++
++    by_url = {s["url"]: s for s in sources_mod.load_ledger(Path(ledger))["sources"]}
++    assert sources_mod.provenance.read_badge(by_url["https://missing-md.example/gone"]) == "unavailable"
++    assert by_url["https://missing-md.example/gone"]["reads"][0]["note"] == "HTTP 404"
++    assert sources_mod.provenance.read_badge(by_url["https://blocked-md.example/article"]) == "unavailable"
++    assert by_url["https://blocked-md.example/article"]["reads"][0]["note"] == "HTTP 403"
++    assert sources_mod.provenance.read_badge(by_url["https://parallel-err.example/missing"]) == "unavailable"
++    assert by_url["https://parallel-err.example/missing"]["reads"][0]["note"] == "HTTP 404"
++    assert sources_mod.provenance.read_badge(by_url["https://parallel-ok.example/article"]) == "retrieved"
++    assert sources_mod.provenance.read_badge(by_url["https://agproxy-blocked.example/secret"]) == "unavailable"
++    assert by_url["https://agproxy-blocked.example/secret"]["reads"][0]["note"] == "HTTP 403"
++    assert sources_mod.provenance.read_badge(by_url["https://weird-status.example/page"]) == "retrieved"
++    assert "https://article.example/private-report" not in by_url
++    assert "https://article.example/login?next=/private-report" in by_url
++    assert "https://nav-link.example/ignored" not in by_url
++    assert sources_mod.provenance.read_badge(by_url["https://anchor.example/dest"]) == "read state not recorded"
++    assert sources_mod.provenance.read_badge(by_url["https://anchor.example/titled"]) == "read state not recorded"
