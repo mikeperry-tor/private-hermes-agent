@@ -201,9 +201,9 @@ invariants across all changes:
   `sidecars/`; see
   [repository layout](docs/development.md#repository-layout-and-build-behavior)
   for `components/`, `scripts/`, `tests/`, `config/`, and `data/`.
-- Keep `make help` (the default goal) to user-facing operator workflows plus
-  `make check`, `make test`, and `make webapp-test`; document internal,
-  component-scoped, and live-network developer targets in
+- Keep `make help` (the default goal) to everyday user-facing operator
+  workflows; document `make build` where offline or pre-build workflows need it
+  and document all development, qualification, and live-network targets in
   [docs/development.md](docs/development.md#makefile-test-targets).
 - Keep host helpers in `scripts/` and unit tests in `tests/test_*.py` on the
   Python standard library (plus repo-local modules) so operator commands and

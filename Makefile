@@ -13,12 +13,11 @@ COMPOSE = $(shell python3 scripts/deployment.py compose-command || echo false)
 	computer-use-test browser-use-test storage-test backup-test x402_treazury-test \
 	plugins-test images-test hermes-ui-test podman-paths-test
 
-# User-facing command index plus primary baseline checks. Keep component-scoped,
-# specialized, and live-network test targets in docs/development.md instead.
+# User-facing operator command index. Keep advanced build, development, and
+# qualification targets in docs/development.md instead.
 help:
 	@echo "Stack lifecycle:"
 	@echo "  make init                       # Create missing .env, webapp credentials, and local config"
-	@echo "  make build                      # Build container images without initializing or starting the stack"
 	@echo "  make up                         # Initialize missing config, build enabled images, and start the stack"
 	@echo "  make down                       # Stop and remove stack containers while preserving persistent data"
 	@echo "  make chat                       # Open the Hermes terminal client against the running stack"
@@ -45,18 +44,10 @@ help:
 	@echo "  make skills-diff                # Compare modified bundled skills against packaged defaults (optional SKILL=...)"
 	@echo "  make skills-reset               # Restore modified bundled skills to packaged defaults (optional SKILL=...)"
 	@echo ""
-	@echo "Development and qualification:"
-	@echo "  make check                      # Run unit tests, validate Docker and Podman Compose models, and compile Python"
-	@echo "  make test                       # Run the core isolated live-stack smoke suite (stop running stack first)"
-	@echo "  make webapp-test                # Run WebApp auth, terminal, and content-policy smoke tests"
-	@echo "  See docs/development.md for component-scoped and live-network test targets."
-	@echo ""
 	@echo "Configuration:"
 	@echo "  Engine override: CONTAINER_ENGINE=podman make <target> (or set CONTAINER_ENGINE in .env)"
 	@echo "  Settings file:   edit .env (created from .env.example by make init), then run make down && make up"
-	@echo "  Key toggles:     TEEP_ENABLED, COMPUTER_USE_ENABLED, WEBAPP_EXTERNAL_CONTENT,"
-	@echo "                   WEBAPP_TERMINAL_ENVIRONMENT, TOR_ONION_ENABLED, TAILSCALE_FUNNEL_ENABLED"
-	@echo "  Docs:            README.md (operator guide) and docs/development.md (full test suites)"
+	@echo "  Docs:            README.md (operator guide), docs/configuration.md, and docs/development.md"
 
 # Stack lifecycle
 
