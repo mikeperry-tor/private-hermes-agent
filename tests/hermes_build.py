@@ -600,11 +600,13 @@ asyncio.run(check())
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
-    # Standalone candidates 0011-0013 reach the runtime image.
-    result = run('run', '--rm', '--network', 'none', '-e', 'HERMES_HOME=/tmp/web-candidates-smoke',
+    # Standalone candidates 0011-0013 and bundled skills reach the runtime image as UID 10000.
+    result = run('run', '--rm', '--user', '10000:10000', '--network', 'none', '-e', 'HERMES_HOME=/tmp/web-candidates-smoke',
                  '--entrypoint', PYTHON, IMAGE, '-c', r"""
 import importlib.util
+import os
 from pathlib import Path
+import stat
 from unittest.mock import patch
 from tools import web_tools
 
@@ -635,6 +637,39 @@ assert mod.read_events_from_json(payloads) == [('https://a.example', 'retrieved'
 # 0013: blocked-page-recovery documents auth-wall redirects.
 skill_text = Path('/opt/hermes/skills/web/blocked-page-recovery/SKILL.md').read_text(encoding='utf-8')
 assert 'Auth-wall redirects' in skill_text
+
+# Bundled Private Hermes conditional skill: research/anymd-sidecar has normalized root-owned
+# world-readable permissions, syncs as UID 10000, and gates on mcp-anymd.
+from agent import prompt_builder
+from tools import skills_sync
+assert os.geteuid() == 10000
+research_dir = Path('/opt/hermes/skills/research')
+anymd_dir = research_dir / 'anymd-sidecar'
+anymd_skill = anymd_dir / 'SKILL.md'
+assert anymd_skill.is_file()
+for directory in (research_dir, anymd_dir):
+    info = directory.stat()
+    assert info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o755, (directory, info.st_uid, oct(info.st_mode))
+skill_info = anymd_skill.stat()
+assert skill_info.st_uid == 0 and stat.S_IMODE(skill_info.st_mode) == 0o644, (skill_info.st_uid, oct(skill_info.st_mode))
+bundled_names = {name for name, _ in skills_sync._discover_bundled_skills(Path('/opt/hermes/skills'))}
+assert 'anymd-sidecar' in bundled_names
+assert 'grounded-citations' in bundled_names
+synced = skills_sync.sync_skills(quiet=True)
+assert 'anymd-sidecar' in synced['copied']
+skills_dir = Path('/tmp/web-candidates-smoke/skills')
+hidden_prompt = prompt_builder.build_skills_system_prompt(
+    available_tools={'skill_view', 'terminal'},
+    available_toolsets={'skills', 'terminal'},
+    skills_dir_override=skills_dir,
+)
+assert 'anymd-sidecar' not in hidden_prompt
+shown_prompt = prompt_builder.build_skills_system_prompt(
+    available_tools={'skill_view', 'terminal', 'mcp_anymd_read'},
+    available_toolsets={'skills', 'terminal', 'mcp-anymd'},
+    skills_dir_override=skills_dir,
+)
+assert 'anymd-sidecar: anymd: /data/pdfs only, no executor files, 30s Tor timeout.' in shown_prompt
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)

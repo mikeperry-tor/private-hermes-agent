@@ -368,8 +368,10 @@ That build stage installs a hash-verified `pnpm` pin for the frozen-lockfile
 WebApp and Ink TUI builds, clears stale frontend outputs, and copies patched
 Python files, the rebuilt WebApp (`HERMES_WEBAPP_DIST`), and the rebuilt Ink
 TUI bundles (`ui-tui/dist` and `hermes_cli/tui_dist`) into the final runtime
-image. The runtime image omits `pnpm`; its advisory warning about missing
-`pnpm` does not affect Python plugin setup.
+image. The final stage also copies Private Hermes's bundled conditional skills
+from `components/hermes/skills/` into `/opt/hermes/skills/` (such as
+`research/anymd-sidecar`). The runtime image omits `pnpm`; its advisory warning
+about missing `pnpm` does not affect Python plugin setup.
 
 `0001-upstream-candidates.patch` is exported from the release replay recorded
 in [packaged release provenance](plans/hermes-upstream-prep.md#5-packaged-release-provenance),

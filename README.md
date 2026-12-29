@@ -327,7 +327,10 @@ executor:
   using either an OpenAI-compatible remote embedding server or built-in local
   multimodal EmbeddingGemma-2, plus optional CPU Tesseract OCR for scanned PDFs.
 - **[`anymd`](sidecars/anymd/README.md):** Multi-format document reader and
-  Tor-routed remote URL reader (`<prefix>.84.3:8080`).
+  Tor-routed remote URL reader (`<prefix>.84.3:8080`). Register the MCP server
+  under the name `anymd` so Hermes enables the bundled `anymd-sidecar` skill
+  covering its `/data/pdfs`-only scope and 30-second Tor URL timeout; see
+  [anymd limitations](sidecars/anymd/README.md#limitations-and-bundled-agent-skill).
 - **[`gitlab`](sidecars/gitlab/README.md):** GitLab Streamable HTTP MCP server
   over Tor (`<prefix>.84.3:3002`).
 - **[`signal`](sidecars/signal/README.md):** `signal-cli` HTTP JSON-RPC daemon

@@ -62,6 +62,8 @@ COPY components/hermes/external_content.py /opt/hermes/hermes_cli/private_extern
 COPY components/hermes/public_images.py /opt/hermes/hermes_cli/private_public_images.py
 COPY components/hermes/browser_policy.py /opt/hermes/hermes_cli/private_browser_policy.py
 COPY --chown=0:0 --chmod=0644 components/hermes/ssh-client.conf /etc/ssh/private-hermes-ssh.conf
+COPY --chown=0:0 components/hermes/skills/ /opt/hermes/skills/
+RUN chmod -R a+rX,go-w /opt/hermes/skills
 # Keep the user-writable profile wrapper directory last so root s6, cont-init
 # and wrapper command lookup cannot execute profile content. Unique profile
 # wrapper names still resolve for the unprivileged application.

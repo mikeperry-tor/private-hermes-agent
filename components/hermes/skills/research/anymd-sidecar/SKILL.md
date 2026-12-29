@@ -1,0 +1,49 @@
+---
+name: anymd-sidecar
+description: "anymd: /data/pdfs only, no executor files, 30s Tor timeout."
+version: 1.0.0
+author: Private Hermes
+license: MIT
+platforms: [linux, macos]
+metadata:
+  hermes:
+    tags: [anymd, pdf, documents, rag, mcp, tor]
+    category: research
+    requires_toolsets: [mcp-anymd]
+---
+
+# `anymd` Sidecar Limits and Workflow
+
+Use this guidance whenever calling the `anymd` MCP server in Private Hermes.
+
+## Filesystem scope (`/data/pdfs` only)
+
+- `anymd` runs in a separate sidecar container with read-only access only to the
+  operator's host document tree mounted at `/data/pdfs` (its working directory).
+- `anymd` cannot see files in the SSH executor (`/workspace`, `/home/runner`, or
+  mounted project directories).
+- Do not search `anymd` for files downloaded into the SSH executor or pass
+  executor paths to `anymd`.
+
+## Remote URL fetches (30-second Tor timeout)
+
+- `anymd` routes outbound `http(s)://` fetches through Tor and enforces a fixed
+  30-second total deadline covering DNS resolution, TLS handshakes, redirects,
+  and downloading the full response body.
+- Small, fast public documents may succeed over Tor, but larger or slower remote
+  PDFs frequently time out.
+- `anymd` rejects private and loopback IP addresses by default; do not use it to
+  fetch local or LAN URLs.
+
+## Fallback for remote or executor-local PDFs
+
+When an `anymd` remote URL fetch times out, or when you already have a PDF in
+the SSH executor:
+
+1. Download the file inside the SSH executor (for example with `curl` into
+   `/workspace`) if it is not already there.
+2. Extract text or inspect the PDF directly inside the SSH executor (for example
+   with Python PDF libraries or shell utilities) instead of retrying `anymd` on
+   the executor path.
+3. Reserve `anymd` for reading and searching documents already present under
+   `/data/pdfs` and small public URLs that complete within 30 seconds.

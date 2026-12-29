@@ -56,12 +56,44 @@ automatically.
 
 ## 4. Register the MCP endpoint in Hermes
 
-In `hermes-config` or the WebApp MCP settings, add an HTTP MCP server:
+In `hermes-config` or the WebApp MCP settings, add an HTTP MCP server named
+`anymd`:
 
+- **Server name:** `anymd` (for example, `mcp_servers.anymd`). Keeping the
+  exact name `anymd` registers toolset `mcp-anymd` and automatically activates
+  the bundled `anymd-sidecar` conditional skill when `tools.tool_search.enabled`
+  is `"off"` (Private Hermes's default profile template; when Tool Search is
+  `"auto"` or `"on"`, Hermes defers MCP tools behind `tool_call` and omits
+  `mcp-anymd` from the skill index). A different server name still serves
+  tools, but does not activate the skill.
 - **URL:** `http://10.203.84.3:8080/mcp` (adjusting `10.203` for
   `NETWORK_PREFIX`)
 - **Header:** `X-API-Key: <MCP_API_KEY>` (the packaged `anymd` binary requires
   `X-API-Key`, not `Authorization: Bearer`)
+
+## Limitations and bundled agent skill
+
+- **Read-only `/data/pdfs` scope only:** `anymd` only mounts `ANYMD_DOCS_DIR`
+  read-only at `/data/pdfs` and cannot see files inside the SSH executor
+  (`/workspace`, `/home/runner`, or `CODE_EXECUTOR_BIND_MOUNTS`). Do not bind
+  executor-writable directories into `anymd`: the executor runs untrusted code,
+  whereas `anymd` holds `MCP_API_KEY`, mounts `ANYMD_DOCS_DIR`, and shares
+  `sidecar-egress-net`. Concurrent executor writes also expose `anymd`'s
+  path-admission checks to symlink TOCTOU races and bypass Hermes's SSH
+  protected-file denials on shared projects.
+- **Fixed 30-second remote URL timeout:** Upstream `anymd` enforces a hardcoded
+  30-second total deadline across DNS resolution, TLS handshakes, redirects,
+  and downloading the full response body, with no runtime override. Larger or
+  slower remote PDFs frequently time out over Tor.
+- **Bundled `anymd-sidecar` skill:** Private Hermes packages a conditional skill
+  at `/opt/hermes/skills/research/anymd-sidecar/SKILL.md` that Hermes syncs
+  into profiles and shows in the system prompt only when the `mcp-anymd`
+  toolset is active. It warns the agent about both limits so it downloads and
+  extracts timed-out remote PDFs inside the SSH executor instead of trying to
+  read executor paths through `anymd`. Existing named profiles pick up newly
+  bundled skills on their next CLI or TUI launch (see
+  [Inspect and reset bundled skills](../../docs/updates-and-plugins.md#inspect-and-reset-bundled-skills));
+  profiles created with `--no-skills` sync essential skills only.
 
 ## Storage, updating, and stopping
 

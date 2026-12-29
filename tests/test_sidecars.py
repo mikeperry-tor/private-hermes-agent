@@ -34,6 +34,35 @@ class SidecarOverlayTests(unittest.TestCase):
         self.assertIn('X-API-Key', text)
         self.assertNotIn('bearer/X-API-Key', text)
 
+    def test_anymd_conditional_skill_and_dockerfile_copy(self):
+        skill_path = ROOT / 'components' / 'hermes' / 'skills' / 'research' / 'anymd-sidecar' / 'SKILL.md'
+        text = skill_path.read_text(encoding='utf-8')
+        self.assertTrue(text.isascii())
+        self.assertTrue(text.startswith('---\n'))
+        parts = text.split('---', 2)
+        self.assertEqual(len(parts), 3)
+        frontmatter = parts[1]
+        self.assertIn('\nname: anymd-sidecar\n', frontmatter)
+        self.assertIn('requires_toolsets: [mcp-anymd]', frontmatter)
+        desc_lines = [line for line in frontmatter.splitlines() if line.startswith('description:')]
+        self.assertEqual(len(desc_lines), 1)
+        desc = desc_lines[0].split(':', 1)[1].strip().strip('"').strip("'")
+        self.assertGreater(len(desc), 0)
+        self.assertLessEqual(len(desc), 60)
+
+        dockerfile = (ROOT / 'components' / 'hermes' / 'Dockerfile').read_text(encoding='utf-8')
+        upstream_copy = 'COPY --from=webapp-build /opt/hermes/skills/ /opt/hermes/skills/'
+        local_copy = 'COPY --chown=0:0 components/hermes/skills/ /opt/hermes/skills/'
+        chmod_step = 'RUN chmod -R a+rX,go-w /opt/hermes/skills'
+        self.assertIn(upstream_copy, dockerfile)
+        self.assertIn(local_copy, dockerfile)
+        self.assertIn(chmod_step, dockerfile)
+        self.assertLess(dockerfile.index(upstream_copy), dockerfile.index(local_copy))
+        self.assertLess(dockerfile.index(local_copy), dockerfile.index(chmod_step))
+
+        dockerignore = (ROOT / '.dockerignore').read_text(encoding='utf-8').splitlines()
+        self.assertIn('!components/**', dockerignore)
+
     def test_bibliotheque_dockerfile_and_dockerignore(self):
         dockerfile = (ROOT / 'sidecars' / 'bibliotheque' / 'Dockerfile').read_text()
         self.assertIn('RUN set -eu;', dockerfile)
