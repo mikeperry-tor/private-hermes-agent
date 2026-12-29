@@ -61,11 +61,11 @@ New Hermes profiles disable Hermes Tool Search while keeping
 ### Upstream pin and deferred funding policy
 
 The image builds unmodified upstream commit
-`f11f8d9559ff0c0c873b43a09e1567c73067aa72` (Rust 1.99.1, locked dependencies).
+`69858082d7c1b73844c6f1b8b2369bc57d7eca44` (Rust 1.99.1, locked dependencies).
 The wrapper overrides only the Tor SOCKS socket path, persistent state path, and
 HTTP `Host` allowlists; wallet groups, rotation, funding, payment caps, and tool
 lists follow upstream policy
-([upstream wallet rotation guide](https://github.com/mikeperry-tor/x402_treazury/blob/f11f8d9559ff0c0c873b43a09e1567c73067aa72/docs/wallet-rotation.md)).
+([upstream wallet rotation guide](https://github.com/mikeperry-tor/x402_treazury/blob/69858082d7c1b73844c6f1b8b2369bc57d7eca44/docs/wallet-rotation.md)).
 
 > [!IMPORTANT]
 > Upgrading from an earlier pin moves the Zcash SDK to Zingolib v9 (supporting
@@ -75,7 +75,7 @@ lists follow upstream policy
 > [wallet creation and backup](#create-the-wallet-and-deposit-when-ready)) before
 > upgrading if rollback may be needed, and never roll back to a pre-upgrade
 > backup after new financial work has occurred. See
-> [upstream database schema and upgrade compatibility](https://github.com/mikeperry-tor/x402_treazury/blob/f11f8d9559ff0c0c873b43a09e1567c73067aa72/docs/wallet-cli.md#database-schema-and-upgrade-compatibility).
+> [upstream database schema and upgrade compatibility](https://github.com/mikeperry-tor/x402_treazury/blob/69858082d7c1b73844c6f1b8b2369bc57d7eca44/docs/wallet-cli.md#database-schema-and-upgrade-compatibility).
 
 The packaged `research_desk.toml` sets `[wallet_bootstrap]` with
 `bootstrap_group = "general"` and
@@ -219,7 +219,7 @@ In `x402_treazury`, routing rules (`send_tools`) and `exclude_tools`
 recognize both forms. Check the order of custom `send_tools` rules.
 An earlier rule that matches the shorter name can route the tool to a
 different listener and wallet group. Only the published name is callable.
-See the [upstream tool filter rules](https://github.com/mikeperry-tor/x402_treazury/blob/f11f8d9559ff0c0c873b43a09e1567c73067aa72/docs/configuration.md#source-selection-and-tool-filters).
+See the [upstream tool filter rules](https://github.com/mikeperry-tor/x402_treazury/blob/69858082d7c1b73844c6f1b8b2369bc57d7eca44/docs/configuration.md#source-selection-and-tool-filters).
 
 ### Applying edits
 
@@ -240,7 +240,7 @@ make up
   include `config/x402_treazury/` in backups. Custom provider files and
   `[sources.NAME]` overrides that still use the retired standalone `pricing_key`
   field fail validation; migrate them per the
-  [upstream pricing migration guide](https://github.com/mikeperry-tor/x402_treazury/blob/f11f8d9559ff0c0c873b43a09e1567c73067aa72/docs/configuration.md#pre-release-pricing-migration).
+  [upstream pricing migration guide](https://github.com/mikeperry-tor/x402_treazury/blob/69858082d7c1b73844c6f1b8b2369bc57d7eca44/docs/configuration.md#pre-release-pricing-migration).
 - Keep the fixed deployment fields intact: Tor mode, private SOCKS socket with
   extended auth, treasury state and key paths, and the twelve loopback listeners
   with their `Host` checks and token variable. Wallet pools, payment caps,
@@ -269,7 +269,7 @@ Renaming preserves the group's UUID, payer keys, funds, history, and pending
 work (as well as its historical payer correlation). The destination name must be
 unused. Changing the name only in TOML creates a brand-new empty group on
 startup and leaves the old group's funds unused. See the
-[upstream wallet rename guide](https://github.com/mikeperry-tor/x402_treazury/blob/f11f8d9559ff0c0c873b43a09e1567c73067aa72/docs/wallet-cli.md#rename-a-managed-wallet-group).
+[upstream wallet rename guide](https://github.com/mikeperry-tor/x402_treazury/blob/69858082d7c1b73844c6f1b8b2369bc57d7eca44/docs/wallet-cli.md#rename-a-managed-wallet-group).
 
 ## Create the wallet and deposit when ready
 
@@ -321,7 +321,7 @@ python3 scripts/stack.py compose run --rm --no-deps --entrypoint /usr/local/bin/
 ```
 
 See the
-[upstream wallet CLI guide](https://github.com/mikeperry-tor/x402_treazury/blob/f11f8d9559ff0c0c873b43a09e1567c73067aa72/docs/wallet-cli.md)
+[upstream wallet CLI guide](https://github.com/mikeperry-tor/x402_treazury/blob/69858082d7c1b73844c6f1b8b2369bc57d7eca44/docs/wallet-cli.md)
 for `wallet preview` and `wallet rename` constraints.
 
 ## Prepare and connect research tools

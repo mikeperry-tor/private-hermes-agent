@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.99.1-bookworm AS build
-ARG X402_REV=f11f8d9559ff0c0c873b43a09e1567c73067aa72
+ARG X402_REV=69858082d7c1b73844c6f1b8b2369bc57d7eca44
 RUN apt-get update && apt-get install -y --no-install-recommends clang libclang-dev cmake pkg-config python3 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src

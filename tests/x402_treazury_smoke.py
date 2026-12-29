@@ -39,7 +39,7 @@ def run_suite():
         }.items():
             assert all(production['servers'][name]['wallet'] == wallet for name in names)
         identity = json.loads(subprocess.check_output(command + ['build-info'], text=True))
-        assert identity['source_revision'] == 'f11f8d9559ff0c0c873b43a09e1567c73067aa72'
+        assert identity['source_revision'] == '69858082d7c1b73844c6f1b8b2369bc57d7eca44'
         assert identity['source_dirty'] is False
         gate = subprocess.run([*engine_command(), 'run', '--rm', '--network', 'none', '--entrypoint', 'python3',
                                X402_IMAGE, '-c',
