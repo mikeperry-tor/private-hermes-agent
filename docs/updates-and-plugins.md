@@ -92,6 +92,78 @@ Run `hermes cron doctor` from the Hermes administration shell to see the
 expected script location and interpreter errors. A failed one-shot can consume
 its scheduled occurrence. Check its run history before scheduling another.
 
+## Inspect and reset bundled skills
+
+Hermes automatically syncs bundled skills from `/opt/hermes/skills/` in the
+packaged image into `hermes-data` (`/opt/data/skills/`) on container startup,
+tracking each skill's synced directory hash in
+`/opt/data/skills/.bundled_manifest`. If any file inside a bundled skill is
+edited locally (by you, the agent, or Hermes's built-in curator), Hermes marks
+that skill as user-modified and skips updating the entire skill directory on
+future upgrades, including bundled helper scripts.
+
+Use `make skills-diff` and `make skills-reset` to inspect those differences and
+restore modified bundled skills to the packaged image versions. Both commands
+run offline as UID/GID `10000` in the networkless `hermes-config` service (so
+they work whether the stack is running or stopped) and never touch user-authored
+local skills, hub-installed skills, or curator-pruned skills:
+
+```sh
+make skills-diff                                # Show diffs for all modified bundled skills
+make skills-diff SKILL=grounded-citations       # Diff one bundled skill against the image
+make skills-reset                               # Prompt and reset all modified bundled skills
+make skills-reset SKILL=grounded-citations      # Reset one bundled skill to packaged defaults
+```
+
+Pass `PROFILE=<name>` to target a named profile instead of the default profile,
+and pass `YES=1` to skip the interactive confirmation prompt on bulk
+`make skills-reset`. `make skills-reset` overwrites modified bundled skills
+with the packaged versions; inspect changes with `make skills-diff` first, and
+run `make backup` while the stack is stopped if you want a restorable backup.
+
+### Keep a subset of modified skills (per-skill commands)
+
+If you want to keep some local or curator skill edits and restore only a chosen
+subset, either run `make skills-reset SKILL=<name>` for each skill you want to
+restore, or use Hermes's native per-skill CLI commands directly inside the
+container as UID/GID `10000`.
+
+With the stack running:
+
+```sh
+# List bundled skills currently marked user-modified
+python3 scripts/stack.py compose exec --user 10000:10000 hermes \
+  /opt/hermes/.venv/bin/hermes skills list-modified
+
+# Diff one skill against the packaged image version
+python3 scripts/stack.py compose exec --user 10000:10000 hermes \
+  /opt/hermes/.venv/bin/hermes skills diff <skill>
+
+# Restore one skill to the packaged image version (add --yes to skip prompt)
+python3 scripts/stack.py compose exec --user 10000:10000 hermes \
+  /opt/hermes/.venv/bin/hermes skills reset <skill> --restore
+```
+
+With the stack stopped (or without `hermes` running), use the networkless
+`hermes-config` service instead:
+
+```sh
+python3 scripts/stack.py compose run --rm --no-deps \
+  --entrypoint /opt/hermes/.venv/bin/hermes hermes-config \
+  skills list-modified
+
+python3 scripts/stack.py compose run --rm --no-deps \
+  --entrypoint /opt/hermes/.venv/bin/hermes hermes-config \
+  skills reset <skill> --restore
+```
+
+Keep `--user 10000:10000` on `compose exec` so files under `/opt/data/skills/`
+stay owned by `hermes`. For a named profile, pass `-p <profile>` immediately
+before `skills` (or `-p default` if a sticky active profile is set). Running
+`hermes skills reset <skill>` without `--restore` removes the manifest entry
+and only re-baselines if the local copy already matches the packaged version
+(otherwise the modified copy stays untracked and is skipped by future upgrades).
+
 ## Manage persistent user plugins
 
 With the stack running, you can install, toggle, update, and remove persistent

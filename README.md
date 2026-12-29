@@ -447,10 +447,13 @@ defaults change; see
 [editing research configuration](docs/x402_treazury.md#edit-the-research-configuration)
 for diff, merge, and reset commands.
 
-Use `make check-updates` to check stack versions and `make plugins` to manage
-persistent Hermes plugins. See
+Use `make check-updates` to check stack versions, `make plugins` to manage
+persistent Hermes plugins, and `make skills-diff` and `make skills-reset` to
+inspect or restore bundled skills modified locally (including by the curator)
+so they receive packaged updates again. See
 [updates, plugins, and privacy defaults](docs/updates-and-plugins.md) for
-applying plugin updates and understanding plugin authority.
+applying plugin updates, keeping a subset of skill edits, and understanding
+plugin authority.
 
 Back up any directories listed in `CODE_EXECUTOR_BIND_MOUNTS` separately. Copy
 archives off-machine for disaster recovery. See

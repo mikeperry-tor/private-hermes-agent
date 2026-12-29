@@ -1233,6 +1233,7 @@ class MissingEngineExecutableTests(unittest.TestCase):
                     ['scripts/stack.py', 'config'],
                     ['scripts/stack.py', 'compose', 'ps'],
                     ['scripts/plugins.py'],
+                    ['scripts/skills.py', 'diff'],
                     ['scripts/check-updates.py'],
                     ['scripts/x402_treazury.py', 'status'],
                     ['scripts/preflight.py'],

@@ -8,7 +8,7 @@ COMPOSE = $(shell python3 scripts/deployment.py compose-command || echo false)
 	webapp-credentials webapp-rotate onion-address \
 	x402_treazury-init x402_treazury-prepare x402_treazury-status x402_treazury-config \
 	x402_treazury-config-diff x402_treazury-config-merge x402_treazury-config-reset \
-	check-updates plugins \
+	check-updates plugins skills-diff skills-reset \
 	check test-build test webapp-test webapp-live-test onion-test onion-live-test \
 	computer-use-test browser-use-test storage-test backup-test x402_treazury-test \
 	plugins-test images-test hermes-ui-test podman-paths-test
@@ -42,6 +42,8 @@ help:
 	@echo "Updates and plugins:"
 	@echo "  make check-updates              # Check upstream image and source versions over Tor without changing pins"
 	@echo "  make plugins                    # Inspect or manage persistent Hermes plugins inside the running container"
+	@echo "  make skills-diff                # Compare modified bundled skills against packaged defaults (optional SKILL=...)"
+	@echo "  make skills-reset               # Restore modified bundled skills to packaged defaults (optional SKILL=...)"
 	@echo ""
 	@echo "Development and qualification:"
 	@echo "  make check                      # Run unit tests, validate Docker and Podman Compose models, and compile Python"
@@ -126,6 +128,17 @@ check-updates:
 
 plugins:
 	python3 scripts/plugins.py
+
+skills-diff: export PRIVATE_HERMES_SKILL := $(value SKILL)
+skills-diff: export PRIVATE_HERMES_PROFILE := $(value PROFILE)
+skills-diff:
+	python3 scripts/skills.py diff
+
+skills-reset: export PRIVATE_HERMES_SKILL := $(value SKILL)
+skills-reset: export PRIVATE_HERMES_PROFILE := $(value PROFILE)
+skills-reset: export PRIVATE_HERMES_YES := $(value YES)
+skills-reset:
+	python3 scripts/skills.py reset
 
 # Development and qualification
 
