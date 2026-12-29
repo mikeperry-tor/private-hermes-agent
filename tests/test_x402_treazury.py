@@ -59,6 +59,33 @@ class X402TreazuryRendererTests(unittest.TestCase):
             with self.subTest(replacement=replacement), self.assertRaises(ValueError):
                 renderer.render(example().replace('127.0.0.1:3010', replacement))
 
+    def test_runtime_stage_host_file_copies_set_explicit_root_modes(self):
+        dockerfile = (Path(__file__).parents[1] / 'components/x402_treazury/Dockerfile').read_text(encoding='utf-8')
+        final_stage = dockerfile.rsplit('\nFROM ', 1)[-1]
+        host_copies = [
+            line.strip()
+            for line in final_stage.splitlines()
+            if line.startswith('COPY ') and '--from=' not in line
+        ]
+        expected_sources = {
+            'components/x402_treazury/x402_treazury-wrapper.py': '--chmod=0755',
+            'components/x402_treazury/entrypoint.py': '--chmod=0644',
+            'components/x402_treazury/onboarding.py': '--chmod=0644',
+            'components/x402_treazury/endpoints.py': '--chmod=0644',
+        }
+        seen_sources = {}
+        for line in host_copies:
+            tokens = line.split()
+            flags = [tok for tok in tokens[1:] if tok.startswith('--')]
+            paths = [tok for tok in tokens[1:] if not tok.startswith('--')]
+            self.assertGreaterEqual(len(paths), 2, line)
+            self.assertIn('--chown=0:0', flags, line)
+            chmod_flags = [flag for flag in flags if flag.startswith('--chmod=')]
+            self.assertEqual(len(chmod_flags), 1, line)
+            for source in paths[:-1]:
+                seen_sources[source] = chmod_flags[0]
+        self.assertEqual(seen_sources, expected_sources)
+
 
 if __name__ == '__main__':
     unittest.main()

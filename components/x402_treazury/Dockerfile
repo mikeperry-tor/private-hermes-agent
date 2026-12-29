@@ -25,11 +25,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && install -d -o 10003 -g 10003 -m 0700 /var/lib/x402 \
     && install -d -m 0755 /opt/x402/examples/deployments
 COPY --from=build /out/x402_treazury /opt/x402/bin/x402_treazury
-COPY --chmod=0755 components/x402_treazury/x402_treazury-wrapper.py /usr/local/bin/x402_treazury
+COPY --chown=0:0 --chmod=0755 components/x402_treazury/x402_treazury-wrapper.py /usr/local/bin/x402_treazury
 COPY --from=build /out/research_desk.toml /opt/x402/defaults/deployments/research_desk.toml
 COPY --from=build /src/providers /opt/x402/providers
-COPY components/x402_treazury/entrypoint.py /opt/x402_treazury-entrypoint.py
-COPY components/x402_treazury/onboarding.py components/x402_treazury/endpoints.py /opt/
+COPY --chown=0:0 --chmod=0644 components/x402_treazury/entrypoint.py /opt/x402_treazury-entrypoint.py
+COPY --chown=0:0 --chmod=0644 components/x402_treazury/onboarding.py components/x402_treazury/endpoints.py /opt/
 USER 10003:10003
 ENV HOME=/var/lib/x402
 ENTRYPOINT ["python3", "/opt/x402_treazury-entrypoint.py"]

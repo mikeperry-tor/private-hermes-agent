@@ -41,6 +41,27 @@ def run_suite():
         identity = json.loads(subprocess.check_output(command + ['build-info'], text=True))
         assert identity['source_revision'] == '69858082d7c1b73844c6f1b8b2369bc57d7eca44'
         assert identity['source_dirty'] is False
+        perms = subprocess.run([*engine_command(), 'run', '--rm', '--network', 'none', '--entrypoint', 'python3',
+                                X402_IMAGE, '-c',
+                                """import os, stat
+from pathlib import Path
+assert (os.geteuid(), os.getegid()) == (10003, 10003)
+for path, mode in (
+    ('/opt', 0o755),
+    ('/usr/local/bin/x402_treazury', 0o755),
+    ('/opt/x402_treazury-entrypoint.py', 0o644),
+    ('/opt/onboarding.py', 0o644),
+    ('/opt/endpoints.py', 0o644),
+):
+    info = Path(path).stat()
+    assert (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (0, 0, mode), (
+        path, info.st_uid, info.st_gid, oct(info.st_mode)
+    )
+    if path != '/opt':
+        assert Path(path).read_text(encoding='utf-8')
+"""],
+                               text=True, capture_output=True)
+        assert perms.returncode == 0, perms.stderr
         gate = subprocess.run([*engine_command(), 'run', '--rm', '--network', 'none', '--entrypoint', 'python3',
                                X402_IMAGE, '-c',
                                "import sys; sys.path.insert(0,'/opt'); from onboarding import serve; serve()"],
