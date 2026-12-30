@@ -1,0 +1,62 @@
+# Opt-in Compose overlay for library-curator HTTP MCP on sidecar-egress-net.
+#
+# Before `make up`:
+# 1. Allowlist {"ip": "10.203.84.3", "port": 8602} (adjusting 10.203 for
+#    NETWORK_PREFIX) in config/network/mcp-allowlist.json.
+# 2. Copy sidecars/library-curator/.env.example to
+#    sidecars/library-curator/.env (chmod 600) and set CURATOR_DOCS_DIR and
+#    CURATOR_HTTP_TOKEN.
+#
+# Build with:  ./scripts/sidecars.py library-curator build
+# Launch with: ./scripts/sidecars.py library-curator up
+# Stop with:   ./scripts/sidecars.py library-curator down
+
+services:
+  library-curator:
+    image: ${IMAGE_PREFIX:-${COMPOSE_PROJECT_NAME:-private-hermes}}-library-curator:local
+    build:
+      context: sidecars/library-curator
+      dockerfile: Dockerfile
+    network_mode: service:sidecar-egress-net
+    depends_on:
+      sidecar-egress-net:
+        condition: service_healthy
+    user: "10000:10000"
+    env_file:
+      - path: sidecars/library-curator/.env
+        required: false
+    environment:
+      CURATOR_HTTP_HOST: "${NETWORK_PREFIX:-10.203}.84.3"
+      CURATOR_HTTP_PORT: "8602"
+      CURATOR_ROOT: "/data/curated"
+      CURATOR_DROP_ROOT: "/mnt/library-drop"
+      HOME: "/tmp"
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      ALL_PROXY: ""
+      http_proxy: ""
+      https_proxy: ""
+      all_proxy: ""
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    volumes:
+      - type: bind
+        source: ${CURATOR_DOCS_DIR:-./data/documents/curated}
+        target: /data/curated
+        bind:
+          create_host_path: false
+      - library-drop:/mnt/library-drop
+      # sidecar-egress-net drops engine DNS, so queries route through Tor.
+      - type: bind
+        source: ./config/network/sidecar-resolv.conf
+        target: /etc/resolv.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+
+volumes:
+  library-drop: {}

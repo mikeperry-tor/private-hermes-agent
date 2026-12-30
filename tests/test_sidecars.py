@@ -83,6 +83,54 @@ class SidecarOverlayTests(unittest.TestCase):
         self.assertIn('!entrypoint.py', dockerignore)
         self.assertIn('!patches/*.patch', dockerignore)
 
+    def test_library_curator_overlay_dockerfile_and_env_example(self):
+        compose_text = (ROOT / 'sidecars' / 'library-curator' / 'compose.yaml').read_text()
+        self.assertIn('network_mode: service:sidecar-egress-net', compose_text)
+        self.assertIn('user: "10000:10000"', compose_text)
+        # curator_mcp.py spawns no child processes and handles SIGTERM and
+        # SIGINT directly as PID 1; omitting init: true ensures docker-init
+        # does not retain a dumpable /proc/1/environ copy of
+        # CURATOR_HTTP_TOKEN.
+        self.assertNotIn('init: true', compose_text)
+        self.assertIn('cap_drop: [ALL]', compose_text)
+        self.assertIn('read_only: true', compose_text)
+        self.assertIn('CURATOR_HTTP_PORT: "8602"', compose_text)
+        self.assertIn('library-drop:/mnt/library-drop', compose_text)
+        self.assertIn('create_host_path: false', compose_text)
+        self.assertIn('HTTP_PROXY: ""', compose_text)
+
+        # Under Podman, deployment.compose_files appends compose.podman.yaml last
+        # so Podman overrides apply cleanly alongside the library-curator overlay.
+        with mock.patch.object(sidecars_mod.deployment, 'engine', return_value='podman'):
+            files = sidecars_mod.deployment.compose_files(
+                False, extra=('sidecars/library-curator/compose.yaml',)
+            )
+        self.assertEqual(
+            files,
+            ['-f', 'compose.yaml', '-f', 'sidecars/library-curator/compose.yaml', '-f', 'compose.podman.yaml'],
+        )
+
+        dockerfile = (ROOT / 'sidecars' / 'library-curator' / 'Dockerfile').read_text()
+        self.assertIn('USER 10000:10000', dockerfile)
+        self.assertIn('curator_mcp.py', dockerfile)
+
+        dockerignore = (ROOT / 'sidecars' / 'library-curator' / '.dockerignore').read_text().splitlines()
+        self.assertIn('*', dockerignore)
+        self.assertIn('!Dockerfile', dockerignore)
+        self.assertIn('!curator_mcp.py', dockerignore)
+
+        env_example = (ROOT / 'sidecars' / 'library-curator' / '.env.example').read_text()
+        for key in (
+            'CURATOR_DOCS_DIR=',
+            'CURATOR_HTTP_TOKEN=',
+            'CURATOR_LIBRARY_SUBPATH=curated',
+            'CURATOR_ALLOW_REORG=true',
+            'CURATOR_MAX_FILE_MB=250',
+            'CURATOR_FETCH_TIMEOUT=120',
+            'CURATOR_ALLOW_MEDIA=false',
+        ):
+            self.assertIn(key, env_example)
+
     def test_smoke_compose_command_isolates_sidecar_grants_and_enabled_sidecars(self):
         cmd = smoke.compose_command('private-hermes-test')
         self.assertIn('SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=none', cmd)

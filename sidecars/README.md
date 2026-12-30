@@ -16,6 +16,7 @@ Overlays launched directly outside `./scripts/sidecars.py` and
 | `gitlab` | `3002` | GitLab Streamable HTTP MCP over Tor | [gitlab/README.md](gitlab/README.md) |
 | `anymd` | `8080` | Multi-format document reader and Tor-routed remote URL reader | [anymd/README.md](anymd/README.md) |
 | `bibliotheque` | `8601` | Hybrid semantic and BM25 document search over SQLite with remote embeddings and `anymd` | [bibliotheque/README.md](bibliotheque/README.md) |
+| `library-curator` | `8602` | Curated document library MCP for Tor-routed fetches, notes, drop promotion, and reorganization | [library-curator/README.md](library-curator/README.md) |
 | `signal` | `8085` | `signal-cli` HTTP JSON-RPC daemon over Tor for the Hermes Signal connector | [signal/README.md](signal/README.md) |
 
 ## General workflow
