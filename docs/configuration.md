@@ -1182,8 +1182,8 @@ Both `agent-net` (`OUTPUT`) and `sidecar-egress-net` (`INPUT`) enforce
 
 Ready-to-use opt-in overlays live under [sidecars/](../sidecars/README.md)
 (`gitlab` on port `3002`, `anymd` on port `8080`, `bibliotheque` on port
-`8601`, and `signal` on port `8085`), and untracked user-defined overlays live
-under `sidecars/custom/<name>/` (see
+`8601`, `library-curator` on port `8602`, and `signal` on port `8085`), and
+untracked user-defined overlays live under `sidecars/custom/<name>/` (see
 [Custom user sidecars](../sidecars/README.md#custom-user-sidecars) for the
 overlay template and step-by-step setup). Both are managed with
 `./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|link|logs|ps|config>`.
@@ -1283,9 +1283,10 @@ endpoint).
   `sidecars/custom/`) and supported project-labeled sidecar named volumes
   (`anymd-cache`, `bibliotheque-data`, `signal-cli-data`, and compatible custom
   sidecar named volumes); see [Backup scope](#backup-scope) for exact discovery
-  criteria and exclusions. Read-only host document trees (`ANYMD_DOCS_DIR`,
-  `BIBLIOTHEQUE_DOCS_DIR`) and any unsupported sidecar volumes remain
-  operator-owned and must be backed up separately from `make backup`.
+  criteria and exclusions. Host document trees (`ANYMD_DOCS_DIR`,
+  `BIBLIOTHEQUE_DOCS_DIR`, `CURATOR_DOCS_DIR`) and any unsupported sidecar
+  volumes remain operator-owned and must be backed up separately from
+  `make backup`.
 
 ### Public OAuth HTTP MCP servers
 

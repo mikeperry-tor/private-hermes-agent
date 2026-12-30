@@ -1,0 +1,65 @@
+---
+name: library-curator
+description: "Curate /data/pdfs via library-curator, drop, and reindex."
+version: 1.0.0
+author: Private Hermes
+license: MIT
+platforms: [linux, macos]
+metadata:
+  hermes:
+    tags: [library-curator, pdf, documents, rag, mcp, anymd, bibliotheque]
+    category: research
+    requires_toolsets: [mcp-library-curator]
+---
+
+# `library-curator` Workflow and Limits
+
+Use this guidance whenever calling the `library-curator` MCP server in Private
+Hermes.
+
+## Adding documents and notes
+
+- **Public HTTP(S) URLs:** Use `curated_fetch_url(url, dst)` for direct public
+  PDFs and documents. It routes through Tor without `anymd`'s 30-second timeout
+  and rejects private, loopback, or local addresses.
+- **Notes and summaries:** Use `curated_save_text(dst, content)` for UTF-8
+  Markdown or text notes. Prefer `.md` or `.txt` extensions so `bibliotheque`
+  indexes them.
+- **Executor-downloaded or generated binary files:** For login-gated,
+  JS-rendered, or locally compiled PDFs, write the completed file into
+  `/mnt/library-drop/<path>` using `terminal`, `execute_code`, or
+  `browser_exec` (note that `/mnt/library-drop` is outside Hermes's SSH
+  `write_file` roots), then call `curated_promote(drop_path, dst)`.
+- Missing parent subdirectories under `dst` are created automatically by
+  `curated_fetch_url`, `curated_save_text`, `curated_promote`, and
+  `curated_move`.
+
+## Inspecting, resolving conflicts, and reorganizing
+
+- Use `curated_list` to browse existing folders and files (metadata-only by
+  default; pass `include_sha256=true` only when a hash is needed).
+- Create tools reject conflicts rather than overwriting existing files with
+  different content. To update an existing file when reorganization is enabled,
+  pass its current SHA-256 to `curated_replace(dst, expected_sha256, ...)`; the
+  previous version is archived to `.trash/`.
+- Use `curated_move(src, dst)` to rename or move files and directories, and
+  `curated_archive(src)` to soft-delete files or directories into `.trash/`.
+
+## Reading and searching curated files
+
+- Tool responses return `anymd_path` (`/data/pdfs/<subpath>/<relpath>` when
+  configured). Pass that path directly to `anymd` to read newly promoted or
+  fetched files immediately.
+- If `bibliotheque_reindex` is available on the `bibliotheque` MCP server, call
+  it after curating or archiving files so `bibliotheque_search` and
+  `bibliotheque_browse` reflect the updated library.
+- If `bibliotheque_reindex` returns `already_running`, it does not queue a
+  follow-up scan. When `source` is `"mcp"`, poll `bibliotheque_status` until
+  `last_reindex` finishes, then call `bibliotheque_reindex` once more. When
+  `source` is `"external"`, retry `bibliotheque_reindex` after a short delay
+  until it returns `"started"` (`bibliotheque_status` tracks only MCP-triggered
+  jobs).
+- `bibliotheque` skips notes with fewer than 50 characters of extracted text
+  and refuses to clear the index automatically when the last indexed document
+  is removed (ask the operator to run a manual `reindex --replace` if clearing
+  an emptied library).

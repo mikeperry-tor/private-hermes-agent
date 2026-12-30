@@ -662,25 +662,34 @@ for mod_name in (
 ):
     importlib.import_module(mod_name)
 
-# Bundled Private Hermes conditional skill: research/anymd-sidecar has normalized root-owned
-# world-readable permissions, syncs as UID 10000, and gates on mcp-anymd.
+# Bundled Private Hermes conditional skills: research/anymd-sidecar and
+# research/library-curator have normalized root-owned world-readable
+# permissions, sync as UID 10000, and gate on their MCP toolsets.
 from agent import prompt_builder
 from tools import skills_sync
 assert os.geteuid() == 10000
 research_dir = Path('/opt/hermes/skills/research')
 anymd_dir = research_dir / 'anymd-sidecar'
 anymd_skill = anymd_dir / 'SKILL.md'
+curator_dir = research_dir / 'library-curator'
+curator_skill = curator_dir / 'SKILL.md'
 assert anymd_skill.is_file()
-for directory in (research_dir, anymd_dir):
+assert curator_skill.is_file()
+for directory in (research_dir, anymd_dir, curator_dir):
     info = directory.stat()
     assert info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o755, (directory, info.st_uid, oct(info.st_mode))
-skill_info = anymd_skill.stat()
-assert skill_info.st_uid == 0 and stat.S_IMODE(skill_info.st_mode) == 0o644, (skill_info.st_uid, oct(skill_info.st_mode))
+for skill_file in (anymd_skill, curator_skill):
+    skill_info = skill_file.stat()
+    assert skill_info.st_uid == 0 and stat.S_IMODE(skill_info.st_mode) == 0o644, (
+        skill_file, skill_info.st_uid, oct(skill_info.st_mode)
+    )
 bundled_names = {name for name, _ in skills_sync._discover_bundled_skills(Path('/opt/hermes/skills'))}
 assert 'anymd-sidecar' in bundled_names
+assert 'library-curator' in bundled_names
 assert 'grounded-citations' in bundled_names
 synced = skills_sync.sync_skills(quiet=True)
 assert 'anymd-sidecar' in synced['copied']
+assert 'library-curator' in synced['copied']
 skills_dir = Path('/tmp/web-candidates-smoke/skills')
 hidden_prompt = prompt_builder.build_skills_system_prompt(
     available_tools={'skill_view', 'terminal'},
@@ -688,12 +697,21 @@ hidden_prompt = prompt_builder.build_skills_system_prompt(
     skills_dir_override=skills_dir,
 )
 assert 'anymd-sidecar' not in hidden_prompt
+assert 'library-curator' not in hidden_prompt
 shown_prompt = prompt_builder.build_skills_system_prompt(
     available_tools={'skill_view', 'terminal', 'mcp_anymd_read'},
     available_toolsets={'skills', 'terminal', 'mcp-anymd'},
     skills_dir_override=skills_dir,
 )
 assert 'anymd-sidecar: anymd: /data/pdfs only, no executor files, 30s Tor timeout.' in shown_prompt
+assert 'library-curator' not in shown_prompt
+curator_prompt = prompt_builder.build_skills_system_prompt(
+    available_tools={'skill_view', 'terminal', 'mcp_library_curator_curated_list'},
+    available_toolsets={'skills', 'terminal', 'mcp-library-curator'},
+    skills_dir_override=skills_dir,
+)
+assert 'library-curator: Curate /data/pdfs via library-curator, drop, and reindex.' in curator_prompt
+assert 'anymd-sidecar' not in curator_prompt
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)

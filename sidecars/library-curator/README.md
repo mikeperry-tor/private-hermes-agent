@@ -139,7 +139,12 @@ In `hermes-config` or the WebApp MCP settings, add an HTTP MCP server named
 
 - **Server name:** `library-curator` (for example
   `mcp_servers.library-curator`) so Hermes registers toolset
-  `mcp-library-curator` and activates the bundled `library-curator` skill.
+  `mcp-library-curator` and automatically activates the bundled
+  `library-curator` conditional skill when `tools.tool_search.enabled` is
+  `"off"` (Private Hermes's default profile template; when Tool Search is
+  `"auto"` or `"on"`, Hermes defers MCP tools behind `tool_call` and omits
+  `mcp-library-curator` from the skill index). A different server name still
+  serves tools, but does not activate the skill.
 - **URL:** `http://10.203.84.3:8602/mcp` (adjusting `10.203` for
   `NETWORK_PREFIX`)
 - **Header:** `Authorization: Bearer <CURATOR_HTTP_TOKEN>`

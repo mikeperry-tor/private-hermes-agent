@@ -196,6 +196,7 @@ without editing `.env`.
 | `make plugins-test` | Wheel-backed user plugin install, update, reload, and persistence | [Manage persistent user plugins](updates-and-plugins.md#manage-persistent-user-plugins) |
 | `make images-test` | Isolated HTTP and TLS canaries for authenticated image proxy destination and DNS checks | [WebApp qualification](webapp.md#qualification) |
 | `make hermes-ui-test` | Frontend TypeScript type-checking and renderer terminal, gateway, and session tests | [Code terminal qualification](#code-terminal-qualification) |
+| `make library-curator-test` | Isolated live stack covering `library-curator`, `anymd`, `bibliotheque_reindex`, SSRF, drop security, and network boundaries | [Tor-routed sidecars](configuration.md#tor-routed-sidecars) |
 | `make podman-paths-test` | Allowed and forbidden network paths of a running stack on rootless Podman | [Core unit and smoke suites](#core-unit-and-smoke-suites) |
 
 Test targets share same-engine image tags under `IMAGE_PREFIX=private-hermes-test`
@@ -203,9 +204,15 @@ while keeping distinct per-suite Compose project names for containers, volumes,
 and networks. Standalone `make <suite>-test` invocations run `make check` and
 build their images by default. After running `make check` and `make test-build`
 for the current checkout on one engine, pass `SKIP_CHECK=1 SKIP_BUILD=1` to
-avoid repeating unit checks and image builds across suites (preflight checks
-still run). Pass `IMAGE_PREFIX=private-hermes-test` when invoking standalone
-`tests/*_smoke.py` scripts directly against those images.
+avoid repeating unit checks and core image builds across suites (preflight
+checks still run; suites with sidecar images such as `make library-curator-test`
+also require their sidecar images built first). Pass
+`IMAGE_PREFIX=private-hermes-test` when invoking standalone `tests/*_smoke.py`
+scripts directly against those images. For `make library-curator-test`, set
+optional `CURATOR_SMOKE_DOCS_PARENT=/path/to/dir` to create and clean up the
+disposable document fixture under an alternate host filesystem (such as a
+Cryptomator and FUSE-T mount or a Linux POSIX ACL partition) without touching
+sibling files.
 
 For multi-suite runs on one engine, `python3 tests/run_qualification.py` runs
 `make check` and `make test-build` once, then executes suites across three

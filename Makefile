@@ -11,7 +11,7 @@ COMPOSE = $(shell python3 scripts/deployment.py compose-command || echo false)
 	check-updates plugins skills-diff skills-reset \
 	check test-build test webapp-test webapp-live-test onion-test onion-live-test \
 	computer-use-test browser-use-test storage-test backup-test x402_treazury-test \
-	plugins-test images-test hermes-ui-test podman-paths-test
+	plugins-test images-test hermes-ui-test library-curator-test podman-paths-test
 
 # User-facing operator command index. Keep advanced build, development, and
 # qualification targets in docs/development.md instead.
@@ -143,6 +143,7 @@ check:
 	python3 scripts/stack.py config
 	$(COMPOSE) -f compose.yaml -f compose.funnel.yaml config --quiet
 	$(COMPOSE) -f compose.yaml -f compose.podman.yaml config --quiet
+	$(COMPOSE) -f compose.yaml -f sidecars/library-curator/compose.yaml -f compose.podman.yaml config --quiet
 	$(COMPOSE) -f compose.yaml -f compose.funnel.yaml -f compose.podman.yaml -f compose.podman.funnel.yaml config --quiet
 	python3 -m compileall -q components scripts tests
 
@@ -213,6 +214,12 @@ images-test: $(TEST_CHECK)
 
 hermes-ui-test: $(TEST_CHECK)
 	python3 -u tests/hermes_ui.py
+
+library-curator-test: $(TEST_CHECK)
+	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-curator-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml build tor teep hermes executor; fi
+	@if [ "$(SKIP_BUILD)" != "1" ]; then IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-curator-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(COMPOSE) -f compose.yaml -f sidecars/bibliotheque/compose.yaml -f sidecars/library-curator/compose.yaml build --build-arg BIBLIOTHEQUE_REMOTE_EMBEDDINGS=1 bibliotheque library-curator; fi
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-curator-test NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) $(TEST_SIDECAR_ENV) python3 scripts/preflight.py private-hermes-curator-test --skip-ports
+	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) NETWORK_PREFIX=$(TEST_NETWORK_PREFIX) python3 -u tests/library_curator_smoke.py
 
 # Forbidden-path test of a running stack on Podman (make up first).
 podman-paths-test:

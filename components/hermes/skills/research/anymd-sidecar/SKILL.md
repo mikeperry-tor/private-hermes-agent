@@ -47,3 +47,6 @@ the SSH executor:
    the executor path.
 3. Reserve `anymd` for reading and searching documents already present under
    `/data/pdfs` and small public URLs that complete within 30 seconds.
+4. If the `library-curator` MCP server is also attached, use
+   `curated_fetch_url` or stage the file in `/mnt/library-drop` and call
+   `curated_promote`, then pass the returned `/data/pdfs/...` path to `anymd`.
