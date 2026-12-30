@@ -7,9 +7,23 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
 
 ## Maintain current documentation
 
-- Maintained guides, component READMEs, and examples describe current behavior,
-  support boundaries, and durable limits. Update the owning section in place
-  and remove superseded claims.
+- **Human-facing vs. reference guides:** These writing-style rules apply to
+  all maintained documentation (both internal reference guides and human-facing
+  guides). [README.md](../README.md) is the primary human-facing guide and
+  carries an additional audience boundary: it must stay readable without
+  implementation context. Keep it task-oriented, short-paragraphed, and free of
+  misplaced reference detail, unexplained jargon, internal helper symbols,
+  agent-directed execution workflows, and test or probe narratives (operator
+  `make` targets and user-facing CLI commands remain appropriate where readers
+  run them). Explain the stack, its components, the problems they solve, setup,
+  everyday operation, and practical limits; put implementation details,
+  development procedures, and qualification evidence under `docs/` and link to
+  them.
+- **Single ownership and in-place updates:** Maintained guides, component
+  READMEs, and examples describe current behavior, support boundaries, and
+  durable limits. Consult [AGENTS.md](../AGENTS.md#guides-and-references) to
+  locate the owning document, update the owning section in place, and remove
+  superseded claims.
   - Place each rule, caveat, and detail once in its owning section, integrated
     into the surrounding structure, and link from elsewhere (a brief safety
     reminder linking to the owning section is fine at the point of action).
@@ -20,35 +34,54 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
     operator setup sections. When a setting, default, policy, or contract
     changes, search across all maintained docs to remove every stale copy in
     the same change.
-- Keep [README.md](../README.md) user-facing only: explain the stack, its
-  components, the problems they solve, setup, everyday operation, and practical
-  limits. Put implementation details, development procedures, and qualification
-  evidence under `docs/` and link to them.
-- Keep development journals, changelogs, dated probe narratives, review logs,
-  "initially", "later", and "retested" histories, and retired plan phase or
-  checkpoint codes out of permanent docs (and do not relocate them into archive
-  or handoff files). Summarize testing contracts, boundaries, and entrypoints
-  rather than narrating individual tests' internal mocks, fixtures, or
-  assertion order; test internals churn frequently and obscure the stable
-  contract being verified (test source files own their own mechanics). Execution
-  chronology belongs in active plans; Git history preserves completed work.
-  Keep active and deferred work and next actions clear; completed plans
-  retained at the user's request stay marked as references.
+  - **No aspirational rule drift:** When adding or tightening repository rules,
+    include the code, test, and documentation updates needed for compliance
+    before landing (or track a genuinely scoped deferral in an active or
+    deferred plan per [Keep guides current, not backlogs](#maintain-current-documentation))
+    so documented rules remain trustworthy contracts rather than accumulating
+    unenforced expectations. Never mask known defects behind workarounds
+    instead of fixing or explicitly tracking them.
+- **State intent for rule restrictions and exceptions:** Every owning rule
+  document must state the intent of each restriction, prohibition, or exception
+  inline (what risk, invariant, or operational constraint it addresses) so
+  contributors and reviewers apply the rule faithfully instead of mechanically
+  over- or under-enforcing it. Compact summary bullets in
+  [AGENTS.md](../AGENTS.md) may state concise inline intent or link directly to
+  the owning section so `AGENTS.md` stays within its 24,000-character
+  strict-ASCII prompt budget enforced by
+  [test_agents_md.py](../tests/test_agents_md.py).
+- **No journals, archives, or test-internal narration:** Keep development
+  journals, changelogs, dated probe narratives, review logs, "initially",
+  "later", and "retested" histories, and retired plan phase or checkpoint codes
+  out of permanent docs (and do not relocate them into archive or handoff
+  files). Summarize testing contracts, boundaries, and entrypoints rather than
+  narrating individual tests' internal mocks, fixtures, or assertion order;
+  test internals churn frequently and obscure the stable contract being
+  verified (test source files own their own mechanics). Execution chronology
+  belongs in active plans; Git history preserves completed work. Keep active
+  and deferred work and next actions clear; completed plans retained at the
+  user's request stay marked as references.
+- **Keep guides current, not backlogs:** Track accepted unfinished findings in
+  an active or deferred plan with a concrete next action and acceptance
+  criteria. Maintained guides state current behavior and limitations, linking
+  to a plan only when work is genuinely scheduled. Document why a rejected
+  proposal was declined instead of adding perpetual revisit notes.
 - Preserve concise, attributable qualification status (version or source pin,
   platform, checks establishing the contract, missing coverage, and limits),
   and keep raw logs and reports in ignored private storage. Runtime sequencing,
   recovery procedures, version pins, upgrade steps, and submission provenance
   remain valid when they explain a current fact.
-- When revising documentation, preserve current procedures, recovery steps,
+- **Revising documentation:** Preserve current procedures, recovery steps,
   error conditions, security boundaries, and qualification limits while
   removing superseded or redundant detail.
-  - When condensing prose, do not merge distinct `make` targets, Docker vs.
-    rootless Podman behavior, or ingress and content modes into one generalized
-    claim that blurs their differences. Keep every documented command runnable,
-    including required flags or environment variables (such as
-    `CONTAINER_ENGINE=podman`).
-  - Verify factual claims against the implementation, Dockerfiles, Compose
-    files, and pinned `reference_repos/` revisions.
+  - When condensing prose, do not merge distinct `make` targets, flags, failure
+    behaviors, Docker vs. rootless Podman behavior, or ingress and content
+    modes into one generalized claim that blurs their differences. Keep every
+    documented command runnable, including required flags or environment
+    variables (such as `CONTAINER_ENGINE=podman`).
+  - Verify factual claims, dates, version or commit pins, and outbound local
+    links and heading anchors against the implementation, Dockerfiles, Compose
+    files, and pinned `reference_repos/` revisions, and run `git diff --check`.
   - Before renaming headings, changing exact diagnostic strings, or editing
     documented keys or code blocks, cross-check Markdown inbound links and any
     tests or scripts that assert on exact diagnostic strings or `.env` keys.
@@ -58,31 +91,45 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
 
 ## Writing style
 
-- Write directly in plain English for human readers, using one meaning per word
-  within a document or diagnostic, and be concrete at the reader's level of
-  detail. State the behavior, setting, command, or failure mode directly rather
-  than using vague shorthand, invented jargon, or bureaucratic pseudo-legal
-  framing (for example, "the affected operation", "captured policy eligibility",
-  "historical completion authority", "truthful current behavior", or "does not
-  certify the candidate"). Say what the code does ("rejects the request", "does
-  not fall back", "requires login"), reserving terms such as "authority",
-  "claim", and "proof" for concrete security, financial, or protocol
-  mechanisms. Use file paths, function names, and implementation details in
-  commit bodies, code comments, and maintainer docs where they clarify the
-  change, without turning prose into pseudocode.
+- Write directly in plain English for human readers, using consistent
+  terminology for the same concept within a document or diagnostic (do not
+  overload a domain term with conflicting meanings), and be concrete at the
+  reader's level of detail. State the behavior, setting, command, or failure
+  mode directly rather than using vague shorthand, invented jargon, or
+  bureaucratic pseudo-legal framing (for example, "the affected operation",
+  "captured policy eligibility", "historical completion authority", "truthful
+  current behavior", or "does not certify the candidate"). Say what the code
+  does ("rejects the request", "does not fall back", "requires login"),
+  reserving terms such as "authority", "claim", and "proof" for concrete
+  security, financial, or protocol mechanisms (plain-English phrases such as
+  "security claim", "factual claim", or "outdated claim" remain fine when
+  referring to a stated guarantee). Use file paths, function names, and
+  implementation details in commit bodies, code comments, and maintainer docs
+  where they clarify the change, without turning prose into pseudocode.
 - State what a feature does rather than piling up defensive negative
   disclaimers about what it does not do or does not prove. State a shared scope
   limit or qualification boundary once at the top of a document or section
   rather than repeating the same boilerplate caveat after every subsection or
   list item. Only add inline caveats that prevent a concrete misunderstanding
   or safety mistake.
-- Keep internal process terms (qualification runs, replay branches, cleanup
-  passes, or plan phases) out of user-facing docs, code comments, commit
-  messages, and upstream PR and issue drafts. Keep opaque audit or review
-  finding identifiers (for example, `F9`) out of permanent docs, user-facing
-  docs, code comments, commit messages, and upstream PR and issue drafts,
-  because they lose all meaning to operators and future maintainers once the
-  review thread or plan is gone.
+- Keep internal process chronology terms (such as review rounds, cleanup
+  passes, replay branches, or plan phases) out of all maintained documentation
+  (both internal and human-facing), code comments, commit messages, and
+  upstream PR and issue drafts, because process chronology loses meaning once a
+  change lands and obscures current contracts (carve-outs: `docs/workflows/`,
+  active `docs/plans/`, plan-lifecycle commits, workflow or planning pointers
+  in `AGENTS.md` and `docs/writing-style.md`, and `docs/update-workflow.md` for
+  replay branches). Keep internal testing-status labels (such as `qualified`,
+  `unqualified`, `live-verified`, or internal qualification sweeps) out of
+  [README.md](../README.md), general operator setup sections, user-visible UI
+  and CLI text, code comments, commit messages, and upstream PR and issue
+  drafts, because they describe internal test campaigns rather than runtime
+  behavior (they remain valid in [docs/development.md](development.md) and
+  reference qualification sections that state qualification boundaries). Keep
+  opaque audit or review finding identifiers (for example, `F9`) out of all
+  permanent docs, user-facing docs, code comments, commit messages, and
+  upstream PR and issue drafts, because they lose all meaning to operators and
+  future maintainers once the review thread or plan is gone.
 - Omit filler qualifiers (`"ordinary"`, `"applicable"`, `"disposable"`,
   `"harmless"`, `"affected"`, `"actual"`, `"deliberate"`, `"relevant"`,
   `"truthful"`, `"honest"`, `"usable"`, `"real"`) that add ambiguity without
@@ -136,7 +183,16 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
     substantial bugs or limitations, use two body paragraphs: the prior problem
     in past tense, then the fix in present tense; optional for routine doc or
     plan updates). Never describe both the old broken state and the new state
-    in present tense.
+    in present tense. Active plans follow
+    [planning workflow tense rules](workflows/planning.md#create-and-commit-the-active-plan)
+    (present tense for baseline facts, future tense for planned work).
+  - Keep artifact responsibilities separate so each artifact stays scannable
+    for its audience without duplicating transient review output into permanent
+    contracts: commit messages explain the problem, rationale, user-visible
+    effect, and verification; code and comments explain mechanics; owning
+    guides hold durable contracts; and review history and raw check output stay
+    in reviews and validation output rather than commit bodies or permanent
+    guides.
 
 ## Metaphors and imprecise words
 
@@ -161,9 +217,14 @@ Replace a metaphor or vague word when any of these holds:
 4. **The word is borrowed jargon when a common word means the same thing:** A
    `gloss` is a definition. A `corpus` is a set of files.
 
-An approved term can still be wrong in context. Use it only where its
-definition holds, and check [Approved terms](#approved-terms) before replacing
-a word.
+Standard software, Python, networking, container, and cryptography terms
+(`timeout`, `truncated`, `backoff`, `parse`, `response`, `omit`, `deadlock`,
+`idempotent`, and similar established vocabulary) are always welcome and do not
+need glossary approval; never replace an exact technical term with a vaguer
+everyday word (such as replacing `truncated` with `cut` or `timeout` with
+`time limit`). Even a defined term can still be wrong in context: use it only
+where its definition holds, and check [Defined terms](#defined-terms) for house
+definitions and preferred distinctions before replacing a word.
 
 ## Target writing style examples
 
@@ -183,10 +244,12 @@ a word.
   Prefer: "During normal operation, each wallet group schedules refills
   independently, while bootstrap funds its initial wallet immediately."
 
-## Approved terms
+## Defined terms
 
-Use these terms with their defined meanings so security, isolation, and
-operational claims stay unambiguous:
+This glossary records project-specific terms and commonly confused security or
+systems distinctions so security, isolation, and operational claims stay
+unambiguous. It is a house glossary, not a closed vocabulary list; standard
+engineering terms outside this list remain valid without adding them here.
 
 ### Project and stack
 
@@ -243,9 +306,8 @@ operational claims stay unambiguous:
 
 ### Adding a term
 
-Show that the term is an established name under
-[Metaphors and imprecise words](#metaphors-and-imprecise-words): it has a
-definition shared outside this project (or names a core Private Hermes
-component), a reader can look it up, and no plain word carries the same
-meaning. Add it to this section in the same change that first uses it, so the
-reviewer decides both together.
+Add a term to this glossary only when it names a core Private Hermes concept or
+resolves a recurring ambiguity or synonym choice across guides (such as
+`trust root` instead of `trust anchor`, or `defense in depth` vs.
+`double enforcement`). Do not add common software or protocol vocabulary whose
+standard meaning is already clear.

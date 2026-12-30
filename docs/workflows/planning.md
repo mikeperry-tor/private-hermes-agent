@@ -27,11 +27,15 @@ A complete plan states:
 
 - **Intent and scope:** User goals, plan status, starting baseline SHA, current
   behavior, intended behavior, and named deferrals. Keep observed facts
-  separate from proposals and open assumptions.
+  separate from proposals and open assumptions. Write baseline facts in present
+  tense, planned work in future tense, and avoid commit-relative wording (such
+  as "the previous commit" or "earlier on this branch") so plan text stays
+  readable across rebases and squashes.
 - **Preserved boundaries:** Accepted trust boundaries and operator workflows to
-  keep intact. For integrated components, cite the pinned image or source
-  commit and verify its contract rather than assuming a reference checkout
-  matches.
+  keep intact. Pair any behavior removal with its replacement or recovery path
+  so existing deployments remain upgradeable. For integrated components, cite
+  the pinned image or source commit and verify its contract rather than
+  assuming a reference checkout matches.
 - **Simplest design:** Justify any new service, state transition, persistent
   record, configuration option, or abstraction against a concrete requirement
   to avoid carrying unused complexity and upgrade-compatibility burden. Do not
@@ -74,10 +78,17 @@ compatibility frameworks.
 
 Run an independent design review before substantive implementation per
 [review.md](review.md#scope-isolation-and-briefs). Resolve material findings
-before building on those decisions; when findings cause substantive plan
-changes, commit the revised plan and run a fresh design review on the revision
-before starting implementation (subject to the
+before building on those decisions; when revisions change phase architecture,
+trust-boundary ownership, or security, isolation, or upgrade invariants, commit
+the revised plan and run a fresh design review on the revision before starting
+implementation (subject to the
 [3-review-round escalation limit](review.md#convergence-limits-and-combined-diff-exceptions)).
+Localized factual or compatibility corrections to an already-reviewed plan
+(such as pinned image or upstream Hermes commits, existing bind or volume
+preservation, exact `.env` keys, Compose service names, concrete test filters,
+or tighter test bounds) do not require another pre-implementation design-review
+cycle because they do not alter phase architecture, trust boundaries, or
+invariants; commit the update and verify it during phase implementation review.
 
 ## Agent handoff and progress updates
 
@@ -211,7 +222,9 @@ orchestration or recovery framework.
    - Security changes require both allowed-path and forbidden-path tests, plus
      dependency-failure and restart behavior.
    - Keep test fixtures isolated from operator state and secrets, serialize
-     tests that share fixed networks or runtime state, and avoid arbitrary
+     tests that share fixed networks or runtime state, verify that filtered
+     test runs (`python3 -m unittest -k`, `pytest -k`, or `vitest`) execute
+     nonzero tests (`unittest` exits 0 on `Ran 0 tests`), and avoid arbitrary
      resource limits or work deadlines.
    - Commit each phase with its tests and owning guide updates, then run an
      independent per-commit review on the exact phase SHA.
@@ -249,10 +262,14 @@ applies:
 
 1. Have a fresh independent reviewer inspect the **net combined diff from the
    starting baseline (`git diff <base>..HEAD`) as a single unit**, along with
-   the summary of prior findings across phases, verifying the plan's acceptance
-   criteria, unchanged boundaries, prior findings for pattern sweeping across
-   the branch, and maintained guides for factual accuracy, consistency with
-   dependent plans, and [writing style](../writing-style.md) compliance.
+   the summary of prior findings across phases and the **independent bugfix
+   consolidation pass** over all standalone `fix` commits in
+   `git log <base>..HEAD` (see
+   [integration boundaries and simplification](review.md#integration-boundaries-and-simplification)),
+   verifying the plan's acceptance criteria, unchanged boundaries, recurring
+   causes across the branch, and maintained guides for factual accuracy,
+   consistency with dependent plans, and
+   [writing style](../writing-style.md) compliance.
 2. Evaluate findings and documentation issues against authorized scope and
    preserved security invariants.
 3. Resolve material defects (and at most one optional late-stage

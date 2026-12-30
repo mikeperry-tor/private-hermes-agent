@@ -16,19 +16,19 @@ review, workflow, and writing-style rules serve those invariants.
 Read the maintained guide for the area you are changing before editing; detailed
 contracts and defaults live there rather than in copies here.
 
-| Change area | Read first |
-| --- | --- |
-| User overview, setup, and operator commands | [README.md](README.md) |
-| Network isolation, GRE, Tor, Teep, and executor topology | [architecture and isolation](docs/architecture.md) |
-| `.env` settings, offline setup, local inference, and backups | [configuration and backups](docs/configuration.md) |
-| Local webapp, Funnel, onion ingress, content policy, and terminals | [webapp](docs/webapp.md) |
-| Paid research MCP endpoints, wallet preparation, and funding policy | [x402_treazury](docs/x402_treazury.md) |
-| Derived Hermes image, patches, plugins, and privacy defaults | [updates, plugins, and privacy](docs/updates-and-plugins.md) |
-| Upgrading to a new official Hermes release | [Hermes update workflow](docs/update-workflow.md) |
-| Test commands, engine parity, and qualification status | [development and qualification](docs/development.md) |
-| Independent subagent review, fixups, and integration boundaries | [review workflow](docs/workflows/review.md) |
-| Creating, executing, revising, or completing a staged plan | [planning workflow](docs/workflows/planning.md) |
-| Documentation maintenance, prose rules, and approved terms | [writing style](docs/writing-style.md) |
+| Change area | Read first | Main files |
+| --- | --- | --- |
+| User overview, setup, and operator commands | [README.md](README.md) | `Makefile`, `scripts/stack.py`, `scripts/init-config.py` |
+| Network isolation, GRE, Tor, Teep, and executor topology | [architecture and isolation](docs/architecture.md) | `compose*.yaml`, `components/network/`, `components/executor/`, `components/teep/`, `sidecars/` |
+| `.env` settings, offline setup, local inference, and backups | [configuration and backups](docs/configuration.md) | `.env.example`, `scripts/deployment.py`, `scripts/backup.py`, `components/provisioning/` |
+| Local webapp, Funnel, onion ingress, content policy, and terminals | [webapp](docs/webapp.md) | `components/webapp/`, `components/tailscale/`, `components/hermes/` |
+| Paid research MCP endpoints, wallet preparation, and funding policy | [x402_treazury](docs/x402_treazury.md) | `components/x402_treazury/`, `scripts/x402_treazury.py` |
+| Derived Hermes image, patches, plugins, and privacy defaults | [updates, plugins, and privacy](docs/updates-and-plugins.md) | `components/hermes/`, `components/updates/`, `scripts/plugins.py`, `scripts/skills.py` |
+| Upgrading to a new official Hermes release | [Hermes update workflow](docs/update-workflow.md) | `components/hermes/Dockerfile`, `components/hermes/patches/`, `tests/hermes_build.py` |
+| Test commands, engine parity, and qualification status | [development and qualification](docs/development.md) | `Makefile`, `tests/` |
+| Independent subagent review, fixups, and integration boundaries | [review workflow](docs/workflows/review.md) | `docs/workflows/review.md` |
+| Creating, executing, revising, or completing a staged plan | [planning workflow](docs/workflows/planning.md) | `docs/plans/` |
+| Documentation maintenance, prose rules, and defined terms | [writing style](docs/writing-style.md) | `tests/test_agents_md.py` |
 
 - Read plans under `docs/plans/` that touch the area you are changing and
   inspect the implementation before changing a shared interface. Plans describe
@@ -179,16 +179,24 @@ invariants across all changes:
   recovery or compatibility frameworks, configuration engines, speculative state
   machines, or provenance systems. Use Compose directly where suitable, small
   focused helpers where Compose falls short, and documented engine overlays only
-  for demonstrated Docker vs. rootless Podman differences.
+  for Docker vs. rootless Podman differences. Prefer dependency injection over
+  mutable globals, route each shared trust boundary through one owner with
+  parameterized caller policy, and preserve equivalent security and locking
+  contracts across Linux and macOS (never silent OS no-ops).
 - Fail visibly with useful reasons and no secret values. Do not mask failures
   with broad exception handling, silent fallback, or unconditional success.
   Reject malformed, ambiguous, or unrecognized entries in active security,
-  network, and policy inputs so bad settings cannot silently weaken isolation.
+  network, and policy inputs. Follow
+  [diagnostic messages and sensitive data](docs/development.md#diagnostic-messages)
+  across logs, wrapped errors, HTTP error bodies, headers, URLs, caches, and
+  previews: redact rejected `.env` values at the parse boundary, respect the
+  public-metadata scope, and fix logging violations in touched code.
 - Do not introduce arbitrary container resource limits, storage quotas, or work
   deadlines, because they break valid container workloads, state growth, and
   slow work over Tor. Base safeguards on component requirements and observed
   failure modes, allow for Tor latency, and distinguish slow progress from
-  failure.
+  failure. Enforce explicitly justified read or body bounds fail-closed
+  (`max + 1` bytes, rejecting oversize input rather than silently truncating).
 - Keep timeout contracts distinct: connection establishment, response
   inactivity, polling and reporting cadences, signed expiry, and test deadlines
   protect different boundaries. Progress must not extend financial authority,
@@ -274,10 +282,13 @@ review without waiting for a separate delegation request.
 - Qualify runtime behavior on both Docker and rootless Podman using shared
   fixtures. Reuse unchanged evidence across unrelated work, and repeat or
   broaden checks only for new changes, failures, or unresolved concerns.
-- Reuse the repository's focused checks and isolated test projects. Serialize
-  tests sharing fixed networks or runtime state. Keep live financial secrets out
-  of fixtures, qualify filesystem and locking behavior on the target platform,
-  and avoid prose snapshots or tests that merely mirror implementation details.
+- Reuse focused checks and isolated test projects, serialize shared-network
+  suites, keep live financial secrets out of fixtures, and follow
+  [security-boundary test rules](docs/development.md#security-boundary-test-rules)
+  (tests verify contracts rather than weakening them; assert absent forbidden
+  side effects, nonzero filtered runs, concurrent interleavings, and slow
+  progress vs. stalls; isolate test state; preserve regression suites; use
+  verified TLS fixtures; and avoid unreviewed exemptions or prose assertions).
 - Put behavioral and regression tests for upstream-candidate Hermes patches in
   upstream `pytest` or `vitest` suites (on the owning wave branch or inside a
   standalone `00NN-*.patch`), and keep Private Hermes `tests/` focused on
@@ -294,8 +305,10 @@ review without waiting for a separate delegation request.
   authorize pushing, merging, publishing, rewriting pre-baseline, shared,
   pushed, or open-PR history, live Funnel enrollment, payments, funded wallet
   operations, or destructive changes to private state. Perform these only when
-  task authorization is provided; a plan or review recommendation alone grants
-  none of these actions.
+  task authorization is provided; a plan, review recommendation, or subagent
+  delegation never grants extra access, spending, or publication authority.
+  Existing task authorization remains valid; do not repeatedly ask for approval
+  on already authorized work.
 - Never shell-source private environment files (`.env` is data, not shell code,
   and sourcing executes expansions or mangles special characters) or print
   private values unnecessarily.
@@ -308,32 +321,36 @@ review without waiting for a separate delegation request.
   leave unexpected local edits untouched (ask if they collide), and keep
   reference checkouts, secrets, wallet data, runtime state, and private
   evidence out of commits.
-- **Commits and handoff:** Commit coherent work locally (standing authorization
-  for local commits; keep Git history bisectable by never committing failing
-  intermediate work as a completed phase or adding code that preserves known
-  wrong behavior, and never squash `stack-patches/<release>/combined`). Use
+- **Commits and handoff:** Commit coherent work locally (standing authorization;
+  keep history bisectable by isolating standalone bug fixes, never committing
+  failing intermediate work or hiding known wrong behavior, and never squashing
+  `stack-patches/<release>/combined`). Use
   [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
-  subjects (for example, `fix(ssh): preserve workspace sync`), wrap prose to
-  80 columns (except long URLs, paths, or hashes), and explain the problem,
-  rationale, user-visible effect, and how to verify it (code explains how; the
-  owning guide holds the contract; review history and check output stay in the
-  review and the check). Follow
-  [docs/workflows/review.md](docs/workflows/review.md) for `--fixup` tracking,
-  standalone fix commits, and local-branch boundary squashing;
-  [docs/writing-style.md](docs/writing-style.md) for past-tense problem and
-  present-tense fix paragraphs; and
+  subjects (`fix(ssh): preserve workspace sync`), wrap prose to 80 columns
+  (except long URLs, paths, or hashes), and state the problem, rationale,
+  effect, and verification per [writing style](docs/writing-style.md#writing-style).
+  End agent-assisted commits with `Ruleset: AGENTS.md` and
+  `Co-Authored-By: [Harness] [Model] <[email]>` using the short harness name
+  without vendor prefix, exposed model or family without guessing versions, and
+  harness email (`<antigravity@google.com>`, `<noreply@openai.com>`, or
+  `<noreply@anthropic.com>` for Antigravity, Codex, or Claude Code), with no
+  comma, reasoning field, or trailing text after `>` (keep one `Ruleset:` and
+  append both `Co-Authored-By:` trailers when squashing cross-agent fixups).
+  Follow [review.md](docs/workflows/review.md) for `--fixup` tracking and
+  squashing, and
   [report state at handoff](docs/workflows/planning.md#report-state-at-handoff)
-  for handoff summaries.
+  for handoffs.
 
 ## Documentation and writing style
 
 Follow [docs/writing-style.md](docs/writing-style.md) for maintained docs,
-plans, commits, PR and issue drafts, code comments, user-visible messages, and
-handoff notes. Update each owning guide in place rather than duplicating rules
-across docs, keep [README.md](README.md) user-facing only, preserve distinct
-`make` targets and Docker vs. Podman behavior, and keep the name
-`x402_treazury`. Cross-check inbound links and diagnostic-string or `.env`-key
-test assertions before editing them, verify security and architecture docs
-against code, Dockerfiles, Compose files, and pinned `reference_repos/`
-revisions before checking style, and use plain, exact ASCII English with
-approved terms.
+plans, commits, PR and issue drafts, comments, user-visible messages, and
+handoffs. Keep `AGENTS.md` strict ASCII within 24,000 characters
+(`tests/test_agents_md.py`), state rule intent inline in owning guides, and
+bring code, tests, and docs into compliance when changing rules (no
+aspirational rule drift). Update owning guides in place, keep
+[README.md](README.md) user-facing only, preserve distinct `make` targets and
+Docker vs. Podman behavior, and keep `x402_treazury`. Cross-check inbound links
+and exact `.env`-key or diagnostic assertions before editing, verify technical
+claims against code, Dockerfiles, Compose files, and pinned `reference_repos/`
+revisions before checking style, and use plain ASCII English with defined terms.

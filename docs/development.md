@@ -202,6 +202,46 @@ project. Inspect any retained project before removing its resources.
   600 seconds for live Tor checks. Service restarts and gateway readiness
   checks run between steps. See [webapp verification and qualification](webapp.md#verification-and-qualification).
 
+### Security-boundary test rules
+
+Treat production bypasses and test helpers as part of the security boundary so
+test shortcuts cannot mask regressions or weaken runtime isolation:
+
+- **Tests verify contracts, not vice versa:** Never loosen security or
+  isolation contracts, weaken fixtures or sandboxes, change version pins, or
+  trim contract documentation just to make checks pass.
+- **Assert absent forbidden side effects:** Fail-closed, preflight, retry, and
+  isolation tests must assert that forbidden side effects stay absent (such as
+  no direct egress packets, no containers or networks created on failed
+  preflight, and no credential or wallet mutation on failed setup), not just
+  that an error was returned.
+- **Exercise production enforcement and verified TLS:** Production code must
+  not add test-only bypass switches that weaken authentication, isolation,
+  egress enforcement, or TLS verification. Positive-path integration tests must
+  exercise production checks rather than weakened policy overrides (preserving
+  isolated test fixtures such as offline `DisableNetwork=1` Tor), and TLS
+  client or verification tests must use verified test CAs rather than skipping
+  certificate verification.
+- **Isolate test state and preserve regression suites:** Prefer explicit
+  dependency injection or isolated subprocesses over mutating process-global
+  state; when a serial `unittest` case must override process environment,
+  working directory, or umask for an API that reads it directly, scope the
+  override cleanly (`unittest.mock.patch` or `try`/`finally`) so later tests
+  never inherit leaked state, and never mutate shared operator files or global
+  host state. Keep prior regression suites intact during refactors instead of
+  deleting or duplicating them, and never add unreviewed security-lint or
+  boundary-audit exemptions.
+- **Cover interleavings, progress, and nonzero filtered runs:** Include
+  concurrent interleaving coverage when changing shared-state, lock, or failure
+  policy, and test slow progress vs. stalls when changing timeout behavior so
+  slow Tor work continues while hung connections fail. Confirm that filtered
+  test commands (`python3 -m unittest -k`, `pytest -k`, or `vitest`) execute
+  nonzero tests (`unittest` exits 0 on `Ran 0 tests`).
+- **Assert contracts, not prose:** Assert behavior, status codes, redaction,
+  and structured flags rather than exact prose wording in docs, logs, or
+  comments (retaining exact-string checks only where an explicit upstream
+  interface requires them, as in `tests/endpoint_readiness_smoke.py`).
+
 ### Project mount tests
 
 The two-way sharing fixture covers both executor images on ARM64 macOS with
@@ -575,8 +615,14 @@ CONTAINER_ENGINE=podman COMPUTER_USE_ENABLED=true WEBAPP_BROWSER_PYTHON=/path/to
 
 Error and status messages should name the operation or capability, its impact,
 the cause or uncertainty, and a concrete next step in plain language without
-forcing readers to decode internal stage names. Never include secrets, raw
-protocol dumps, or credential-bearing upstream text.
+forcing readers to decode internal stage names. Never expose or persist
+credentials, private keys, private payloads, raw protocol dumps, or unredacted
+sensitive upstream text across any leak surface: logs, wrapped or formatted
+external errors, HTTP error bodies, headers, URLs or query strings, caches,
+previews, or unencrypted state. Redact rejected root or sidecar `.env` and
+config values at the parse boundary (name the key or line number and expected
+format without echoing the rejected value), and fix logging-policy violations
+encountered in touched code.
 
 Choose log severity at the layer that knows the final outcome after retries:
 
@@ -590,6 +636,48 @@ An intermediate retryable failure is not a terminal error, and elapsed time or
 repetition alone does not raise severity. Scope errors to the failing capability
 rather than declaring whole-stack failure, and when a financial outcome is
 uncertain, state that clearly instead of implying a payment is safe to repeat.
+
+### Threat model, sensitive classes, and scope
+
+These rules protect normal stack setup, operation, backup and restore, WebApp
+serving, and expected error handling from accidental credential, key, or
+private-payload disclosure. They do not attempt to defeat an adversarial
+operator or client that deliberately places secrets into public metadata fields
+(such as service names, image tags, or public catalog keys) or a malicious
+upstream that embeds private data inside public version metadata.
+
+Treat three classes of runtime data as sensitive across every leak surface:
+
+- **Credentials and cryptographic keys:** WebApp passwords, session signing
+  keys, and credential files; Teep local API keys and upstream provider API
+  keys; SSH host and client private keys; Tor onion private keys;
+  `x402_treazury` wallet keys, seeds, and bearer tokens; sidecar `.env`
+  secrets; and rejected root or sidecar `.env` and config values.
+- **Private user and session payloads:** Hermes chat and agent transcripts,
+  WebApp terminal output, mounted project file contents, and private image URLs
+  or fetched payloads.
+- **Untrusted upstream error prose:** Non-200 HTTP error bodies and untrusted
+  redirect `Location` headers from external origins (for example, in the
+  authenticated image proxy), which can echo tokens or inject control
+  characters into diagnostics.
+
+Scope and bounded-read invariants:
+
+- **Unauthenticated public metadata paths:** Endpoints, manifests, and
+  diagnostics carrying neither credentials nor private user payloads (such as
+  anonymous registry or GitHub version checks in `components/updates/check.py`,
+  pinned image digests, Compose service and network names, and public catalog
+  metadata) sit outside credential-redaction scope so operational logs remain
+  useful; they still require clean diagnostic formatting and any justified read
+  bounds.
+- **Fail-closed enforcement of justified read bounds:** Never introduce
+  arbitrary size limits or quotas; where a read or body bound is explicitly
+  justified and configured (such as the native 25 MiB limit in
+  `components/hermes/public_images.py`), enforce it fail-closed by reading
+  `max + 1` bytes and rejecting oversize input with a visible error rather than
+  silently truncating with a bare `read(max)` (except documented opt-in
+  truncation limits such as bounded terminal scrollback). Visibility alone
+  never justifies adding an arbitrary limit.
 
 ### `x402_treazury` endpoint readiness observer
 
