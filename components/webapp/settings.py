@@ -50,7 +50,11 @@ class Settings:
         funnel = boolean(values['funnel_enabled'], 'TAILSCALE_FUNNEL_ENABLED')
         onion = boolean(values['onion_enabled'], 'TOR_ONION_ENABLED')
         bind = values['webapp_bind']
-        if not ipaddress.IPv4Address(bind).is_loopback:
+        try:
+            bind_address = ipaddress.IPv4Address(bind)
+        except ValueError:
+            raise ValueError('WEBAPP_BIND must be an IPv4 loopback address') from None
+        if not bind_address.is_loopback:
             raise ValueError('WEBAPP_BIND must be an IPv4 loopback address')
         local_port = port(values['webapp_port'], 'WEBAPP_PORT')
         if onion and local_port == 8080:

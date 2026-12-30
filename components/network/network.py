@@ -88,7 +88,10 @@ def mcp_entries(addresses=None):
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) != {'ip', 'port'}:
             raise ValueError('Each MCP grant must contain only ip and port')
-        address = ipaddress.IPv4Address(entry['ip'])
+        try:
+            address = ipaddress.IPv4Address(entry['ip'])
+        except ValueError:
+            raise ValueError('MCP grants must target service addresses on mcp-access') from None
         port = entry['port']
         if address not in subnet or int(address) & 255 in (0, 1, 2, 255):
             raise ValueError('MCP grants must target service addresses on mcp-access')

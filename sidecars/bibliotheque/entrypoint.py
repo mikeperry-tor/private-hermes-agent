@@ -24,11 +24,11 @@ def parse_interval_minutes(raw: str | None) -> int:
         value = int(text)
     except ValueError:
         raise ValueError(
-            f'BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES must be a non-negative integer (got {raw!r}).'
+            'BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES must be a non-negative integer.'
         ) from None
     if value < 0:
         raise ValueError(
-            f'BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES must be >= 0 (got {value}).'
+            'BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES must be >= 0.'
         )
     return value
 
@@ -42,7 +42,7 @@ def parse_bool_env(name: str, default: bool) -> bool:
         return True
     if val in ('0', 'false', 'no', 'off'):
         return False
-    raise ValueError(f'{name} must be true or false (got {raw!r}).')
+    raise ValueError(f'{name} must be true or false.')
 
 
 def main(argv: list[str] | None = None) -> int:

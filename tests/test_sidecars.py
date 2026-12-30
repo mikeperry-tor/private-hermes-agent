@@ -99,8 +99,13 @@ class SidecarOverlayTests(unittest.TestCase):
         for bad in ('custom', 'custom/', 'custom/../x', '../gitlab', 'GitLab', 'anymd,,signal'):
             with self.assertRaises(ValueError, msg=f'expected failure for {bad!r}'):
                 sidecars_mod.parse_enabled_sidecars(bad)
-        with self.assertRaises(ValueError):
-            sidecars_mod.validate_spec('anymd\n')
+        for secret in ('SecretTokenValue', 'custom/secret-token-value!'):
+            with self.assertRaises(ValueError) as ctx:
+                sidecars_mod.parse_enabled_sidecars(secret)
+            self.assertNotIn(secret, str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx:
+            sidecars_mod.validate_spec('secret-token-value\n')
+        self.assertNotIn('secret-token-value', str(ctx.exception))
 
     def test_discover_and_merged_model_reject_collisions_flags_volumes_images_and_caps(self):
         core = sidecars_mod.core_model_info({
@@ -492,9 +497,14 @@ class SidecarOverlayTests(unittest.TestCase):
         self.assertEqual(ep.parse_interval_minutes(''), 0)
         self.assertEqual(ep.parse_interval_minutes('0'), 0)
         self.assertEqual(ep.parse_interval_minutes('60'), 60)
-        for bad in ('-1', 'abc', '1.5'):
-            with self.assertRaises(ValueError):
+        for bad in ('-1', 'abc', '1.5', 'secret-interval-token'):
+            with self.assertRaises(ValueError) as ctx:
                 ep.parse_interval_minutes(bad)
+            self.assertNotIn(bad, str(ctx.exception))
+        with mock.patch.dict(os.environ, {'BIBLIOTHEQUE_REINDEX_ON_START': 'secret-bool-token'}):
+            with self.assertRaises(ValueError) as ctx:
+                ep.parse_bool_env('BIBLIOTHEQUE_REINDEX_ON_START', True)
+            self.assertNotIn('secret-bool-token', str(ctx.exception))
 
         with mock.patch.dict(os.environ, {'BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES': '0'}), \
              mock.patch.object(os, 'execv') as m_execv:

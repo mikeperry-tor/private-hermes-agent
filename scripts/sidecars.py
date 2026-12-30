@@ -75,13 +75,13 @@ def validate_spec(spec: str) -> tuple[bool, str]:
         parts = spec.split('/')
         if len(parts) != 2 or parts[0] != 'custom' or not NAME_RE.match(parts[1]):
             raise ValueError(
-                f'Invalid sidecar name {spec!r}; use <name> for built-in sidecars '
+                'Invalid sidecar name; use <name> for built-in sidecars '
                 'or custom/<name> for custom sidecars (lowercase letters, digits, hyphens, underscores).'
             )
         return True, parts[1]
     if spec == 'custom' or not NAME_RE.match(spec):
         raise ValueError(
-            f'Invalid sidecar name {spec!r}; use <name> for built-in sidecars '
+            'Invalid sidecar name; use <name> for built-in sidecars '
             'or custom/<name> for custom sidecars (lowercase letters, digits, hyphens, underscores).'
         )
     return False, spec

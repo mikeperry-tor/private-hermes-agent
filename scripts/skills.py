@@ -27,7 +27,7 @@ def parse_yes(value):
         return True
     if raw in FALSY:
         return False
-    raise ValueError(f'YES must be 1, true, yes, 0, false, or no (got {value!r})')
+    raise ValueError('YES must be 1, true, yes, 0, false, or no')
 
 
 def _is_missing_image_error(stderr):

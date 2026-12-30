@@ -366,7 +366,7 @@ def ensure_networks(config):
                          if 'subnet' in entry)
         internal = bool(network.get('internal'))
         if options.get('isolate') != 'strict':
-            # Without strict isolation, netavark forwards from other networks (F9).
+            # Without strict isolation, netavark forwards from other networks.
             raise RuntimeError(f'Network {key} has no isolate: strict for Podman. Declare it in compose.podman.yaml.')
         found = subprocess.run([*engine_command(), 'network', 'inspect', name], cwd=ROOT, text=True, capture_output=True)
         if found.returncode == 0:

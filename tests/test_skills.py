@@ -34,8 +34,9 @@ class SkillsHostCliTests(unittest.TestCase):
             self.assertTrue(host_cli.parse_yes(truthy))
         for falsy in ('', '0', 'false', 'no', 'n', '  '):
             self.assertFalse(host_cli.parse_yes(falsy))
-        with self.assertRaisesRegex(ValueError, 'YES must be'):
-            host_cli.parse_yes('maybe')
+        with self.assertRaisesRegex(ValueError, 'YES must be') as ctx:
+            host_cli.parse_yes('secret-maybe-token')
+        self.assertNotIn('secret-maybe-token', str(ctx.exception))
 
     def test_diff_forwards_pull_never_and_equals_syntax_offline(self):
         completed = subprocess.CompletedProcess([], 0, stdout='', stderr='')

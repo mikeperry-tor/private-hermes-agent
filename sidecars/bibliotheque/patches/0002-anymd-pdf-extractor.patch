@@ -5,8 +5,8 @@ Subject: [PATCH 2/4] feat(pdf): add opt-in anymd PDF extractor in pdf_worker
 
 ---
  core/ingest.py                    | 116 +++++++++++++++-
- tests/test_anymd_pdf_extractor.py | 223 ++++++++++++++++++++++++++++++
- 2 files changed, 338 insertions(+), 1 deletion(-)
+ tests/test_anymd_pdf_extractor.py | 228 ++++++++++++++++++++++++++++++
+ 2 files changed, 343 insertions(+), 1 deletion(-)
  create mode 100644 tests/test_anymd_pdf_extractor.py
 
 diff --git a/core/ingest.py b/core/ingest.py
@@ -32,7 +32,7 @@ index f9e5297..84dc19c 100644
 +    if mode not in ("off", "tesseract"):
 +        raise ConverterError(
 +            "read_error",
-+            f"unsupported BIBLIOTHEQUE_OCR_MODE={mode!r}; expected 'off' or 'tesseract'",
++            "unsupported BIBLIOTHEQUE_OCR_MODE; expected 'off' or 'tesseract'",
 +        )
 +    return mode
 +
@@ -44,10 +44,10 @@ index f9e5297..84dc19c 100644
 +        return 120.0
 +    try:
 +        val = float(raw)
-+    except ValueError as ex:
-+        raise ConverterError("read_error", f"invalid BIBLIOTHEQUE_PDF_TIMEOUT={raw!r}") from ex
++    except ValueError:
++        raise ConverterError("read_error", "invalid BIBLIOTHEQUE_PDF_TIMEOUT") from None
 +    if not math.isfinite(val) or val <= 0:
-+        raise ConverterError("read_error", f"BIBLIOTHEQUE_PDF_TIMEOUT must be finite and > 0 (got {raw!r})")
++        raise ConverterError("read_error", "BIBLIOTHEQUE_PDF_TIMEOUT must be finite and > 0")
 +    return val
 +
 +
@@ -138,7 +138,7 @@ index f9e5297..84dc19c 100644
 +        if extractor not in ("", "pypdf"):
 +            raise ConverterError(
 +                "read_error",
-+                f"unsupported BIBLIOTHEQUE_PDF_EXTRACTOR={extractor!r}; expected 'pypdf' or 'anymd'",
++                "unsupported BIBLIOTHEQUE_PDF_EXTRACTOR; expected 'pypdf' or 'anymd'",
 +            )
          worker = os.path.join(os.path.dirname(__file__), "pdf_worker.py")
          try:
@@ -148,7 +148,7 @@ new file mode 100644
 index 0000000..c2536ad
 --- /dev/null
 +++ b/tests/test_anymd_pdf_extractor.py
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,228 @@
 +#!/usr/bin/env python3
 +"""Unit tests for the opt-in anymd PDF extractor in core.ingest."""
 +from __future__ import annotations
@@ -213,10 +213,11 @@ index 0000000..c2536ad
 +        self.assertNotIn("BIBLIOTHEQUE_HTTP_TOKEN", seen["env"])
 +
 +    def test_invalid_extractor_and_failure_classifications(self) -> None:
-+        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "unknown"}):
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "secret-extractor-token"}):
 +            with self.assertRaises(ingest.ConverterError) as ctx:
 +                ingest.doc_text(str(self.pdf))
 +            self.assertEqual(ctx.exception.code, "read_error")
++            self.assertNotIn("secret-extractor-token", str(ctx.exception))
 +
 +        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "anymd", "BIBLIOTHEQUE_OCR_MODE": "off"}):
 +            with mock.patch.object(os, "access", return_value=False):
@@ -288,18 +289,22 @@ index 0000000..c2536ad
 +
 +    def test_ocr_mode_dispatch_and_timeout_validation(self) -> None:
 +        for bad_env in (
-+            {"BIBLIOTHEQUE_OCR_MODE": "bogus"},
++            {"BIBLIOTHEQUE_OCR_MODE": "secret-ocr-token"},
 +            {"BIBLIOTHEQUE_OCR_MODE": "remote"},
 +            {"BIBLIOTHEQUE_PDF_TIMEOUT": "nan"},
 +            {"BIBLIOTHEQUE_PDF_TIMEOUT": "inf"},
 +            {"BIBLIOTHEQUE_PDF_TIMEOUT": "0"},
 +            {"BIBLIOTHEQUE_PDF_TIMEOUT": "-5"},
-+            {"BIBLIOTHEQUE_PDF_TIMEOUT": "abc"},
++            {"BIBLIOTHEQUE_PDF_TIMEOUT": "secret-timeout-token"},
 +        ):
 +            with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "anymd", **bad_env}):
 +                with self.assertRaises(ingest.ConverterError) as ctx:
 +                    ingest.doc_text(str(self.pdf))
 +                self.assertEqual(ctx.exception.code, "read_error")
++                for secret in bad_env.values():
++                    if secret not in ("0", "-5", "nan", "inf"):
++                        self.assertNotIn(secret, str(ctx.exception))
++                self.assertIsNone(ctx.exception.__cause__)
 +
 +        seen: dict = {}
 +

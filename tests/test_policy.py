@@ -46,9 +46,12 @@ class MCPPolicyTests(unittest.TestCase):
     def test_host_vm_router_and_reserved_addresses_are_rejected(self):
         for address in ('172.17.0.1', '192.168.65.254', '127.0.0.1', '169.254.169.254',
                         '10.203.80.3', '10.203.84.0', '10.203.84.1', '10.203.84.2',
-                        '10.203.84.255', '::1', 'example.com', '10.203.84.10/24'):
-            with self.subTest(address=address), self.assertRaises(ValueError):
+                        '10.203.84.255', '::1', 'example.com', '10.203.84.10/24', 'sk-secret-mcp-ip-token'):
+            with self.subTest(address=address), self.assertRaises(ValueError) as ctx:
                 self.grants([{'ip': address, 'port': 8000}])
+            if 'secret' in address:
+                self.assertNotIn(address, str(ctx.exception))
+                self.assertIsNone(ctx.exception.__cause__)
 
     def test_ambiguous_or_broad_grants_are_rejected(self):
         for value in ({}, ['10.203.84.10'], [{'ip': '10.203.84.10'}],

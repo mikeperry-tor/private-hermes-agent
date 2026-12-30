@@ -6,8 +6,8 @@ Subject: [PATCH 4/4] feat(store): add optional sqlite-vec scalar cosine
 
 ---
  core/store.py            | 45 +++++++++++++++++------
- tests/test_sqlite_vec.py | 79 ++++++++++++++++++++++++++++++++++++++++
- 2 files changed, 113 insertions(+), 11 deletions(-)
+ tests/test_sqlite_vec.py | 80 ++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 114 insertions(+), 11 deletions(-)
  create mode 100644 tests/test_sqlite_vec.py
 
 diff --git a/core/store.py b/core/store.py
@@ -21,7 +21,7 @@ index d63ff22..2c40439 100644
 +def _vector_backend() -> str:
 +    backend = os.environ.get("BIBLIOTHEQUE_VECTOR_BACKEND", "python").strip().lower() or "python"
 +    if backend not in ("python", "sqlite-vec"):
-+        raise ValueError(f"unsupported BIBLIOTHEQUE_VECTOR_BACKEND={backend!r} (expected 'python' or 'sqlite-vec')")
++        raise ValueError("unsupported BIBLIOTHEQUE_VECTOR_BACKEND (expected 'python' or 'sqlite-vec')")
 +    return backend
 +
 +
@@ -90,7 +90,7 @@ new file mode 100644
 index 0000000..93c9c6e
 --- /dev/null
 +++ b/tests/test_sqlite_vec.py
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,80 @@
 +#!/usr/bin/env python3
 +"""Unit tests for the optional sqlite-vec scalar cosine scoring backend."""
 +from __future__ import annotations
@@ -119,9 +119,10 @@ index 0000000..93c9c6e
 +class SqliteVecBackendTests(unittest.TestCase):
 +    def test_invalid_backend_rejected(self) -> None:
 +        with tempfile.TemporaryDirectory(prefix="bib-vec-bad-") as td:
-+            with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_VECTOR_BACKEND": "bogus"}):
-+                with self.assertRaisesRegex(ValueError, "unsupported BIBLIOTHEQUE_VECTOR_BACKEND"):
++            with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_VECTOR_BACKEND": "secret-backend-token"}):
++                with self.assertRaisesRegex(ValueError, "unsupported BIBLIOTHEQUE_VECTOR_BACKEND") as ctx:
 +                    store.connect(td)
++                self.assertNotIn("secret-backend-token", str(ctx.exception))
 +
 +    def test_sqlite_vec_matches_python_backend_with_kind_and_limit(self) -> None:
 +        try:

@@ -60,13 +60,17 @@ class WebappTests(unittest.TestCase):
 
     def test_invalid_or_inconsistent_settings_refuse_activation(self):
         for change in ({'terminal_environment': ''}, {'terminal_environment': 'invalid'}, {'external_content': ''}, {'external_content': 'invalid'}, {'funnel_enabled': '1'},
-                       {'webapp_bind': '0.0.0.0'}, {'webapp_port': '9120;evil'},
+                       {'webapp_bind': '0.0.0.0'}, {'webapp_bind': 'sk-secret-webapp-bind-token'}, {'webapp_port': '9120;evil'},
                        {'funnel_enabled': 'true'}, {'funnel_host': '*.example.ts.net'},
                        {'funnel_host': 'example.ts.net\nattack'}, {'funnel_port': '80'},
                        {'webapp_username': 'admin\nuser'},
                        {'funnel_enabled': 'true', 'funnel_host': 'node.example.ts.net', 'webapp_port': '8443'}):
-            with self.subTest(change=change), self.assertRaises(ValueError):
+            with self.subTest(change=change), self.assertRaises(ValueError) as ctx:
                 Settings.read(values(**change))
+            for raw in change.values():
+                if 'secret' in raw:
+                    self.assertNotIn(raw, str(ctx.exception))
+                    self.assertIsNone(ctx.exception.__cause__)
 
     def test_external_content_is_required_and_all_modes_parse(self):
         absent = values()

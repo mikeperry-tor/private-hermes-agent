@@ -138,7 +138,7 @@ for svc in executor hermes; do
   expect "$svc global IPv6 address" blocked "$r"
 done
 
-# A container of the same user on a network without isolation (F9): Podman's
+# A container of the same user on a network without isolation: Podman's
 # Docker-compatible API would give the stack isolate=true only, which does not
 # block this source; the stack's networks need isolate=strict.
 IMAGE=$(podman inspect "$(c teep)" --format '{{.ImageName}}')

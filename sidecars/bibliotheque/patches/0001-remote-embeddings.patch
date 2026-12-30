@@ -5,14 +5,14 @@ Subject: [PATCH] feat(engine): add optional OpenAI-compatible remote text
  embeddings
 
 ---
- core/engine.py               | 192 +++++++++++-
+ core/engine.py               | 203 +++++++++++-
  core/ingest.py               | 174 +++++++++--
  core/search.py               |  20 +-
  core/store.py                |  40 ++-
  core/tools.py                |  11 +-
  scripts/reindex.py           | 287 ++++++++++++++++--
- tests/test_remote_reindex.py | 571 +++++++++++++++++++++++++++++++++++
- 7 files changed, 1226 insertions(+), 69 deletions(-)
+ tests/test_remote_reindex.py | 587 +++++++++++++++++++++++++++++++++++
+ 7 files changed, 1253 insertions(+), 69 deletions(-)
  create mode 100644 tests/test_remote_reindex.py
 
 diff --git a/core/engine.py b/core/engine.py
@@ -46,7 +46,7 @@ index a8fe0b4..fccba7e 100644
  
  QUERY_PREFIX = "task: search result | query: "
  DOC_PREFIX = "title: none | text: "
-@@ -35,6 +37,133 @@ MODEL_FILES = {
+@@ -35,6 +37,144 @@ MODEL_FILES = {
  }
  
  
@@ -67,8 +67,19 @@ index a8fe0b4..fccba7e 100644
 +        raise EmbeddingProviderError("BIBLIOTHEQUE_EMBEDDING_API_KEY contains invalid control characters")
 +    q_prefix = os.environ.get("BIBLIOTHEQUE_QUERY_PREFIX", "")
 +    d_prefix = os.environ.get("BIBLIOTHEQUE_DOC_PREFIX", "")
-+    batch_size = max(1, int(os.environ.get("BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE", "32")))
-+    timeout = float(os.environ.get("BIBLIOTHEQUE_EMBEDDING_TIMEOUT", "60"))
++    import math
++    raw_batch = os.environ.get("BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE", "32").strip() or "32"
++    try:
++        batch_size = max(1, int(raw_batch))
++    except ValueError:
++        raise ValueError("BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE must be an integer") from None
++    raw_timeout = os.environ.get("BIBLIOTHEQUE_EMBEDDING_TIMEOUT", "60").strip() or "60"
++    try:
++        timeout = float(raw_timeout)
++    except ValueError:
++        raise ValueError("BIBLIOTHEQUE_EMBEDDING_TIMEOUT must be a finite number > 0") from None
++    if not math.isfinite(timeout) or timeout <= 0:
++        raise ValueError("BIBLIOTHEQUE_EMBEDDING_TIMEOUT must be a finite number > 0")
 +    return url, model, api_key, q_prefix, d_prefix, batch_size, timeout
 +
 +
@@ -180,7 +191,7 @@ index a8fe0b4..fccba7e 100644
  _REAL = os.path.expanduser("~/.cache/bibliotheque/onnx-real")
  
  
-@@ -205,7 +334,8 @@ def snap_dir() -> str:
+@@ -205,7 +345,8 @@ def snap_dir() -> str:
      return _materialize(src) if _external_escapes(src) else src
  
  
@@ -190,7 +201,7 @@ index a8fe0b4..fccba7e 100644
      so = ort.SessionOptions()
      so.enable_mem_pattern = False  # memory law
      so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-@@ -219,21 +349,22 @@ def _processor():
+@@ -219,21 +360,22 @@ def _processor():
      # from_pretrained(repo_id, local_files_only=True) fails on a cold bootstrap
      # ("Can't load feature extractor ... preprocessor_config.json") with every file
      # sitting on disk. The snapshot dir is the same one snap_dir() uses (~480MB).
@@ -216,7 +227,7 @@ index a8fe0b4..fccba7e 100644
      return _sess(os.path.join(snap_dir(), MODEL_FILES["audio"]))
  
  
-@@ -259,6 +390,13 @@ def _finish(feeds: dict) -> np.ndarray:
+@@ -259,6 +401,13 @@ def _finish(feeds: dict) -> np.ndarray:
  
  
  def embed_query(q: str) -> np.ndarray:
@@ -230,7 +241,7 @@ index a8fe0b4..fccba7e 100644
      q = (QUERY_PREFIX + q.strip()).strip()
      p = _processor()(text=[q], return_tensors="np")
      return _finish(_cap_tokens({"input_ids": p["input_ids"].astype(np.int64),
-@@ -266,7 +404,24 @@ def embed_query(q: str) -> np.ndarray:
+@@ -266,7 +415,24 @@ def embed_query(q: str) -> np.ndarray:
                      "image_features": Z, "video_features": Z, "audio_features": Z}))
  
  
@@ -255,7 +266,7 @@ index a8fe0b4..fccba7e 100644
      raw = (DOC_PREFIX + raw.strip()).strip()
      if raw == DOC_PREFIX.strip():
          raise ValueError("empty text chunk")
-@@ -281,6 +436,8 @@ def embed_plain(raw: str) -> np.ndarray:
+@@ -281,6 +447,8 @@ def embed_plain(raw: str) -> np.ndarray:
      raw = raw.strip()
      if not raw:
          raise ValueError("empty text chunk")
@@ -264,7 +275,7 @@ index a8fe0b4..fccba7e 100644
      p = _processor()(text=[raw], return_tensors="np")
      return _finish(_cap_tokens({"input_ids": p["input_ids"].astype(np.int64),
                      "attention_mask": p["attention_mask"].astype(np.int64),
-@@ -288,6 +445,9 @@ def embed_plain(raw: str) -> np.ndarray:
+@@ -288,6 +456,9 @@ def embed_plain(raw: str) -> np.ndarray:
  
  
  def embed_image(path: str) -> np.ndarray:
@@ -274,7 +285,7 @@ index a8fe0b4..fccba7e 100644
      img = Image.open(path).convert("RGB")
      # ponytail: oversized images blow up the soft-token patch grid → onnxruntime
      # arena abort (observed: 14 TB single-buffer request kills the process).
-@@ -307,6 +467,8 @@ def embed_image(path: str) -> np.ndarray:
+@@ -307,6 +478,8 @@ def embed_image(path: str) -> np.ndarray:
  
  
  def embed_audio(path: str) -> np.ndarray:
@@ -283,7 +294,7 @@ index a8fe0b4..fccba7e 100644
      with wave.open(path, "rb") as w:
          a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
      p = _processor()(audio=[a], sampling_rate=16000, return_tensors="np")
-@@ -321,14 +483,20 @@ def embed_audio(path: str) -> np.ndarray:
+@@ -321,14 +494,20 @@ def embed_audio(path: str) -> np.ndarray:
  
  
  def embedder_stamp() -> str:
@@ -1073,7 +1084,7 @@ new file mode 100644
 index 0000000..3ea5a33
 --- /dev/null
 +++ b/tests/test_remote_reindex.py
-@@ -0,0 +1,571 @@
+@@ -0,0 +1,587 @@
 +#!/usr/bin/env python3
 +"""Unit tests for remote text embeddings, resumable staged reindex, and ENOENT handling."""
 +from __future__ import annotations
@@ -1612,6 +1623,22 @@ index 0000000..3ea5a33
 +        with mock.patch.dict(os.environ, {**base_env, "BIBLIOTHEQUE_EMBEDDING_BASE_URL": "file:///etc/passwd"}):
 +            with self.assertRaisesRegex(engine.EmbeddingProviderError, r"http\(s\)"):
 +                engine.embed_docs(["hi"])
++
++        # Invalid batch size or timeout must fail closed without echoing the rejected value.
++        for bad_env in (
++            {"BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE": "sk-batch-secret"},
++            {"BIBLIOTHEQUE_EMBEDDING_TIMEOUT": "sk-timeout-secret"},
++            {"BIBLIOTHEQUE_EMBEDDING_TIMEOUT": "0"},
++            {"BIBLIOTHEQUE_EMBEDDING_TIMEOUT": "nan"},
++            {"BIBLIOTHEQUE_EMBEDDING_TIMEOUT": "inf"},
++        ):
++            with mock.patch.dict(os.environ, {**base_env, **bad_env}):
++                with self.assertRaises(ValueError) as ctx:
++                    engine.embed_docs(["hi"])
++                for secret in bad_env.values():
++                    if secret not in ("0", "nan", "inf"):
++                        self.assertNotIn(secret, str(ctx.exception))
++                self.assertIsNone(ctx.exception.__cause__)
 +
 +        # Cross-origin redirect must be rejected.
 +        self.handler_fn = lambda _p, _b: (307, {"Location": "http://example.invalid/v1/embeddings"}, b"")
