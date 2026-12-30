@@ -188,7 +188,9 @@ shell as needed:
 
 ```sh
 make plugins                                          # Open the interactive plugin toggle menu
+make plugins PROFILE=<name>                           # Open the plugin toggle menu for a named profile
 python3 scripts/plugins.py list                       # List installed plugins
+python3 scripts/plugins.py -p <name> list             # List installed plugins for a named profile
 python3 scripts/plugins.py install PLUGIN_OR_REPO     # Install a catalog plugin or OWNER/REPOSITORY
 python3 scripts/plugins.py update PLUGIN_NAME         # Update an installed plugin
 python3 scripts/plugins.py disable PLUGIN_NAME        # Disable an installed plugin
@@ -197,9 +199,13 @@ python3 scripts/plugins.py disable PLUGIN_NAME        # Disable an installed plu
 `make plugins` opens Hermes's interactive plugin toggle menu in a terminal, and
 `python3 scripts/plugins.py` runs `hermes plugins` subcommands (including
 `--help`) as UID/GID `10000` inside Hermes's Tor namespace while keeping
-interactive dependency and capability consent prompts intact. For
-non-interactive installs, pass `--enable --yes-deps` explicitly; the wrapper
-never adds consent, scan-bypass, or force flags automatically.
+interactive dependency and capability consent prompts intact. Pass
+`PROFILE=<name>` to `make plugins`, or pass a leading `-p <name>`,
+`--profile <name>`, or `--profile=<name>` before the subcommand on
+`python3 scripts/plugins.py`, to target a specific profile (including `default`
+when a sticky active profile is set). For non-interactive installs, pass
+`--enable --yes-deps` explicitly; the wrapper never adds consent, scan-bypass,
+or force flags automatically.
 
 ### Run plugin-provided CLI subcommands
 
@@ -224,13 +230,14 @@ run it through either:
 
 ### Persistence, updates, and authority
 
-- **Persistence:** Plugin code lives under `/opt/data/plugins`, enablement,
-  provenance, and Python virtual environments live under `/opt/data/installs/`,
-  and per-profile plugin data lives under `/opt/data/plugin-data/` (or
-  `/opt/data/profiles/<name>/plugin-data/`) inside `hermes-data`. They survive
-  container recreation and `make down` without modifying the container image.
-  Plugins that require OS packages or external services still need
-  deployment-level changes.
+- **Persistence:** Plugin code and install provenance live per profile under
+  `/opt/data/plugins/` (or `/opt/data/profiles/<name>/plugins/`), enablement
+  lives in each profile's `config.yaml`, per-profile plugin data lives under
+  `/opt/data/plugin-data/` (or `/opt/data/profiles/<name>/plugin-data/`), and
+  shared install state and Python virtual environments live under
+  `/opt/data/installs/` inside `hermes-data`. They survive container recreation
+  and `make down` without modifying the container image. Plugins that require OS
+  packages or external services still need deployment-level changes.
 - **Update cadence:** Hermes checks for plugin updates every 24 hours without
   auto-applying them. Apply updates explicitly and follow Hermes's reload or
   restart instructions.

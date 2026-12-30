@@ -40,9 +40,9 @@ help:
 	@echo ""
 	@echo "Updates and plugins:"
 	@echo "  make check-updates              # Check upstream image and source versions over Tor without changing pins"
-	@echo "  make plugins                    # Inspect or manage persistent Hermes plugins inside the running container"
-	@echo "  make skills-diff                # Compare modified bundled skills against packaged defaults (optional SKILL=...)"
-	@echo "  make skills-reset               # Restore modified bundled skills to packaged defaults (optional SKILL=...)"
+	@echo "  make plugins                    # Manage persistent Hermes plugins (running stack; optional PROFILE=...)"
+	@echo "  make skills-diff                # Diff bundled skills against defaults (optional SKILL=..., PROFILE=...)"
+	@echo "  make skills-reset               # Restore bundled skills to defaults (optional SKILL=..., PROFILE=...)"
 	@echo ""
 	@echo "Configuration:"
 	@echo "  Engine override: CONTAINER_ENGINE=podman make <target> (or set CONTAINER_ENGINE in .env)"
@@ -117,6 +117,7 @@ x402_treazury-config-reset:
 check-updates:
 	python3 scripts/check-updates.py
 
+plugins: export PRIVATE_HERMES_PROFILE := $(value PROFILE)
 plugins:
 	python3 scripts/plugins.py
 
