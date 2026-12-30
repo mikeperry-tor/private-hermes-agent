@@ -227,7 +227,7 @@ Private Hermes checks rather than duplicating unit coverage across both:
   reach the final built runtime image (a minimal smoke check against copied
   runtime modules or rebuilt frontend bundles), and that Private Hermes's
   Compose configuration, managed policy, mounts, and network or browser
-  boundaries wire into the patched behavior.
+  boundaries connect to the patched behavior.
 
 ### Shared-path conflict rules
 

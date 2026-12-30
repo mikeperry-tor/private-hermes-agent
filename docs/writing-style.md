@@ -117,28 +117,32 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
   (both internal and human-facing), code comments, commit messages, and
   upstream PR and issue drafts, because process chronology loses meaning once a
   change lands and obscures current contracts (carve-outs: `docs/workflows/`,
-  active `docs/plans/`, plan-lifecycle commits, workflow or planning pointers
-  in `AGENTS.md` and `docs/writing-style.md`, and `docs/update-workflow.md` for
-  replay branches). Keep internal testing-status labels (such as `qualified`,
-  `unqualified`, `live-verified`, or internal qualification sweeps) out of
-  [README.md](../README.md), general operator setup sections, user-visible UI
-  and CLI text, code comments, commit messages, and upstream PR and issue
-  drafts, because they describe internal test campaigns rather than runtime
-  behavior (they remain valid in [docs/development.md](development.md) and
-  reference qualification sections that state qualification boundaries). Keep
-  opaque audit or review finding identifiers (for example, `F9`) out of all
-  permanent docs, user-facing docs, code comments, commit messages, and
+  active `docs/plans/`, plan-lifecycle and workflow-ruleset commits, workflow
+  or planning pointers in `AGENTS.md` and `docs/writing-style.md`, and
+  `docs/update-workflow.md` and
+  [local upstream candidate qualification](development.md#local-upstream-candidate-qualification)
+  for replay branches). Keep internal testing-status labels (such as
+  `qualified`, `unqualified`, `live-verified`, or internal qualification
+  sweeps) out of [README.md](../README.md), general operator setup sections,
+  user-visible UI and CLI text, code comments, non-qualification commit
+  messages, and upstream PR and issue drafts, because they describe internal
+  test campaigns rather than runtime behavior (they remain valid in
+  [docs/development.md](development.md), reference qualification sections that
+  state qualification boundaries, and commits updating qualification docs).
+  Keep opaque audit or review finding identifiers (for example, `F9`) out of
+  all permanent docs, user-facing docs, code comments, commit messages, and
   upstream PR and issue drafts, because they lose all meaning to operators and
   future maintainers once the review thread or plan is gone.
-- Omit filler qualifiers (`"ordinary"`, `"applicable"`, `"disposable"`,
-  `"harmless"`, `"affected"`, `"actual"`, `"deliberate"`, `"relevant"`,
-  `"truthful"`, `"honest"`, `"usable"`, `"real"`) that add ambiguity without
+- Omit filler qualifiers (`"ordinary"`, `"applicable"`, `"harmless"`,
+  `"affected"`, `"actual"`, `"deliberate"`, `"relevant"`, `"truthful"`,
+  `"honest"`, `"usable"`, `"real"`) when they add ambiguity without
   distinguishing concrete behavior. Use distinguishing adjectives (`"selected"`,
   `"configured"`, `"native"`, `"existing"`, `"matching"`, `"explicit"`,
-  `"saved"`, `"current"`, `"retained"`) only when they separate two concrete
-  cases in context (for example, a `configured` `.env` setting vs. a built-in
-  default, `native` Linux Docker vs. Docker Desktop, or `saved` credentials vs.
-  a freshly generated secret).
+  `"saved"`, `"current"`, `"retained"`, `"disposable"`) only when they separate
+  two concrete cases in context (for example, a `configured` `.env` setting vs.
+  a built-in default, `native` Linux Docker vs. Docker Desktop, `saved`
+  credentials vs. a freshly generated secret, or a `disposable` test container
+  or port vs. persistent operator state).
 - Write complete, grammatical sentences with articles (`a`, `an`, `the`) and
   clear active subjects. Avoid clipped telegram-style prose, dangling modifiers
   (write "HAProxy rejects the request rather than falling back to direct
@@ -178,21 +182,64 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
     or investigation chronology (concrete upgrade or migration steps and
     factual provenance such as version pins or submission dates remain valid
     where they help readers).
-  - Commit messages and PR descriptions state the prior bug or limitation in
-    **past tense** and the new behavior or fix in **present tense** (for
-    substantial bugs or limitations, use two body paragraphs: the prior problem
-    in past tense, then the fix in present tense; optional for routine doc or
-    plan updates). Never describe both the old broken state and the new state
-    in present tense. Active plans follow
+  - Commit messages and PR descriptions follow
+    [Commit messages](#commit-messages) for past-tense problem and
+    present-tense fix paragraphs. Active plans follow
     [planning workflow tense rules](workflows/planning.md#create-and-commit-the-active-plan)
     (present tense for baseline facts, future tense for planned work).
   - Keep artifact responsibilities separate so each artifact stays scannable
     for its audience without duplicating transient review output into permanent
-    contracts: commit messages explain the problem, rationale, user-visible
-    effect, and verification; code and comments explain mechanics; owning
-    guides hold durable contracts; and review history and raw check output stay
-    in reviews and validation output rather than commit bodies or permanent
-    guides.
+    contracts: commit messages explain the problem, rationale, effect
+    (including any user-visible changes), and verification; code and comments
+    explain mechanics; owning guides hold durable contracts; and review history
+    and raw check output stay in reviews and validation output rather than
+    commit bodies or permanent guides.
+- Wrap prose in maintained Markdown documents and commit message bodies to 80
+  columns (leaving Markdown tables, code blocks, long URLs, file paths, and
+  commit hashes unwrapped) so diffs and terminal logs remain readable.
+
+## Commit messages
+
+These rules apply to commits in the Private Hermes wrapper repository (upstream
+PR wave branches under `upstream_work/hermes-agent/` follow upstream repository
+commit conventions so internal wrapper trailers never leak into upstream PRs):
+
+- **Subject and body:** Use
+  [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
+  subjects (for example, `fix(ssh): preserve workspace sync`) and wrap body
+  prose to 80 columns (except long URLs, paths, or hashes). State the problem,
+  rationale, effect (including any user-visible changes), and how to verify it.
+  State the prior bug or limitation in **past tense** and the new behavior or
+  fix in **present tense** (for substantial bugs or limitations, use two body
+  paragraphs: the prior problem in past tense, then the fix in present tense;
+  optional for routine doc or plan updates). Never describe both the old broken
+  state and the new state in present tense.
+- **Agent trailers (`Ruleset:` and `Co-Authored-By:`):** End every
+  agent-assisted non-fixup commit in Private Hermes with two Git trailers:
+  `Ruleset: AGENTS.md` followed by
+  `Co-Authored-By: [Harness] [Model] <[email]>`, naming the short harness name
+  without vendor prefix (`Antigravity`, `Codex`, or `Claude Code`), the exposed
+  model or model family without guessing unexposed versions, and the harness
+  email (`<antigravity@google.com>`, `<noreply@openai.com>`, or
+  `<noreply@anthropic.com>`), with no comma, reasoning field, or trailing text
+  after `>`. Separating `Ruleset: AGENTS.md` onto its own trailer preserves
+  GitHub `Co-Authored-By:` attribution while confirming that the commit
+  followed `AGENTS.md` and its linked ruleset docs:
+
+  ```text
+  Ruleset: AGENTS.md
+  Co-Authored-By: Antigravity Gemini Neon <antigravity@google.com>
+  ```
+
+- **Cross-agent `--fixup` and squashing mechanics:** `--fixup` commits may omit
+  prose bodies, but **must** include the author's `Co-Authored-By:` trailer
+  when written by a different coding agent than the target commit. Because
+  `git rebase -i --autosquash` silently discards `fixup!` commit messages (and
+  replaces the target message with an `amend!` message for `--fixup=amend:`),
+  explicitly amend or reword the squashed target commit (or carry forward the
+  target's trailers in `amend!`) when folding cross-agent fixups or using
+  `--fixup=amend:` so it keeps one `Ruleset: AGENTS.md` trailer and appends
+  every distinct agent's `Co-Authored-By:` trailer without duplicates.
 
 ## Metaphors and imprecise words
 
@@ -309,5 +356,6 @@ engineering terms outside this list remain valid without adding them here.
 Add a term to this glossary only when it names a core Private Hermes concept or
 resolves a recurring ambiguity or synonym choice across guides (such as
 `trust root` instead of `trust anchor`, or `defense in depth` vs.
-`double enforcement`). Do not add common software or protocol vocabulary whose
-standard meaning is already clear.
+`double enforcement`). Add a newly introduced house term in the same change
+that first uses it, so the reviewer decides both together. Do not add common
+software or protocol vocabulary whose standard meaning is already clear.

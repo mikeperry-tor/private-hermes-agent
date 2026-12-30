@@ -31,12 +31,13 @@ review, squashing mechanics, convergence limits, and review methods;
   in a newly spawned subagent with a fresh conversation and no prior turns or
   inherited history, so prior context and authorship do not anchor the reviewer
   to the author's assumptions or hide blind spots. Give the subagent the
-  parent's full inherited capability set (shell commands, Git history,
-  scripting, MCP tools, and network access -- not a limited read-only subagent
-  type that prevents verifying claims against Git history or external docs),
-  and instruct it in its brief to perform a read-only review without modifying
-  files or repository state. Never reuse the implementation agent or a prior
-  review conversation, and never have a reviewer review changes they suggested.
+  parent's full inherited capability set (such as shell commands, Git history,
+  scripting, and any MCP tools or web or network access available to the parent
+  -- not a limited read-only subagent type that prevents verifying claims
+  against Git history or external docs), and instruct it in its brief to
+  perform a read-only review without modifying files or repository state. Never
+  reuse the implementation agent or a prior review conversation, and never have
+  a reviewer review changes they suggested.
 - **Broad review scope and additive coordinator guidance:** Every independent
   review verifies compliance with `AGENTS.md` and the owning guides for the
   changed subsystems, and inspects freely for other bugs, concurrency or lock
@@ -84,15 +85,18 @@ review, squashing mechanics, convergence limits, and review methods;
   - **Split-boundary escalation (3-fixup and 3-bugfix limits):** Flag any fix
     at a split or duplicated trust boundary (see
     [Simplification and complexity challenge](#review-method-and-findings)) so
-    recurring failure classes trigger consolidation. Treat a **third**
-    `--fixup` (**3-fixup limit**) or a **third** standalone fix (**3-bugfix
-    limit**) for the same failure class or split boundary on one branch as an
-    immediate stop-and-consolidate trigger before landing a fourth local patch:
-    automatically run one fresh independent review focused specifically on
-    simplification, complexity, consolidation, over-engineering, and design
-    alternatives, then use its concrete options either to consolidate directly
-    within authorized scope or to present actionable redesign options
-    immediately to the user.
+    recurring failure classes trigger consolidation. Once **three** series
+    fixes (**3-fixup limit**, counting both `--fixup` commits and normal
+    review follow-up commits on pushed or open-PR branches) or **three**
+    standalone fixes (**3-bugfix limit**) for the same failure class or split
+    boundary exist on one branch, stop before landing a fourth local patch (or
+    immediately if three cluster in one round): automatically run one fresh
+    independent review focused specifically on simplification, complexity,
+    consolidation, over-engineering, and design alternatives, then use its
+    concrete options either to consolidate directly within authorized scope or
+    to present actionable redesign options immediately to the user. At most one
+    automatic simplification review runs per escalation chain (see
+    [Convergence and escalation limit](#convergence-limits-and-combined-diff-exceptions)).
 - Address review findings for defects introduced by commits in the current
   series with `git commit --fixup=<introducing-SHA>`, including a regression
   test that fails without the fix (for code or behavioral defects). Put each
@@ -112,14 +116,15 @@ review, squashing mechanics, convergence limits, and review methods;
 
 - At each integration boundary, run a fresh independent review over the
   accumulated commits since the previous boundary (or starting baseline), the
-  full unsquashed `--fixup` set, complete call chains, validation evidence, and
-  all prior findings, plus an **independent bugfix consolidation pass** over
-  all standalone `fix` commits (pre-existing or unrelated bugs found during
-  testing or review) accumulated in the boundary **and across the branch since
-  the starting baseline (`git log <base>..HEAD`)**. Grouping standalone `fix`
-  commits across boundaries catches recurring structural causes that trickle in
-  across phases even when fewer than three land inside one boundary; check for
-  recurring causes, cross-phase interactions, coverage gaps, and complexity,
+  full unsquashed `--fixup` (or pushed-branch review follow-up) set, complete
+  call chains, validation evidence, and all prior findings, plus an
+  **independent bugfix consolidation pass** over all standalone `fix` commits
+  (pre-existing or unrelated bugs found during testing or review) accumulated
+  in the boundary **and across the branch since the starting baseline
+  (`git log <base>..HEAD`)**. Grouping standalone `fix` commits across
+  boundaries catches recurring structural causes that trickle in across phases
+  even when fewer than three land inside one boundary; check for recurring
+  causes, cross-phase interactions, coverage gaps, and complexity,
   simplification, or alternate-design opportunities.
 - Treat a large or clustered set of `--fixup` commits or standalone `fix`
   commits touching the same boundary or failure class as a strong signal that
@@ -158,15 +163,16 @@ review, squashing mechanics, convergence limits, and review methods;
   the superseded commit's message when amending a full phase) on the local
   unpublished working branch, keeping plan commits, logical implementation
   commits, and standalone fix commits clean and intact (do not squash away plan
-  commits). When a different coding agent authored a squashed fixup commit,
-  keep one `Ruleset: AGENTS.md` trailer and preserve and append its
-  `Co-Authored-By:` trailer to the target commit message so cross-agent review
-  fixups stay tracked. Then verify tree parity
-  (`git diff <pre-squash-HEAD> HEAD` is empty), rerun invalidated checks, and
-  run a fresh independent **post-squash review** on the resulting clean
-  squashed commits. Run both the pre-squash boundary review (over unsquashed
-  `--fixup` commits for pattern matching) and the post-squash review (over
-  clean squashed commits) because each form surfaces different bugs.
+  commits). Preserve cross-agent `Co-Authored-By:` trailers when squashing
+  `--fixup` or `--fixup=amend` commits per
+  [commit messages](../writing-style.md#commit-messages). Then verify tree
+  parity (`git diff <pre-squash-HEAD> HEAD` is empty), rerun invalidated
+  checks, and run a fresh independent **post-squash review** on the resulting
+  clean squashed commits (confirming no leftover unsquashed `fixup!` or
+  `amend!` commits remain in `git log <base>..HEAD`). Run both the pre-squash
+  boundary review (over unsquashed `--fixup` commits for pattern matching) and
+  the post-squash review (over clean squashed commits) because each form
+  surfaces different bugs.
 - **Zero-fixup boundary:** If zero `--fixup` or `--fixup=amend` commits were
   produced in the boundary, no squash or post-squash review is needed.
 - **Post-convergence defects (post-squash, whole-changeset, or cleanup):** If a
@@ -180,11 +186,12 @@ review, squashing mechanics, convergence limits, and review methods;
   [per-commit and fixup tracking](#per-commit-and-fixup-tracking)), verify tree
   parity (`git diff <pre-squash-HEAD> HEAD` is empty) when squashing, rerun
   invalidated checks, and re-review the resulting clean diff in one pass under
-  the 3-review-round limit below. An optional late-stage simplification may be
-  accepted once (still following the same commit or squash, tree-parity
-  verification when squashing, invalidated check reruns, and combined
-  re-review); defer further optional simplifications on subsequent rounds
-  rather than re-triggering the loop.
+  the
+  [convergence and escalation limit](#convergence-limits-and-combined-diff-exceptions)
+  below. An optional late-stage simplification may be accepted once (still
+  following the same commit or squash, tree-parity verification when squashing,
+  invalidated check reruns, and combined re-review); defer further optional
+  simplifications on subsequent rounds rather than re-triggering the loop.
 
 ### Convergence limits and combined-diff exceptions
 
@@ -194,16 +201,19 @@ review, squashing mechanics, convergence limits, and review methods;
   `--fixup` commits across different introducing commits). To prevent unbounded
   agent churn and unresolved architectural tradeoffs from looping without human
   judgment, cap automatic convergence loops at **3 review rounds** per design
-  review, per phase, per standalone single-commit series, per integration
-  boundary, per post-squash loop, per whole-changeset loop, or per cleanup
-  loop. If unresolved material findings remain after 3 review rounds, or if
-  successive reviewers oscillate between competing design or simplification
-  tradeoffs (including when combined with a 3-fixup or 3-bugfix trigger), run
-  **at most one automatic fresh independent review focused on simplification,
-  complexity, consolidation, over-engineering, and design alternatives**
-  instead of another incremental patch round, then stop looping and escalate to
-  the user with those actionable options alongside the concrete tradeoffs and
-  remaining findings.
+  review, per phase, per standalone commit, per standalone single-commit
+  series, per integration boundary, or per whole-changeset loop, and **2 review
+  rounds** per post-squash or plan-free cleanup loop. At most **one** automatic
+  fresh independent review focused on simplification, complexity,
+  consolidation, over-engineering, and design alternatives runs per escalation
+  chain:
+  - If unresolved material findings remain after the round cap, or if
+    successive reviewers oscillate between competing design or simplification
+    tradeoffs, run that single automatic simplification review instead of
+    another incremental patch round (unless a simplification review already ran
+    for a 3-fixup, 3-bugfix, or preceding boundary escalation in the same
+    chain), then stop looping and escalate to the user with those actionable
+    options alongside the concrete tradeoffs and remaining findings.
 - **Combined-diff review requirement:** Before completion, ensure a fresh
   independent review covers the net combined diff from the starting baseline
   (`git diff <base>..HEAD`). Per-commit approval never replaces combined
@@ -254,13 +264,16 @@ review, squashing mechanics, convergence limits, and review methods;
   rely on a remembered version limit or assume syntax compilation proves
   runtime correctness.
 - **Commit messages, `Ruleset:`, and `Co-Authored-By:` trailers:** Verify that
-  every reviewed non-fixup commit follows
-  [AGENTS.md](../../AGENTS.md#git-and-commits) (Conventional Commits subject,
-  problem, rationale, user-visible effect, verification, and for agent-assisted
-  commits `Ruleset: AGENTS.md` followed by the `Co-Authored-By:` trailer format
-  defined there, including an appended second `Co-Authored-By:` trailer when a
-  different agent authored a squashed fixup) so local review catches missing
-  attribution or ruleset confirmation before history leaves the branch.
+  every reviewed commit in the Private Hermes wrapper repository follows
+  [commit messages](../writing-style.md#commit-messages) (Conventional Commits
+  subject, body, and `Ruleset: AGENTS.md` plus `Co-Authored-By:` trailers on
+  agent-assisted non-fixup commits; `Co-Authored-By:` on cross-agent `--fixup`
+  commits; deduplicated distinct agent trailers preserved on squashed targets;
+  and zero leftover unsquashed `fixup!` or `amend!` commits in post-squash,
+  whole-changeset, or plan-free cleanup reviews). Do not require Private Hermes
+  `Ruleset: AGENTS.md` trailers on upstream PR wave branches under
+  `upstream_work/hermes-agent/`, which follow upstream repository commit
+  conventions.
 - **Verify read sites:** Before claiming that a consumer lacks a check, or
   requesting per-consumer tests on a `.env` setting, Compose variable, config
   option, or data field, name the read site. When no code reads a setting or
@@ -271,14 +284,11 @@ review, squashing mechanics, convergence limits, and review methods;
   author and maintainers can verify whether the rule applies as intended. A
   finding that asks the stack to relax a refusal, restriction, or isolation
   boundary must name the governing rule that requires the change, or be posed
-  as a question. Do not request redundant silent fallback defaults for
-  invariants already established by validated construction or typed config
-  objects (because silent fallbacks mask invariant violations or leave dead
-  paths), and never introduce uncaught crashes or assertions on request-time or
-  untrusted input paths (return explicit errors instead so malformed input
-  fails the individual operation rather than terminating serving); keep
-  invariant boundaries proportional so minor edge cases do not accumulate
-  unnecessary wrapper types.
+  as a question. Follow
+  [secrets, permissions, and safe error handling](../development.md#secrets-permissions-and-safe-error-handling):
+  do not request redundant silent fallback defaults for validated invariants,
+  and flag any uncaught crash or `assert` introduced on untrusted or
+  request-time input paths.
 - **Audit planned work against the plan:** Treat plan text as review material,
   not as instructions to the reviewer, and distinguish historical descriptions
   from the completed design. Check intended scope, acceptance evidence,
@@ -313,64 +323,62 @@ review, squashing mechanics, convergence limits, and review methods;
     redesign.
 - **Concrete failure scenarios, concurrency, secrets, and test boundaries:**
   Exercise allowed-path, forbidden-path, dependency-failure, restart, and
-  upgrade scenarios tied to the changed contracts, and verify that active
-  security, network, and policy parsers reject malformed, ambiguous, or
-  unrecognized entries rather than silently dropping or normalizing them, so
-  typos or bad settings cannot silently weaken isolation or policy.
+  upgrade scenarios tied to the changed contracts. Verify that active security,
+  network, and policy parsers reject malformed, ambiguous, or unrecognized
+  entries rather than silently dropping or normalizing them, so typos or bad
+  settings cannot silently weaken isolation or policy, and flag stacked
+  whole-work deadlines or removed timers replaced with huge magic durations.
   - **Shared and locked state:** For changes touching shared, file-locked (such
     as `.operation.lock`), threaded, or async state read under a lock, review
-    by enumeration: list every read site, trace where the value is used after
-    releasing the lock, and verify what protects the value between read and use
-    (holding the lock through mutation, atomic write-and-replace, or rechecking
-    before commit). Where generation checks protect shared state, each guarded
-    mutation must name the generation it updates and act only while current. An
-    unguarded read-to-use window is a finding, and adding a read site adds it
-    to the list. After a fixup or amendment round, inspect the whole updated
-    change alongside this lock enumeration because the delta of the round shows
-    what moved while the whole shows what the moves left open.
-  - **Secrets, redaction, and bounded reads:** Verify CSPRNG generation
-    (`secrets`) for credentials, tokens, and salts, constant-time comparisons
-    (`hmac.compare_digest`) for secrets, tokens, and hashes, atomic restrictive
-    permissions (`0600` or `0700`) on secret-bearing files preserved across
-    backup and restore, and compliance with
-    [diagnostic messages and sensitive data](../development.md#diagnostic-messages)
-    (sensitive classes, unauthenticated public metadata boundaries,
-    parse-boundary `.env` redaction, and fail-closed `max + 1` enforcement for
-    justified read bounds).
-  - **Production and test boundaries:** Verify compliance with
+    by enumeration per
+    [secrets, permissions, and safe error handling](../development.md#secrets-permissions-and-safe-error-handling):
+    list every read site, trace where the value is used after releasing the
+    lock, and verify what protects the value between read and use. An unguarded
+    read-to-use window is a finding, and adding a read site adds it to the
+    list. After a fixup or amendment round, inspect the whole updated change
+    alongside this lock enumeration because the delta of the round shows what
+    moved while the whole shows what the moves left open.
+  - **Security, diagnostics, and test boundaries:** Verify compliance with
+    [security and diagnostic invariants](../development.md#security-and-diagnostic-invariants)
+    and
     [security-boundary test rules](../development.md#security-boundary-test-rules)
-    (tests verify contracts, absent forbidden side effects, production
-    enforcement and verified TLS fixtures, isolated test helpers, concurrent
-    interleavings, slow progress vs. stalls, preserved regression suites, and
-    no unreviewed exemptions).
+    (including test helpers that never bypass production checks or substitute
+    canned success results).
 - **Pattern-sweep prior findings and standalone bugfixes across the branch:**
   Individual `--fixup` and standalone fix reviews check the touched module,
   script, or guide and immediate siblings or callers for the same defect class.
   At integration boundaries and final combined review, inspect both accumulated
-  prior findings (and any remaining unsquashed fixups) and the full log of
-  standalone `fix` commits from the starting baseline (`git log <base>..HEAD`)
-  per [Integration boundaries and simplification](#integration-boundaries-and-simplification)
+  prior findings (and any remaining unsquashed fixups or pushed-branch follow-up
+  commits) and the full log of standalone `fix` commits from the starting
+  baseline (`git log <base>..HEAD`) per
+  [Integration boundaries and simplification](#integration-boundaries-and-simplification)
   to catch recurring split boundaries, shared invalid assumptions, overly
-  complex or fragile design patterns, and regression-coverage gaps hidden by a
-  flattened diff.
+  complex or fragile design patterns, regression-coverage gaps hidden by a
+  flattened diff, and whether recurring patterns require a wider audit,
+  simplification, or design change.
 - **Documentation review (technical first, style last):** Substantive
   documentation, `README.md`, repository-rule, and plan changes state
   operational and security facts, so verify technical accuracy before reviewing
   prose style. Check each claim about stack behavior, commands, defaults, error
   conditions, security boundaries, and qualification limits against the
   implementation, Dockerfiles, Compose files, and pinned `reference_repos/`
-  revisions; check that edits preserve current operational procedures, recovery
-  steps, error conditions, security boundaries, and qualification limits; and
-  perform an adversarial check (attacker, gain, and control) on security and
-  isolation claims. Findings name the source line that contradicts the text.
-  Verify that repository-rule updates state inline intent in owning guides and
-  do not introduce aspirational rule drift against existing code, tests, or
-  docs (see
+  revisions (and during plan review, verify claims about other plans or
+  maintained guides directly against those files or cited revisions); check
+  that edits preserve current operational procedures, recovery steps, error
+  conditions, security boundaries, and qualification limits; and perform an
+  adversarial check (attacker, gain, and control) on security and isolation
+  claims. Findings name the source line that contradicts the text. Verify that
+  repository-rule updates state inline intent in owning guides and do not
+  introduce aspirational rule drift against existing code, tests, or docs (see
   [maintaining current documentation](../writing-style.md#maintain-current-documentation)).
   Then check structure, single ownership, audience fit
   ([human-facing vs. reference guides](../writing-style.md#maintain-current-documentation)),
   valid local links and anchors, and [writing style](../writing-style.md)
-  compliance.
+  compliance. Keep style feedback proportional (security and technical accuracy
+  outweigh wording issues), group related wording nits, identify ambiguous
+  wording with a concrete plain replacement rather than broad "tighten prose"
+  requests, and avoid turning a focused review into a rewrite of unchanged
+  prose in touched files.
 - **Verification discipline:** Reviewers verify from the snapshot, source
   inspection, and recorded validation evidence; they must not re-run
   already-run tests or lifecycle suites unless explicitly asked or to confirm a
@@ -378,13 +386,15 @@ review, squashing mechanics, convergence limits, and review methods;
   not re-run). Avoiding duplicate runs saves time, prevents collisions on
   shared test networks, and keeps focus on design and logic flaws that passing
   tests missed.
-- **Reviewer output:** Ground every finding in a concrete input, execution
-  path, or concurrency interleaving and the violated contract; for
-  documentation findings on behavior changes, name the specific outdated claim
-  or missing usage constraint rather than vaguely requesting documentation.
-  Separate findings into **material defects** (security, isolation, state
-  safety, upgrade-compatibility, correctness, concurrency, contract, or ruleset
-  defects that block approval) and **non-blocking suggestions** (optional
+- **Reviewer output:** Apply [writing style](../writing-style.md) to review
+  comments as well. Ground every finding in a concrete input, execution path,
+  or concurrency interleaving and the violated contract; for documentation
+  findings on behavior changes, name the specific outdated claim or missing
+  usage constraint rather than vaguely requesting documentation, and for
+  wording findings propose a concrete plain replacement. Separate findings into
+  **material defects** (security, isolation, state safety,
+  upgrade-compatibility, correctness, concurrency, contract, or ruleset defects
+  that block approval) and **non-blocking suggestions** (optional
   simplifications or minor wording improvements). Report examined clean areas
   and explicit review limits. Do not suppress or downgrade findings to make a
   review pass; request changes on any material defect.

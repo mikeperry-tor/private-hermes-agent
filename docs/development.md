@@ -50,6 +50,113 @@ Hermes and wallet databases use named volumes (`hermes-data` and
 `x402_treazury-data`), while Tor socket IPC uses a runtime named volume. See
 [configuration and backups](configuration.md) for the full storage layout.
 
+## Security and diagnostic invariants
+
+Follow these implementation invariants across wrapper scripts, container
+entrypoints, and downstream helpers.
+
+### Secrets, permissions, and safe error handling
+
+- **Cryptographic primitives and private file modes:** Generate credentials,
+  tokens, and salts with a CSPRNG (`secrets`), compare secrets, tokens, and
+  hashes in constant time (`hmac.compare_digest`), and create secret-bearing
+  files with atomic restrictive permissions (`0600` or `0700`), preserved across
+  backup and restore, to prevent predictable tokens, timing leaks, and
+  world-readable secret windows.
+- **Fail explicitly without silent fallbacks or request crashes:** Return clear
+  errors on untrusted or request-time input paths rather than raising uncaught
+  crashes or using `assert`, so malformed input fails the individual operation
+  instead of terminating serving. Do not add redundant silent fallback defaults
+  for invariants already established by validated construction or typed config
+  objects, because silent fallbacks mask invariant violations or leave dead
+  paths; keep invariant boundaries proportional so minor edge cases do not
+  accumulate unnecessary wrapper types.
+- **Shared and locked state:** When shared, file-locked (such as
+  `.operation.lock`), threaded, or async state is read under a lock, protect
+  every read-to-use window by holding the lock through mutation, writing via
+  atomic replace, or rechecking before commit. Where generation checks protect
+  shared state, each guarded mutation must name the generation it updates and
+  act only while current.
+
+### Diagnostic messages
+
+Error and status messages should name the operation or capability, its impact,
+the cause or uncertainty, and a concrete next step in plain language without
+forcing readers to decode internal stage names. Never expose or persist
+credentials, private keys, private payloads, raw protocol dumps, or unredacted
+sensitive upstream text across any leak surface: logs, wrapped or formatted
+external errors, HTTP error bodies, headers, URLs or query strings, caches,
+previews, or unencrypted state. Redact rejected root or sidecar `.env` and
+config values at the parse boundary (name the key or line number and expected
+format without echoing the rejected value), and fix logging-policy violations
+encountered in touched code.
+
+Choose log severity at the layer that knows the final outcome after retries:
+
+- **`ERROR`:** Required service or endpoint functionality is unavailable.
+- **`WARN`:** A requested operation failed terminally or functionality degraded
+  unexpectedly.
+- **`INFO`:** Lifecycle, progress, or recovery milestones.
+- **`DEBUG` and `TRACE`:** Routine retry attempts and diagnostic detail.
+
+An intermediate retryable failure is not a terminal error, and elapsed time or
+repetition alone does not raise severity. Scope errors to the failing capability
+rather than declaring whole-stack failure, and when a financial outcome is
+uncertain, state that clearly instead of implying a payment is safe to repeat.
+
+### Threat model, sensitive classes, and scope
+
+These rules protect normal stack setup, operation, backup and restore, WebApp
+serving, and expected error handling from accidental credential, key, or
+private-payload disclosure. They do not attempt to defeat an adversarial
+operator or client that deliberately places secrets into public metadata fields
+(such as service names, image tags, or public catalog keys) or a malicious
+upstream that embeds private data inside public version metadata.
+
+Treat three classes of runtime data as sensitive across every leak surface:
+
+- **Credentials and cryptographic keys:** WebApp passwords, session signing
+  keys, and credential files; Teep local API keys and upstream provider API
+  keys; SSH host and client private keys; Tor onion private keys;
+  `x402_treazury` wallet keys, seeds, and bearer tokens; sidecar `.env`
+  secrets; and rejected root or sidecar `.env` and config values.
+- **Private user and session payloads:** Hermes chat and agent transcripts,
+  WebApp terminal output, mounted project file contents, and private image URLs
+  or fetched payloads.
+- **Untrusted upstream error prose:** Non-200 HTTP error bodies and untrusted
+  redirect `Location` headers from external origins (for example, in the
+  authenticated image proxy), which can echo tokens or inject control
+  characters into diagnostics.
+
+Scope and bounded-read invariants:
+
+- **Unauthenticated public metadata paths:** Endpoints, manifests, and
+  diagnostics carrying neither credentials nor private user payloads (such as
+  anonymous registry or GitHub version checks in `components/updates/check.py`,
+  pinned image digests, Compose service and network names, and public catalog
+  metadata) sit outside credential-redaction scope so operational logs remain
+  useful; they still require clean diagnostic formatting and any justified read
+  bounds.
+- **Fail-closed enforcement of justified read bounds:** Never introduce
+  arbitrary size limits or quotas; where a read or body bound is explicitly
+  justified and configured (such as the native 25 MiB limit in
+  `components/hermes/public_images.py`), enforce it fail-closed by reading
+  `max + 1` bytes and rejecting oversize input with a visible error rather than
+  silently truncating with a bare `read(max)` (except documented opt-in
+  truncation limits such as bounded terminal scrollback). Visibility alone
+  never justifies adding an arbitrary limit.
+
+### `x402_treazury` endpoint readiness observer
+
+Because the pinned `x402_treazury` commit exposes no typed endpoint-readiness
+event, activation follows container logs from `StartedAt` and recognizes only
+the two exact terminal endpoint diagnostics from `deployment.rs` and
+`deployment/deferred.rs` (recoverable `ERROR` log lines do not fail activation).
+Reverify those messages with `tests/endpoint_readiness_smoke.py` whenever
+updating the treasury commit, and replace log matching once upstream adds a
+typed readiness signal. Closing the controller's input pipe cancels remote
+probes immediately with no extra startup deadline.
+
 ## Qualification and maintenance
 
 ```sh
@@ -205,7 +312,8 @@ project. Inspect any retained project before removing its resources.
 ### Security-boundary test rules
 
 Treat production bypasses and test helpers as part of the security boundary so
-test shortcuts cannot mask regressions or weaken runtime isolation:
+test shortcuts cannot mask regressions, weaken runtime isolation, or leak into
+production:
 
 - **Tests verify contracts, not vice versa:** Never loosen security or
   isolation contracts, weaken fixtures or sandboxes, change version pins, or
@@ -215,13 +323,27 @@ test shortcuts cannot mask regressions or weaken runtime isolation:
   no direct egress packets, no containers or networks created on failed
   preflight, and no credential or wallet mutation on failed setup), not just
   that an error was returned.
-- **Exercise production enforcement and verified TLS:** Production code must
-  not add test-only bypass switches that weaken authentication, isolation,
-  egress enforcement, or TLS verification. Positive-path integration tests must
-  exercise production checks rather than weakened policy overrides (preserving
-  isolated test fixtures such as offline `DisableNetwork=1` Tor), and TLS
-  client or verification tests must use verified test CAs rather than skipping
-  certificate verification.
+- **Exercise production enforcement, verified TLS, and strict test helpers:**
+  Production code must not add test-only bypass switches that weaken
+  authentication, isolation, egress enforcement, or TLS verification.
+  Positive-path integration tests must exercise production checks rather than
+  weakened policy overrides (preserving isolated test fixtures such as offline
+  `DisableNetwork=1` Tor), and TLS client or verification tests must use
+  verified test CAs rather than skipping certificate verification. Test helpers
+  must not default to disabled checks, weaken isolation, bypass production
+  checks, or substitute canned success results for production verification
+  (outside scoped unit tests of another layer).
+- **Keep default unit tests offline and secret-free:** Unit tests run by
+  `make check` (`tests/test_*.py`) must never depend on live external network
+  access or read live operator `.env` files, credentials, or wallet state; keep
+  live-network tests gated behind explicit opt-in targets (`*-live-test`) or
+  environment flags, and use parameterized KiB-scale limits when testing byte
+  or body bounds in unit tests.
+- **Guard consolidated boundaries and target-platform behavior:** Pair
+  consolidated trust boundaries with mechanical checks in `tests/test_*.py`
+  where practical so future bypasses fail `make check` automatically. Serialize
+  tests sharing fixed networks or runtime state, and qualify filesystem and
+  locking behavior on the target platform.
 - **Isolate test state and preserve regression suites:** Prefer explicit
   dependency injection or isolated subprocesses over mutating process-global
   state; when a serial `unittest` case must override process environment,
@@ -229,18 +351,24 @@ test shortcuts cannot mask regressions or weaken runtime isolation:
   override cleanly (`unittest.mock.patch` or `try`/`finally`) so later tests
   never inherit leaked state, and never mutate shared operator files or global
   host state. Keep prior regression suites intact during refactors instead of
-  deleting or duplicating them, and never add unreviewed security-lint or
-  boundary-audit exemptions.
+  deleting or duplicating them, include a failing-without-fix regression test
+  for each code or behavioral fix per
+  [per-commit and fixup tracking](workflows/review.md#per-commit-and-fixup-tracking),
+  and never add unreviewed security-lint or boundary-audit exemptions.
 - **Cover interleavings, progress, and nonzero filtered runs:** Include
   concurrent interleaving coverage when changing shared-state, lock, or failure
   policy, and test slow progress vs. stalls when changing timeout behavior so
-  slow Tor work continues while hung connections fail. Confirm that filtered
-  test commands (`python3 -m unittest -k`, `pytest -k`, or `vitest`) execute
-  nonzero tests (`unittest` exits 0 on `Ran 0 tests`).
-- **Assert contracts, not prose:** Assert behavior, status codes, redaction,
-  and structured flags rather than exact prose wording in docs, logs, or
-  comments (retaining exact-string checks only where an explicit upstream
-  interface requires them, as in `tests/endpoint_readiness_smoke.py`).
+  slow Tor work continues, unrelated concurrent work remains unblocked, and
+  hung connections fail. Confirm that filtered test commands
+  (`python3 -m unittest -k`, `pytest -k`, or `vitest`) execute nonzero tests
+  (`unittest` exits 0 on `Ran 0 tests`).
+- **Assert contracts, not prose or implementation details:** Avoid brittle
+  exact-sentence assertions on maintained docs, comments, or free-form log
+  prose, and avoid tests that merely mirror private implementation details
+  rather than observable contracts. Concise `assertRaisesRegex` checks on error
+  categories, key names, or redaction, safety-critical generated prompts, and
+  explicit upstream interface strings (as in
+  `tests/endpoint_readiness_smoke.py`) remain valid.
 
 ### Project mount tests
 
@@ -405,8 +533,8 @@ subnets are free:
 - Pass `--expect-lan-closed` on native Linux Docker to test default denial,
   host-port grants, and LAN denial using only the network image.
 
-Qualified coverage on Docker Desktop 4.99.0 (Engine 29.9.3 / Compose 5.7.0) and
-Debian 13 ARM64 rootless Podman 5.4.2 (Compose 5.7.1) includes:
+Qualified coverage on Docker Desktop 4.99.0 (Engine 29.9.3 and Compose 5.7.0)
+and Debian 13 ARM64 rootless Podman 5.4.2 (Compose 5.7.1) includes:
 
 - Original TLS SNI and HTTP `Host` preservation, independent positive controls,
   exact port and UID checks, executor denial, and denial of retained connections
@@ -448,7 +576,7 @@ ARM64 and Debian 13 ARM64 native Linux Docker and rootless Podman.
 | `make browser-use-test` (executor `browser-harness==0.1.16`, Chromium namespace and seccomp layers, named tabs, recovery) | Passed | Passed | Passed |
 | `make onion-test` (offline onion identity, corruption refusal, Chromium onion login, localhost and HTTPS, restart) | Untested locally (no local Playwright environment) | Passed | Passed |
 | `make storage-test`, `make backup-test`, `make images-test`, `make plugins-test`, `make x402_treazury-test` | Passed | Passed | Passed |
-| Populated in-place `v1.0.8 -> v1.1.1` upgrade (`make down`, `make backup`, upgrade, two `make up` loads preserving schema 60->61 migration, transcripts, plugin state, WebApp auth, SSH, onion, and wallet identities) | Passed | Not run separately (covered by Docker Desktop ARM64 + `make storage-test` on Linux) | Not run separately (covered by Docker Desktop ARM64 + `make storage-test` on Linux) |
+| Populated in-place `v1.0.8 -> v1.1.1` upgrade (`make down`, `make backup`, upgrade, two `make up` loads preserving schema 60->61 migration, transcripts, plugin state, WebApp auth, SSH, onion, and wallet identities) | Passed | Not run separately (covered by Docker Desktop ARM64 and `make storage-test` on Linux) | Not run separately (covered by Docker Desktop ARM64 and `make storage-test` on Linux) |
 | `tests/bind_mount_smoke.py`, `capability_bootstrap.py`, `context_refs_smoke.py`, `desktop_startup_smoke.py`, `desktop_tools_smoke.py` | Passed | Passed | Passed |
 | `make podman-paths-test` (allowed and forbidden paths on a running stack) | n/a | n/a | Passed, 40 checks |
 
@@ -611,85 +739,6 @@ CONTAINER_ENGINE=podman COMPUTER_USE_ENABLED=true WEBAPP_BROWSER_PYTHON=/path/to
   `python3 tests/webapp_smoke.py --terminal-only` (lean executor) or with
   `COMPUTER_USE_ENABLED=true` (desktop executor).
 
-## Diagnostic messages
-
-Error and status messages should name the operation or capability, its impact,
-the cause or uncertainty, and a concrete next step in plain language without
-forcing readers to decode internal stage names. Never expose or persist
-credentials, private keys, private payloads, raw protocol dumps, or unredacted
-sensitive upstream text across any leak surface: logs, wrapped or formatted
-external errors, HTTP error bodies, headers, URLs or query strings, caches,
-previews, or unencrypted state. Redact rejected root or sidecar `.env` and
-config values at the parse boundary (name the key or line number and expected
-format without echoing the rejected value), and fix logging-policy violations
-encountered in touched code.
-
-Choose log severity at the layer that knows the final outcome after retries:
-
-- **`ERROR`:** Required service or endpoint functionality is unavailable.
-- **`WARN`:** A requested operation failed terminally or functionality degraded
-  unexpectedly.
-- **`INFO`:** Lifecycle, progress, or recovery milestones.
-- **`DEBUG` / `TRACE`:** Routine retry attempts and diagnostic detail.
-
-An intermediate retryable failure is not a terminal error, and elapsed time or
-repetition alone does not raise severity. Scope errors to the failing capability
-rather than declaring whole-stack failure, and when a financial outcome is
-uncertain, state that clearly instead of implying a payment is safe to repeat.
-
-### Threat model, sensitive classes, and scope
-
-These rules protect normal stack setup, operation, backup and restore, WebApp
-serving, and expected error handling from accidental credential, key, or
-private-payload disclosure. They do not attempt to defeat an adversarial
-operator or client that deliberately places secrets into public metadata fields
-(such as service names, image tags, or public catalog keys) or a malicious
-upstream that embeds private data inside public version metadata.
-
-Treat three classes of runtime data as sensitive across every leak surface:
-
-- **Credentials and cryptographic keys:** WebApp passwords, session signing
-  keys, and credential files; Teep local API keys and upstream provider API
-  keys; SSH host and client private keys; Tor onion private keys;
-  `x402_treazury` wallet keys, seeds, and bearer tokens; sidecar `.env`
-  secrets; and rejected root or sidecar `.env` and config values.
-- **Private user and session payloads:** Hermes chat and agent transcripts,
-  WebApp terminal output, mounted project file contents, and private image URLs
-  or fetched payloads.
-- **Untrusted upstream error prose:** Non-200 HTTP error bodies and untrusted
-  redirect `Location` headers from external origins (for example, in the
-  authenticated image proxy), which can echo tokens or inject control
-  characters into diagnostics.
-
-Scope and bounded-read invariants:
-
-- **Unauthenticated public metadata paths:** Endpoints, manifests, and
-  diagnostics carrying neither credentials nor private user payloads (such as
-  anonymous registry or GitHub version checks in `components/updates/check.py`,
-  pinned image digests, Compose service and network names, and public catalog
-  metadata) sit outside credential-redaction scope so operational logs remain
-  useful; they still require clean diagnostic formatting and any justified read
-  bounds.
-- **Fail-closed enforcement of justified read bounds:** Never introduce
-  arbitrary size limits or quotas; where a read or body bound is explicitly
-  justified and configured (such as the native 25 MiB limit in
-  `components/hermes/public_images.py`), enforce it fail-closed by reading
-  `max + 1` bytes and rejecting oversize input with a visible error rather than
-  silently truncating with a bare `read(max)` (except documented opt-in
-  truncation limits such as bounded terminal scrollback). Visibility alone
-  never justifies adding an arbitrary limit.
-
-### `x402_treazury` endpoint readiness observer
-
-Because the pinned `x402_treazury` commit exposes no typed endpoint-readiness
-event, activation follows container logs from `StartedAt` and recognizes only
-the two exact terminal endpoint diagnostics from `deployment.rs` and
-`deployment/deferred.rs` (recoverable `ERROR` log lines do not fail activation).
-Reverify those messages with `tests/endpoint_readiness_smoke.py` whenever
-updating the treasury commit, and replace log matching once upstream adds a
-typed readiness signal. Closing the controller's input pipe cancels remote
-probes immediately with no extra startup deadline.
-
 ## Local upstream candidate qualification
 
 The [submission plan](plans/hermes-upstream-prep.md#1-branches-to-submit)
@@ -711,114 +760,35 @@ prompt surface, approval, cron, MCP, desktop, browser, gateway, voice, and SSH
 suites; the 4 file-mode failures in `tests/cron/test_file_permissions.py`
 reproduce identically on unmodified v1.1.1 in the same container), Desktop
 `tsc --noEmit` plus Vitest (47 files, 641 tests), and `ui-tui` `tsc --noEmit`
-plus Vitest (2 files, 16 tests). After merging the review-remediation fixes on
+plus Vitest (2 files, 16 tests). After merging review-remediation fixes on
 `W3-1` (`95ce1807b9`) and `W3-3` (`cbb5f5a0d2`, `69548f5a9b`) into
-`stack-patches/v1.1.1/combined` (`6322613102`), the affected wave checks and
-combined `W3-1`/`W3-3`/`W4-5` suites (including the `browser_exec` cron
-`always_llm` guardian probe, `test_cronjob_edit_approval.py`,
-`test_executor_script.py`, `test_ssh_attachments.py`, `test_browser_use_cli.py`,
-and wire-contract suites) pass. With downstream patches `0002`-`0004` and
-`0008`-`0010` applied, `make hermes-ui-test` typechecks the full renderer and
-passes 31 files (614 tests). Cross-engine qualification for v1.1.1 is recorded
-in [Packaged Hermes qualification](#packaged-hermes-qualification).
-
-For v1.0.8, the combined Python run at `edb40ae37b` covers changed tests,
-cron, MCP, and related suites. It reports 5,352 passes, 45 skips, and 28
-failures across 406 files. The same tests fail on unmodified v1.0.8 in
-Doctor, file permissions, browser cleanup, browser screenshots, and the
-update command. After the remaining gateway, SSH, and cron fixes, the
-focused run at `6845c3e6ea` passes 400 tests across 41 files with eight
-skips (on top of the 881-test run at `8f2e8f4f1f`). Regenerating the OpenRPC
-contracts and serve-handler ledger produces no changes.
-
-Two environment checks in the combined replay are advisory.
-`hermes_cli/env_loader.py` uses the process environment to resolve
-configuration in the current process. The browser runner copies the
-executor environment that `tools/browser_use_executor.py` builds with
-`env -i`. Neither site passes the gateway environment to model code.
-
-The combined Desktop and Electron suites pass 492 tests and
-skip four. The TUI passes 46 tests. Both TypeScript projects typecheck.
-With the downstream patches and private content renderer in place, the
-Desktop project typechecks and passes 687 tests across 34 files with four
-skips. These runs overlap.
-
-The downstream WebApp route suites pass 195 tests. One upstream relay test
-expects exactly one Content Security Policy header. Private Hermes keeps
-the upstream `sandbox` header and adds two policies. Separate fixture checks
-confirm all three headers, attachment handling, cache restrictions, blocked
-redirects, and authentication on transfer and experiment routes. Cross-engine
-qualification for v1.0.8 passed on all three targets before being superseded by
-v1.1.1 above.
+`stack-patches/v1.1.1/combined` (`6322613102`), `scripts/check --base
+4f19896848` and the updated `W3-1`, `W3-3`, and `W4-5` suites pass, and with
+downstream patches `0002`-`0004` and `0008`-`0010` applied,
+`make hermes-ui-test` typechecks the full renderer and passes 31 files (614
+tests). Cross-engine qualification for v1.1.1 is recorded in
+[Packaged Hermes qualification](#packaged-hermes-qualification).
 
 For `origin/main` (`6f45ed3342`), all 17 rebased wave branches (`W1-1` through
 `W4-6`) pass `git show --check` (all 110 commits), `scripts/check --base`
 (0 blocking), and focused Python and Desktop suites in offline Linux ARM64
 Docker (`upstream_work/wave-rebase-evidence/main/`). A tree-equivalent
-temporary 17-branch combined merge (`a3a6d57736`, removed after verification;
-subsequent `W1-2` intermediate commit-3 cleanup and `W4-1` and `W4-4`
-commit-message cleanups left identical branch trees) passes
-`scripts/check --base 6f45ed3342` (24 checks, 1 skipped, 0 blocking, 2 known
-advisory env checks), combined Python suites (621 passed and 10 skipped across
-two batches, including zero-diff OpenRPC contracts, prompt surface,
+temporary 17-branch combined merge (`a3a6d57736`, removed after verification)
+passes `scripts/check --base 6f45ed3342` (24 checks, 1 skipped, 0 blocking, 2
+known advisory env checks), combined Python suites (621 passed and 10 skipped
+across two batches, including zero-diff OpenRPC contracts, prompt surface,
 serve-handler ledger, and docs drift), Desktop and Electron `tsc --noEmit` (0
-errors), and Desktop and Electron Vitest (22 files, 615 passed, 4 skipped),
-plus the 11 `W4-4` voice Desktop Vitest suites (157 passed in
+errors), Desktop and Electron Vitest (22 files, 615 passed, 4 skipped), and
+the 11 `W4-4` voice Desktop Vitest suites (157 passed in
 `main/W4-4-desktop.log`). `ui-tui` `tsc` and Vitest were not re-run on this
 `origin/main` hop because the offline Desktop build image omits
-`ui-tui/node_modules`. Earlier `origin/main` (`5ed9f859d0`) verification
-(`000c7b08be`) also passed `scripts/check --base 5ed9f859d0` (25 checks, 0
-blocking), Desktop and Electron Vitest (19 `ui-node` and 119 `electron`
-passed, 4 skipped), and `ui-tui` `tsc --noEmit` plus 16 Vitest tests.
+`ui-tui/node_modules`.
 
-For v1.0.6 the review covers all 17 branches and the remaining downstream
-patches. The combined Desktop and Electron run passes 485 tests with four
-skips. The TUI passes 46 tests. Both TypeScript projects typecheck.
-The renderer with downstream changes also typechecks and passes 632 tests
-across 29 files with four skips. Regenerating the gateway contracts and
-serve-handler ledger produces no diff.
-
-The combined Python run covers changed test files, cron, MCP, configuration,
-and related suites. It reports 5,814 passes, 49 skips, and 28 failures across
-452 files. The same environment reproduces 26 failures on unmodified v1.0.6
-in file permission, configuration, update, and Doctor checks. The two other
-failures involve a desktop probe fixture and the supervisor registry during
-cloud browser replacement. After fixes, 316 tests pass and 12 skip across
-14 focused files, including both failures. The final SSH and cron run passes
-259 tests across 15 files. These runs overlap.
-
-Two separate Matrix updater fixtures also fail on the release baseline.
-The offline container lacks `uv` on the default search path and a cached
-wheel needed for installation. Windows path checks use `PureWindowsPath`
-on Linux.
-
-### Earlier upstream test results
-
-The table below covers the v1.0.2 replay. The Wave 4 topics and branch
-names in that release differ from the current submission plan.
-
-| Candidate | Recorded passing checks (`v1.0.2` `750c82d8c6`) | Scope |
-| --- | --- | --- |
-| `W1-1`: managed configuration (`fix/managed-config`) | 25/25 `scripts/check`, 119 Python tests across 14 config, dotenv, and managed-scope files (2 skipped) | Strict reads, dotenv bootstrap and reload precedence, routed interpolation, secret ownership |
-| `W1-2`: SSH workspace fixes (`fix/ssh-workspace`) | 25/25 `scripts/check`, Python tests across 14 files, `ui-tui` `tsc` and 28 Vitest tests | Browser-profile and launch-lock sync exclusion, checkpoint host refusal, read baselines, search filtering, executor version and path checks before edits |
-| `W1-3`: desktop and browser fixes (`fix/executor-desktop-browser`) | 25/25 `scripts/check`, 145 Python tests across 8 files | Dependency probe vs. screen liveness, active desktop and permission-mode pinning, Chromium ownership, singleton cleanup, and restart recovery |
-| `W1-4`: literal SSH and OSC 7 `cwd` (`fix/terminal-ssh-cwd`) | 25/25 `scripts/check`, Desktop UI and Electron Vitest tests | Literal working-directory preservation across OSC 7, shell quoting, and SSH terminal launches |
-| `W1-5`: speech output placement (`fix/tts-output-placement`) | 25/25 `scripts/check`, 18 tests across 5 files | Profile cache placement, gateway audio attachments, and explicit internal playback destinations |
-| `W2-1`: explicit SSH client config (`feat/ssh-client-config`) | 25/25 `scripts/check`, 6 focused SSH and Doctor tests | Pinned `terminal.ssh_config` options across terminal, workspace, streams, and Doctor |
-| `W2-2`: selectable URL context (`feat/url-reference-fetching`) | 25/25 `scripts/check`, 69 reference and gateway-turn tests across 3 files | Managed `context_references.fetch_urls: false` in normal and bypass sessions, validated snapshots, fail-closed malformed config handling |
-| `W2-3`: managed tool denials (`feat/managed-tool-denials`) | 25/25 `scripts/check`, 128 policy, prompt-surface, and skill-gating tests across 5 files | CLI readiness, catalogs, prompt guidance, skill gating, `focus_pane` schema rewriting, connectors, background review, direct and deferred schemas, dispatch enforcement |
-| `W3-1`: executor desktop and browser (`feat/executor-desktop-placement`) | 25/25 `scripts/check`, 100 Python tests across 5 files, plus v1.0.2 live SSH desktop and Chromium E2E across all 3 engines | `browser.require_sandbox`, executor browser harness, `computer_use` element-tree spill translation, managed `bot_desktop.executor_only`, owner binding, raw CDP refusal, vault lease checks |
-| `W3-2`: operator shells and terminals (`feat/webapp-executor-terminals`) | 25/25 `scripts/check`, 117 Python tests across 7 files, Desktop UI Vitest tests | Placement pinning, viewer ownership, relayed `terminal.read` scoping, managed `!` shell and `shell.cwd` routing, TUI paste, queue, and cancel, CLI reconnects |
-| `W3-3`: managed SSH isolation (`feat/ssh-executor-isolation`) | 25/25 `scripts/check`, 134 Python tests across 9 files, Desktop UI Vitest tests | Applied SSH write roots, project selection, context files, `@` references, `/init`, `/diff`, WebApp files and Git, delegation, Kanban, gateway media and active-profile media caches, remote Python `cwd`, project skills and inline shells, and managed cron execution |
-| `W4-1`: MCP probe redirect boundary (`fix/mcp-probe-redirects`) | 25/25 `scripts/check`, 12 tests across 2 files | Leaves HTTP redirects to the MCP SDK and treats redirected diagnostic `initialize` probes as inconclusive |
-| `W4-2`: MCP 2026-07-28 keepalive (`fix/mcp-stateless-keepalive`) | 25/25 `scripts/check`, 22 tests in `test_mcp_keepalive_probe.py` | Uses `list_tools()` directly for keepalive probes on MCP protocol version `2026-07-28` or later when `tools` are advertised |
-| `W4-3`: MCP server instructions (`feat/mcp-server-instructions`) | 25/25 `scripts/check`, 19 tests across 3 files | Surfaces eager MCP servers' `InitializeResult.instructions` in the volatile system-prompt tier with scope gating, Tool Search awareness, threat scanning, and caps |
-| `W4-4`: unwrapped model-facing MCP results (`feat/mcp-unwrap-result`) | 25/25 `scripts/check`, 129 tests across all 17 `tests/tools/mcp/` files (2 skipped) | Returns plain MCP `tools/call` results unwrapped when no non-duplicate `structuredContent` or `_meta` is present, tracks MCP errors out-of-band, and disables prose failure heuristics for MCP tools |
-| `W4-5`: WebApp Technical-mode JSON highlighting (`feat/webapp-technical-json-highlighting`) | 25/25 `scripts/check`, 28 `ui-node` Vitest tests | Pretty-prints embedded JSON lines and colorizes JSON tokens inside WebApp Technical-mode tool disclosures with light and dark theme classes |
-| `W4-6`: Matrix WebApp card and E2EE setup (`feat/matrix-advanced-card-env`) | 25/25 `scripts/check`, 5 tests across 2 files | Registers advanced Matrix room, session-scope, and E2EE env keys, unhides Matrix thread and mention keys, allows password-only Matrix card setup, and adds E2EE token reuse warnings |
-| Combined 17-branch merge on `v1.0.2` (`a61a967fbe`) | 25/25 `scripts/check` (484 files, 0 blocking, 2 advisory), 619 Python tests across 46 files (3 skipped), 303 Desktop and Electron Vitest tests across 10 files (4 skipped), `ui-tui` `tsc` and 44 Vitest tests, zero-diff OpenRPC and ledger | Full cross-wave compatibility check powering `0001-upstream-candidates.patch` |
-| Combined 17-branch merge on `origin/main` (`59e88db4b9`) | 25/25 `scripts/check` (481 files, 0 blocking, 2 advisory), 486 Python tests across 27 focused files (12 skipped), Desktop `tsc --noEmit` and 432 Desktop and Electron Vitest tests across 17 files (4 skipped), `ui-tui` `tsc` and 44 Vitest tests, zero-diff OpenRPC and ledger | Cross-wave compatibility check for the 17 active submission branches on `origin/main` |
-| Deferred: WebApp content privacy (`upstream-pr/webapp-content-privacy`) | Design review only | Shared renderer ownership and authenticated consent storage and API remain open |
+Two environment checks in the combined replay are advisory:
+`hermes_cli/env_loader.py` uses the process environment to resolve
+configuration in the current process, and the browser runner copies the
+executor environment that `tools/browser_use_executor.py` builds with
+`env -i`. Neither site passes the gateway environment to model code.
 
 ### Limits and test ownership
 

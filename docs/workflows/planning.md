@@ -78,17 +78,19 @@ compatibility frameworks.
 
 Run an independent design review before substantive implementation per
 [review.md](review.md#scope-isolation-and-briefs). Resolve material findings
-before building on those decisions; when revisions change phase architecture,
-trust-boundary ownership, or security, isolation, or upgrade invariants, commit
-the revised plan and run a fresh design review on the revision before starting
-implementation (subject to the
+before building on those decisions; when revisions change scope, operator
+contracts, acceptance criteria, phase architecture, trust-boundary ownership,
+or security, isolation, or upgrade invariants, commit the revised plan and run
+a fresh design review on the revision before starting implementation (subject
+to the
 [3-review-round escalation limit](review.md#convergence-limits-and-combined-diff-exceptions)).
-Localized factual or compatibility corrections to an already-reviewed plan
-(such as pinned image or upstream Hermes commits, existing bind or volume
-preservation, exact `.env` keys, Compose service names, concrete test filters,
-or tighter test bounds) do not require another pre-implementation design-review
-cycle because they do not alter phase architecture, trust boundaries, or
-invariants; commit the update and verify it during phase implementation review.
+Localized factual corrections to an already-reviewed plan (such as pinned image
+or upstream Hermes commit hashes, exact bind, volume, or service names, `.env`
+keys, concrete test filters, or tighter test bounds -- never changes to bind or
+volume preservation design) do not require another pre-implementation
+design-review cycle because they do not alter scope, phase architecture, trust
+boundaries, or invariants; commit the update and verify it during phase
+implementation review.
 
 ## Agent handoff and progress updates
 
@@ -213,21 +215,15 @@ not turn plan execution, test execution, or evidence collection into a separate
 orchestration or recovery framework.
 
 1. **Validate and commit each phase:** Validate behavior with focused tests and
-   controlled fixtures before committing each phase:
-   - Cover both Docker and rootless Podman for runtime changes and record
-     engine, Compose provider, platform, and filesystem limits. Unavailable
-     checks and missing engine coverage are missing coverage, never passes.
-   - Reuse still-valid evidence across unchanged components; documentation-only
-     changes do not need runtime suites.
-   - Security changes require both allowed-path and forbidden-path tests, plus
-     dependency-failure and restart behavior.
-   - Keep test fixtures isolated from operator state and secrets, serialize
-     tests that share fixed networks or runtime state, verify that filtered
-     test runs (`python3 -m unittest -k`, `pytest -k`, or `vitest`) execute
-     nonzero tests (`unittest` exits 0 on `Ran 0 tests`), and avoid arbitrary
-     resource limits or work deadlines.
-   - Commit each phase with its tests and owning guide updates, then run an
-     independent per-commit review on the exact phase SHA.
+   controlled fixtures per
+   [checks and qualification](../../AGENTS.md#checks-and-qualification) and
+   [security-boundary test rules](../development.md#security-boundary-test-rules)
+   before committing each phase (covering Docker and rootless Podman for
+   runtime changes, recording engine, Compose provider, platform, and
+   filesystem limits, and reusing still-valid evidence across unchanged
+   components; documentation-only changes do not need runtime suites). Commit
+   each phase with its tests and owning guide updates, then run an independent
+   per-commit review on the exact phase SHA.
 2. **Track fixes cleanly:** Use
    [per-commit and fixup tracking](review.md#per-commit-and-fixup-tracking) to
    separate series-introduced defects (`--fixup`) from standalone bug fixes,
@@ -246,10 +242,10 @@ orchestration or recovery framework.
    [3-review-round escalation limit](review.md#convergence-limits-and-combined-diff-exceptions).
 
 Keep plan-review boundaries clear: new hardening must address a concrete threat
-within the agreed trust model, reviewer suggestions are proposals rather than
-automatic scope expansion or authorization for extra services, migrations,
-frameworks, spending, or publication, and delegating work never grants extra
-access, spending, or publication authority.
+within the agreed trust model, and follow
+[authority limits](../../AGENTS.md#authority-limits) (reviewer suggestions are
+proposals rather than automatic scope expansion or authorization for extra
+services, migrations, or frameworks).
 
 ## Whole-changeset review before plan removal
 
@@ -310,20 +306,17 @@ retain it as a reference, in which case keep it marked as a reference):
    (`git diff <base>..HEAD`). If material defects emerge, resolve them per the
    [post-convergence defect rule](review.md#local-branch-squashing-and-post-squash-review)
    until clean (subject to the
-   [3-review-round escalation limit](review.md#convergence-limits-and-combined-diff-exceptions)).
+   [2-review-round cleanup escalation limit](review.md#convergence-limits-and-combined-diff-exceptions)).
 
-Respect [authority limits](../../AGENTS.md#authority-limits) for history
-rewrites, pushing, merging, publishing, live Funnel enrollment, funded wallet
-operations, and private state, and never squash
-`stack-patches/<release>/combined`. Existing task authorization remains valid;
-do not repeatedly ask for approval on already authorized work.
+Respect [authority limits](../../AGENTS.md#authority-limits) and never squash
+`stack-patches/<release>/combined`.
 
 ## Report state at handoff
 
-When executing a plan, verify before handing off to the user that the opening
-status block, `### Execution checkpoints`, and
-`#### Open findings and next action` (for in-progress plans) match the checkout
-per [Updating progress in place](#updating-progress-in-place). Keep the summary
+Before handing off completed or paused work (for an active plan, verify first
+that the opening status block, `### Execution checkpoints`, and
+`#### Open findings and next action` match the checkout per
+[Updating progress in place](#updating-progress-in-place)), keep the summary
 proportional to the task and report:
 
 - What changed.
