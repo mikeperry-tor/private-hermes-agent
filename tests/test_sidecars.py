@@ -74,9 +74,12 @@ class SidecarOverlayTests(unittest.TestCase):
             '0002-anymd-pdf-extractor.patch',
             '0003-path-prefix-filter-and-readonly.patch',
             '0004-sqlite-vec-option.patch',
+            '0005-mcp-reindex-trigger.patch',
         ):
             self.assertIn(name, dockerfile)
             self.assertTrue((ROOT / 'sidecars' / 'bibliotheque' / 'patches' / name).is_file())
+        bib_env = (ROOT / 'sidecars' / 'bibliotheque' / '.env.example').read_text()
+        self.assertIn('BIBLIOTHEQUE_ALLOW_MCP_REINDEX=false', bib_env)
         dockerignore = (ROOT / 'sidecars' / 'bibliotheque' / '.dockerignore').read_text().splitlines()
         self.assertIn('*', dockerignore)
         self.assertIn('!Dockerfile', dockerignore)

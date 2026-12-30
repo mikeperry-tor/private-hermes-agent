@@ -46,7 +46,8 @@ RUN set -eu; \
       0001-remote-embeddings.patch \
       0002-anymd-pdf-extractor.patch \
       0003-path-prefix-filter-and-readonly.patch \
-      0004-sqlite-vec-option.patch; do \
+      0004-sqlite-vec-option.patch \
+      0005-mcp-reindex-trigger.patch; do \
       test -f "/tmp/patches/${p}" || exit 1; \
       git apply --check "/tmp/patches/${p}" || exit 1; \
       git apply "/tmp/patches/${p}" || exit 1; \

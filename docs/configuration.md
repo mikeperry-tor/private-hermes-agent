@@ -1202,29 +1202,35 @@ namespace removal or stay bound to a dead namespace (see
 [failure behavior and shared-namespace restarts](architecture.md#failure-behavior-and-shared-namespace-restarts)).
 
 `sidecars/bibliotheque/` builds pinned `dyiapanis/bibliotheque` commit
-`c181e05ea8a18f6642355c5ffcc779161108aad5` with four narrow, opt-in build-time
+`c181e05ea8a18f6642355c5ffcc779161108aad5` with five narrow, opt-in build-time
 patches (`0001-remote-embeddings.patch`, `0002-anymd-pdf-extractor.patch`,
-`0003-path-prefix-filter-and-readonly.patch`, and
-`0004-sqlite-vec-option.patch`) and copies the pinned `anymd` binary for PDF
-extraction. Runtime serving runs read-only (`BIBLIOTHEQUE_READ_ONLY=1`) with
-bearer authentication (`BIBLIOTHEQUE_HTTP_TOKEN`), a read-only document mount,
-and a named `bibliotheque-data` volume for SQLite WAL safety; bulk indexing
-runs explicitly via `./scripts/sidecars.py bibliotheque reindex /data/pdfs`,
-which stages updates incrementally when the embedder stamp matches (re-embedding
-only new or modified files and reaping deleted ones) and publishes atomically
-via SQLite `backup()`. Pass `--full` to force a full rebuild (required if a
-provider changes embedding dimensions or swaps weights behind the same model
-name) or `--replace` if you intentionally want to clear a populated corpus or
-drop previously indexed roots. To run incremental reindexing automatically in
+`0003-path-prefix-filter-and-readonly.patch`, `0004-sqlite-vec-option.patch`,
+and `0005-mcp-reindex-trigger.patch`) and copies the pinned `anymd` binary for
+PDF extraction. Runtime serving runs read-only (`BIBLIOTHEQUE_READ_ONLY=1`)
+with bearer authentication (`BIBLIOTHEQUE_HTTP_TOKEN`), a read-only document
+mount, and a named `bibliotheque-data` volume for SQLite WAL safety; bulk
+indexing runs explicitly via
+`./scripts/sidecars.py bibliotheque reindex /data/pdfs`, which stages updates
+incrementally when the embedder stamp matches (re-embedding only new or
+modified files and reaping deleted ones) and publishes atomically via SQLite
+`backup()`. Pass `--full` to force a full rebuild (required if a provider
+changes embedding dimensions or swaps weights behind the same model name) or
+`--replace` if you intentionally want to clear a populated corpus or drop
+previously indexed roots. To run incremental reindexing automatically in
 the background on startup and N minutes after each run completes inside the
 sidecar container, set `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES` (default `0`,
-disabled) in `sidecars/bibliotheque/.env`. Note that the configured embedding endpoint receives
-extracted document text, filenames, parent directory names, and search queries.
-Drop each patch as upstream `bibliotheque` adds equivalent support; once all
-four land upstream, operators can either keep the unpatched HTTP sidecar for
-stronger credential isolation or converge on the upstream in-gateway Hermes
-plugin (using `HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS` or the internal
-`inference` Teep endpoint).
+disabled) in `sidecars/bibliotheque/.env`. Set
+`BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true` (default `false`) to also expose a
+zero-argument `bibliotheque_reindex` MCP trigger that runs the same
+`.reindex.lock`-serialized staged incremental reindex in the background without
+unlocking arbitrary `path` or `root` arguments. Note that the configured
+embedding endpoint receives extracted document text, filenames, parent
+directory names, and search queries. Drop each patch as upstream `bibliotheque`
+adds equivalent support; once all five land upstream, operators can either keep
+the unpatched HTTP sidecar for stronger credential isolation or converge on the
+upstream in-gateway Hermes plugin (using
+`HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS` or the internal `inference` Teep
+endpoint).
 
 **Isolation boundaries and limits:**
 

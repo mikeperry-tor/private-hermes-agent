@@ -7,13 +7,15 @@ listening on `<prefix>.84.3:8601`.
 
 The serving container runs in read-only MCP mode (`BIBLIOTHEQUE_READ_ONLY=1`),
 exposing `bibliotheque_search`, `bibliotheque_browse`, and
-`bibliotheque_status`. `bibliotheque_browse` lists indexed directories (with recursive file counts) and
-files up to a requested depth (with `limit` and `offset` pagination), returning
-absolute paths under `/data/pdfs` that match `bibliotheque_search` and `anymd`
-when `BIBLIOTHEQUE_DOCS_DIR` and `ANYMD_DOCS_DIR` point to the same host tree
-(these tools also accept paths relative to `/data/pdfs`). Do not install or
-enable the in-gateway `bibliotheque` Hermes plugin at the same time; both expose
-the same tool names, and the plugin would maintain a separate local index inside
+`bibliotheque_status` (plus an optional zero-argument `bibliotheque_reindex`
+trigger when `BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true`). `bibliotheque_browse`
+lists indexed directories (with recursive file counts) and files up to a
+requested depth (with `limit` and `offset` pagination), returning absolute
+paths under `/data/pdfs` that match `bibliotheque_search` and `anymd` when
+`BIBLIOTHEQUE_DOCS_DIR` and `ANYMD_DOCS_DIR` point to the same host tree (these
+tools also accept paths relative to `/data/pdfs`). Do not install or enable the
+in-gateway `bibliotheque` Hermes plugin at the same time; both expose the same
+tool names, and the plugin would maintain a separate local index inside
 `hermes`.
 
 ## 1. Allowlist the MCP port and embedding endpoint
@@ -95,6 +97,12 @@ Key settings in `sidecars/bibliotheque/.env`:
   `60` to run incremental reindexing at container startup and 60 minutes after
   each run finishes). Set `BIBLIOTHEQUE_REINDEX_ON_START=false` to skip the
   startup run.
+- `BIBLIOTHEQUE_ALLOW_MCP_REINDEX`: Optional boolean (`false` by default). Set
+  `true` to expose a zero-argument `bibliotheque_reindex` MCP tool alongside
+  `BIBLIOTHEQUE_READ_ONLY=1` so an agent (for example, after curating documents
+  with `library-curator`) can trigger a single-flight background incremental
+  reindex of `/data/pdfs` using the same `.reindex.lock`-serialized staged
+  pipeline. When enabled, `bibliotheque_status` also reports `last_reindex`.
 
 On Linux hosts with private (`0600`/`0700`) document trees, see
 [Linux document-directory permissions](../README.md#linux-document-directory-permissions)
@@ -156,7 +164,7 @@ In `hermes-config` or the WebApp MCP settings, add an HTTP MCP server:
 ## Updating pinned `bibliotheque` and `anymd`
 
 [Dockerfile](Dockerfile) pins an exact 40-character upstream
-`BIBLIOTHEQUE_COMMIT` and a pinned `anymd` image digest because the four local
+`BIBLIOTHEQUE_COMMIT` and a pinned `anymd` image digest because the five local
 patches under `patches/` apply at build time and depend on `anymd`'s CLI flags.
 To bump `bibliotheque`:
 
@@ -179,7 +187,8 @@ To bump `bibliotheque`:
    ./scripts/sidecars.py bibliotheque build
    docker run --rm --entrypoint python3 private-hermes-bibliotheque:local \
      -m unittest tests/test_remote_reindex.py tests/test_anymd_pdf_extractor.py \
-     tests/test_browse_and_readonly.py tests/test_sqlite_vec.py
+     tests/test_browse_and_readonly.py tests/test_sqlite_vec.py \
+     tests/test_mcp_reindex.py
    ./scripts/sidecars.py bibliotheque down
    ./scripts/sidecars.py bibliotheque up
    ```

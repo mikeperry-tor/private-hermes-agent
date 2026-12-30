@@ -1,0 +1,826 @@
+From f0430a730a1bd6181824ddd8d012d6d9792db899 Mon Sep 17 00:00:00 2001
+From: Private Hermes <dev@private-hermes.local>
+Date: Wed, 30 Dec 2026 07:51:46 +0000
+Subject: [PATCH] feat(mcp): add opt-in single-flight bibliotheque_reindex
+ trigger
+
+---
+ scripts/mcp_http_server.py |  47 ++++-
+ scripts/mcp_server.py      | 287 ++++++++++++++++++++++++++--
+ tests/test_mcp_reindex.py  | 376 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 695 insertions(+), 15 deletions(-)
+ create mode 100644 tests/test_mcp_reindex.py
+
+diff --git a/scripts/mcp_http_server.py b/scripts/mcp_http_server.py
+index 3ae4b9a..86d5be4 100644
+--- a/scripts/mcp_http_server.py
++++ b/scripts/mcp_http_server.py
+@@ -17,6 +17,7 @@ host as a DNS-rebinding guard. stdlib-only, no new dependencies.
+ import hmac
+ import json
+ import os
++import signal
+ import sys
+ import threading
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+@@ -164,7 +165,11 @@ def main():
+               file=sys.stderr)
+         return 1
+ 
+-    table = stdio._table()
++    try:
++        table = stdio._table()
++    except ValueError as exc:
++        print(f"[bibliotheque] configuration error: {exc}", file=sys.stderr)
++        return 2
+     schemas = [{"name": n, "description": d,
+                 "inputSchema": {"type": "object", "properties": p, "required": r}}
+                for n, d, _, p, r in table]
+@@ -172,12 +177,48 @@ def main():
+ 
+     srv = McpHTTPServer((host, port), lambda req: stdio.route(req, schemas, handlers),
+                         token, _LOOPBACK | {host})
+-    print(f"[bibliotheque-http] serving MCP 2026-07-28 on http://{host}:{port}/mcp",
+-          file=sys.stderr)
++    r_fd, w_fd = os.pipe()
++    os.set_blocking(w_fd, False)
++
++    def _shutdown_watcher():
++        try:
++            if os.read(r_fd, 1):
++                srv.shutdown()
++        except OSError:
++            pass
++        finally:
++            try:
++                os.close(r_fd)
++            except OSError:
++                pass
++
++    watcher = threading.Thread(target=_shutdown_watcher, daemon=True)
++    watcher.start()
++
++    def _on_signal(_signum, _frame):
++        try:
++            os.write(w_fd, b"\x00")
++        except OSError:
++            pass
++
++    prev_term = signal.signal(signal.SIGTERM, _on_signal)
++    prev_int = signal.signal(signal.SIGINT, _on_signal)
+     try:
++        print(f"[bibliotheque-http] serving MCP 2026-07-28 on http://{host}:{port}/mcp",
++              file=sys.stderr)
+         srv.serve_forever()
+     except KeyboardInterrupt:
+         pass
++    finally:
++        signal.signal(signal.SIGTERM, prev_term)
++        signal.signal(signal.SIGINT, prev_int)
++        try:
++            os.close(w_fd)
++        except OSError:
++            pass
++        watcher.join(timeout=2)
++        srv.server_close()
++        stdio._REINDEX_MANAGER.shutdown()
+     return 0
+ 
+ 
+diff --git a/scripts/mcp_server.py b/scripts/mcp_server.py
+index 6cb086e..ac136ed 100644
+--- a/scripts/mcp_server.py
++++ b/scripts/mcp_server.py
+@@ -11,9 +11,18 @@ revision (server/discover, -32022 version rejection, resultType on results);
+ requests without one get the legacy initialize handshake (<= 2025-11-25
+ revisions), which is what Agent Plugins v1 hosts and current MCP clients speak.
+ """
++from datetime import datetime, timezone
+ import json
+ import os
++import re
++import subprocess
+ import sys
++import threading
++
++try:
++    import fcntl
++except ImportError:
++    fcntl = None
+ 
+ _server_dir = os.path.dirname(os.path.abspath(__file__))
+ _repo_root = os.path.dirname(_server_dir)
+@@ -45,6 +54,234 @@ def _is_read_only() -> bool:
+     return os.environ.get("BIBLIOTHEQUE_READ_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
+ 
+ 
++def _allow_mcp_reindex() -> bool:
++    raw = os.environ.get("BIBLIOTHEQUE_ALLOW_MCP_REINDEX")
++    if raw is None or not raw.strip():
++        return False
++    val = raw.strip().lower()
++    if val in ("1", "true", "yes", "on"):
++        return True
++    if val in ("0", "false", "no", "off"):
++        return False
++    raise ValueError("BIBLIOTHEQUE_ALLOW_MCP_REINDEX must be true or false.")
++
++
++def _validated_reindex_path() -> str:
++    raw = (os.environ.get("BIBLIOTHEQUE_REINDEX_PATH") or "").strip()
++    if not raw or not raw.startswith("/") or "\x00" in raw or ".." in raw.split("/"):
++        raise ValueError("BIBLIOTHEQUE_REINDEX_PATH must be a normalized absolute directory path.")
++    stripped = raw.rstrip(os.sep) or os.sep
++    if os.path.islink(stripped) or not os.path.isdir(stripped):
++        raise ValueError("BIBLIOTHEQUE_REINDEX_PATH must be an existing non-symlink directory.")
++    return stripped
++
++
++_SAFE_SUMMARY_RE = re.compile(
++    r"^(?:reindex (?:complete|failed|refused):|\[[^\]]+\] processed=\d+|resuming staged reindex)"
++)
++_MAX_CAPTURE_BYTES = 4096
++
++
++class _ReindexManager:
++    """Single-flight background runner for scripts/reindex.py --summary-only."""
++
++    def __init__(self) -> None:
++        self._lock = threading.Lock()
++        self._proc: subprocess.Popen | None = None
++        self._thread: threading.Thread | None = None
++        self._shutting_down = False
++        self._last: dict | None = None
++
++    def status(self) -> dict | None:
++        with self._lock:
++            return dict(self._last) if self._last is not None else None
++
++    @staticmethod
++    def _external_lock_held(corpus_root: str) -> bool:
++        if fcntl is None:
++            return False
++        lock_path = os.path.join(corpus_root, ".corpus", ".reindex.lock")
++        if not os.path.exists(lock_path) or os.path.islink(lock_path):
++            return False
++        fd = None
++        try:
++            fd = os.open(lock_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
++            try:
++                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
++            except BlockingIOError:
++                return True
++            fcntl.flock(fd, fcntl.LOCK_UN)
++            return False
++        except OSError:
++            return False
++        finally:
++            if fd is not None:
++                os.close(fd)
++
++    def _wait_worker(self, proc: subprocess.Popen) -> None:
++        safe_lines: list[str] = []
++        partial = bytearray()
++        overflowed = False
++        rc: int | None = None
++
++        def _consume_line(raw_line: bytes) -> None:
++            text = raw_line.decode("utf-8", errors="replace").strip()
++            if _SAFE_SUMMARY_RE.match(text):
++                safe_lines.append(text[:400])
++                if len(safe_lines) > 3:
++                    del safe_lines[0]
++
++        try:
++            try:
++                if proc.stdout is not None:
++                    while True:
++                        chunk = proc.stdout.read(1024)
++                        if not chunk:
++                            break
++                        start = 0
++                        while True:
++                            nl = chunk.find(b"\n", start)
++                            if nl == -1:
++                                rem = chunk[start:]
++                                if not overflowed:
++                                    if len(partial) + len(rem) <= _MAX_CAPTURE_BYTES:
++                                        partial.extend(rem)
++                                    else:
++                                        partial.clear()
++                                        overflowed = True
++                                break
++                            seg = chunk[start:nl]
++                            if not overflowed:
++                                if len(partial) + len(seg) <= _MAX_CAPTURE_BYTES:
++                                    partial.extend(seg)
++                                    _consume_line(bytes(partial))
++                                partial.clear()
++                            else:
++                                overflowed = False
++                            start = nl + 1
++                    if partial and not overflowed:
++                        _consume_line(bytes(partial))
++            except OSError:
++                pass
++            finally:
++                if proc.stdout is not None:
++                    try:
++                        proc.stdout.close()
++                    except OSError:
++                        pass
++            try:
++                rc = proc.wait()
++            except OSError:
++                rc = -1
++        finally:
++            finished = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++            summary = " | ".join(safe_lines)[-400:] if safe_lines else ""
++            with self._lock:
++                if self._proc is proc:
++                    self._proc = None
++                    self._thread = None
++                    exit_code = -1 if rc is None else rc
++                    state = "succeeded" if exit_code == 0 else "failed"
++                    prev = dict(self._last or {})
++                    prev.update({
++                        "state": state,
++                        "finished_utc": finished,
++                        "exit_code": exit_code,
++                        "summary": summary or (f"reindex exited with status {exit_code}" if exit_code != 0 else "reindex complete"),
++                    })
++                    self._last = prev
++
++    def trigger(self) -> dict:
++        from core import tools as T
++        reindex_path = _validated_reindex_path()
++        corpus_root = T._root(None)
++        with self._lock:
++            if self._shutting_down:
++                return {"status": "shutting_down", "last_reindex": dict(self._last) if self._last else None}
++            if self._proc is not None:
++                return {
++                    "status": "already_running",
++                    "source": "mcp",
++                    "last_reindex": dict(self._last) if self._last else None,
++                }
++            if self._external_lock_held(corpus_root):
++                return {
++                    "status": "already_running",
++                    "source": "external",
++                    "last_reindex": dict(self._last) if self._last else None,
++                }
++            cmd = [
++                sys.executable,
++                os.path.join(_server_dir, "reindex.py"),
++                "--root",
++                corpus_root,
++                "--summary-only",
++                reindex_path,
++            ]
++            proc = subprocess.Popen(
++                cmd,
++                stdin=subprocess.DEVNULL,
++                stdout=subprocess.PIPE,
++                stderr=subprocess.STDOUT,
++            )
++            prev_last = self._last
++            started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++            self._proc = proc
++            self._last = {
++                "state": "running",
++                "started_utc": started,
++                "finished_utc": None,
++                "exit_code": None,
++                "summary": "",
++            }
++            thread = threading.Thread(target=self._wait_worker, args=(proc,), daemon=True)
++            self._thread = thread
++            try:
++                thread.start()
++            except Exception:
++                self._proc = None
++                self._thread = None
++                self._last = prev_last
++                if proc.stdout is not None:
++                    try:
++                        proc.stdout.close()
++                    except OSError:
++                        pass
++                try:
++                    proc.terminate()
++                    proc.wait(timeout=5)
++                except (OSError, subprocess.TimeoutExpired):
++                    try:
++                        proc.kill()
++                        proc.wait(timeout=5)
++                    except (OSError, subprocess.TimeoutExpired):
++                        pass
++                raise
++            return {"status": "started", "last_reindex": dict(self._last)}
++
++    def shutdown(self, timeout: float = 10.0) -> None:
++        with self._lock:
++            self._shutting_down = True
++            proc = self._proc
++            thread = self._thread
++        if proc is not None and proc.poll() is None:
++            try:
++                proc.terminate()
++            except OSError:
++                pass
++        if thread is not None and thread.is_alive():
++            thread.join(timeout=timeout)
++        if proc is not None and proc.poll() is None:
++            try:
++                proc.kill()
++                proc.wait(timeout=5)
++            except (OSError, subprocess.TimeoutExpired):
++                pass
++
++
++_REINDEX_MANAGER = _ReindexManager()
++
++
+ def _is_remote_text_only() -> bool:
+     try:
+         from core import engine
+@@ -57,12 +294,17 @@ def _is_remote_text_only() -> bool:
+ def _server_instructions() -> str:
+     if _is_read_only():
+         remote = _is_remote_text_only()
+-        base = (
+-            "Read-only text document corpus: search and browse indexed files "
++        allow_reindex = _allow_mcp_reindex()
++        reindex_hint = (
++            "(call bibliotheque_reindex after adding, moving, or archiving files in the corpus)."
++            if allow_reindex else
+             "(indexing is managed externally)."
++        )
++        base = (
++            f"Read-only text document corpus: search and browse indexed files {reindex_hint}"
+             if remote else
+-            "Read-only multimodal corpus: search and browse indexed documents, "
+-            "images, audio, and video (indexing is managed externally)."
++            f"Read-only multimodal corpus: search and browse indexed documents, "
++            f"images, audio, and video {reindex_hint}"
+         )
+         docs_root = os.environ.get("BIBLIOTHEQUE_REINDEX_PATH", "").strip()
+         root_hint = f" under {docs_root}" if docs_root else ""
+@@ -87,6 +329,7 @@ def _table():
+     """The tool table: (name, description, handler, params, required)."""
+     from core import tools as T
+     read_only = _is_read_only()
++    allow_reindex = _allow_mcp_reindex()
+     remote = _is_remote_text_only()
+     kinds = ["text"] if remote else ["text", "image", "audio", "video"]
+     search_desc = (
+@@ -127,8 +370,13 @@ def _table():
+         docs_root = os.environ.get("BIBLIOTHEQUE_REINDEX_PATH", "").strip()
+         if docs_root:
+             s["documents_root"] = docs_root
++        if allow_reindex:
++            s["last_reindex"] = _REINDEX_MANAGER.status()
+         return s
+ 
++    def _trigger_reindex():
++        return _REINDEX_MANAGER.trigger()
++
+     all_tools = [
+         ("bibliotheque_search",
+          search_desc,
+@@ -169,7 +417,19 @@ def _table():
+          "Bibliothèque corpus status: row counts by kind, corpus root, adapters.",
+          _read_only_status if read_only else T.tool_status, {}, []),
+     ]
++    if read_only and allow_reindex:
++        all_tools.append((
++            "bibliotheque_reindex",
++            "Trigger a single-flight background incremental reindex of the configured document corpus.",
++            _trigger_reindex,
++            {},
++            [],
++        ))
+     if read_only:
++        allowed_ro = {"bibliotheque_search", "bibliotheque_browse", "bibliotheque_status"}
++        if allow_reindex:
++            allowed_ro.add("bibliotheque_reindex")
++
+         def _restrict(fn, allowed_keys):
+             def _wrapped(**kwargs):
+                 extra = sorted(set(kwargs) - allowed_keys)
+@@ -192,7 +452,7 @@ def _table():
+                 req,
+             )
+             for (name, desc, fn, params, req) in all_tools
+-            if name in ("bibliotheque_search", "bibliotheque_browse", "bibliotheque_status")
++            if name in allowed_ro
+         ]
+     return all_tools
+ 
+@@ -299,13 +559,16 @@ def main():
+                for n, d, _, p, r in table]
+     handlers = {n: h for n, _, h, _, _ in table}
+ 
+-    while True:
+-        req = _read_message()
+-        if req is None:
+-            break
+-        reply = route(req, schemas, handlers)
+-        if reply is not None:
+-            _write(reply)
++    try:
++        while True:
++            req = _read_message()
++            if req is None:
++                break
++            reply = route(req, schemas, handlers)
++            if reply is not None:
++                _write(reply)
++    finally:
++        _REINDEX_MANAGER.shutdown()
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/tests/test_mcp_reindex.py b/tests/test_mcp_reindex.py
+new file mode 100644
+index 0000000..5b79cc8
+--- /dev/null
++++ b/tests/test_mcp_reindex.py
+@@ -0,0 +1,376 @@
++#!/usr/bin/env python3
++"""Unit tests for opt-in bibliotheque_reindex MCP trigger (patch 0005)."""
++from __future__ import annotations
++
++import os
++import subprocess
++import sys
++import tempfile
++import threading
++import time
++import unittest
++from unittest import mock
++
++try:
++    import fcntl
++except ImportError:
++    fcntl = None
++
++REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++if REPO not in sys.path:
++    sys.path.insert(0, REPO)
++SCRIPTS = os.path.join(REPO, "scripts")
++if SCRIPTS not in sys.path:
++    sys.path.insert(0, SCRIPTS)
++
++from core import tools  # noqa: E402
++import mcp_server  # noqa: E402
++
++
++class _FakePipe:
++    def __init__(self, payload: bytes, release: threading.Event | None = None) -> None:
++        self._data = payload
++        self._pos = 0
++        self._release = release
++        self.closed = False
++
++    def read(self, n: int = -1) -> bytes:
++        if self._release is not None:
++            self._release.wait(timeout=5)
++        if self._pos >= len(self._data):
++            return b""
++        end = len(self._data) if n < 0 else min(len(self._data), self._pos + n)
++        chunk = self._data[self._pos:end]
++        self._pos = end
++        return chunk
++
++    def close(self) -> None:
++        self.closed = True
++
++
++class _FakePopen:
++    def __init__(self, payload: bytes = b"reindex complete: 1 rows added\n", rc: int = 0, release: threading.Event | None = None) -> None:
++        self.stdout = _FakePipe(payload, release=release)
++        self._rc = rc
++        self._release = release
++        self._done = False
++        self.terminated = False
++        self.killed = False
++
++    def poll(self):
++        return self._rc if self._done else None
++
++    def wait(self, timeout=None):
++        if self._release is not None and not self.terminated and not self.killed:
++            self._release.wait(timeout=timeout or 5)
++        self._done = True
++        return self._rc
++
++    def terminate(self) -> None:
++        self.terminated = True
++        if self._release is not None:
++            self._release.set()
++
++    def kill(self) -> None:
++        self.killed = True
++        if self._release is not None:
++            self._release.set()
++
++
++class McpReindexTriggerTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self._td = tempfile.TemporaryDirectory(prefix="bib-mcp-reindex-")
++        self.root = os.path.join(self._td.name, "store")
++        self.docs = os.path.join(self._td.name, "docs")
++        os.makedirs(self.root)
++        os.makedirs(self.docs)
++        self._orig_default_root = tools.DEFAULT_ROOT
++        tools.DEFAULT_ROOT = self.root
++        self._orig_mgr = mcp_server._REINDEX_MANAGER
++        mcp_server._REINDEX_MANAGER = mcp_server._ReindexManager()
++
++    def tearDown(self) -> None:
++        mcp_server._REINDEX_MANAGER.shutdown()
++        mcp_server._REINDEX_MANAGER = self._orig_mgr
++        tools.DEFAULT_ROOT = self._orig_default_root
++        self._td.cleanup()
++
++    def test_disabled_by_default_and_invalid_env_redacted(self) -> None:
++        with mock.patch.dict(
++            os.environ,
++            {
++                "BIBLIOTHEQUE_READ_ONLY": "1",
++                "BIBLIOTHEQUE_REINDEX_PATH": self.docs,
++                "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "",
++            },
++        ):
++            table = {t[0]: t for t in mcp_server._table()}
++            self.assertNotIn("bibliotheque_reindex", table)
++            st = table["bibliotheque_status"][2]()
++            self.assertNotIn("last_reindex", st)
++            self.assertIn("managed externally", mcp_server._server_instructions())
++
++        with mock.patch.dict(
++            os.environ,
++            {"BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "SecretInvalidBool"},
++        ):
++            with self.assertRaises(ValueError) as ctx:
++                mcp_server._table()
++            self.assertNotIn("SecretInvalidBool", str(ctx.exception))
++
++    def test_enabled_tool_rejects_args_single_flight_and_updates_status(self) -> None:
++        release = threading.Event()
++        fake = _FakePopen(
++            payload=b"[/data/pdfs] processed=1 added=2 unchanged=0 skipped=0 fatal_skips=0 reaped=0\n"
++                    b"reindex complete: 2 rows added, 0 unchanged, 0 removed; embedder stamp -> remote:m:abc\n",
++            rc=0,
++            release=release,
++        )
++        with mock.patch.dict(
++            os.environ,
++            {
++                "BIBLIOTHEQUE_READ_ONLY": "1",
++                "BIBLIOTHEQUE_REINDEX_PATH": self.docs,
++                "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "true",
++                "BIBLIOTHEQUE_ROOT": self.root,
++            },
++        ):
++            table = {t[0]: t for t in mcp_server._table()}
++            self.assertIn("bibliotheque_reindex", table)
++            self.assertNotIn("bibliotheque_ingest_dir", table)
++            self.assertNotIn("bibliotheque_add_source", table)
++            self.assertIn("bibliotheque_reindex", mcp_server._server_instructions())
++
++            # Rejects any argument including path or root.
++            with self.assertRaisesRegex(ValueError, "unsupported argument"):
++                table["bibliotheque_reindex"][2](path="/etc")
++            with self.assertRaisesRegex(ValueError, "unsupported argument"):
++                table["bibliotheque_reindex"][2](root="/tmp/other")
++
++            with mock.patch.object(subprocess, "Popen", return_value=fake) as m_popen:
++                r1 = table["bibliotheque_reindex"][2]()
++                self.assertEqual(r1["status"], "started")
++                cmd = m_popen.call_args.args[0]
++                self.assertIn("--summary-only", cmd)
++                self.assertIn("--root", cmd)
++                self.assertIn(self.root, cmd)
++                self.assertEqual(cmd[-1], self.docs)
++
++                # Second call while active returns already_running without spawning another process.
++                r2 = table["bibliotheque_reindex"][2]()
++                self.assertEqual(r2["status"], "already_running")
++                self.assertEqual(r2["source"], "mcp")
++                self.assertEqual(m_popen.call_count, 1)
++
++                release.set()
++                for _ in range(100):
++                    st = table["bibliotheque_status"][2]()
++                    if st.get("last_reindex", {}).get("state") == "succeeded":
++                        break
++                    time.sleep(0.01)
++                self.assertEqual(st["last_reindex"]["state"], "succeeded")
++                self.assertEqual(st["last_reindex"]["exit_code"], 0)
++                self.assertIn("reindex complete:", st["last_reindex"]["summary"])
++
++                # Immediate follow-up reindex works with no artificial cooldown debounce.
++                fake2 = _FakePopen(payload=b"reindex complete: no changes\n", rc=0)
++                m_popen.return_value = fake2
++                r3 = table["bibliotheque_reindex"][2]()
++                self.assertEqual(r3["status"], "started")
++                self.assertEqual(m_popen.call_count, 2)
++
++    def test_external_reindex_lock_detected_and_shutdown_terminates_child(self) -> None:
++        if fcntl is None:
++            self.skipTest("fcntl unavailable")
++        corpus_dir = os.path.join(self.root, ".corpus")
++        os.makedirs(corpus_dir, exist_ok=True)
++        lock_path = os.path.join(corpus_dir, ".reindex.lock")
++        with open(lock_path, "a+") as fh:
++            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
++            try:
++                with mock.patch.dict(
++                    os.environ,
++                    {
++                        "BIBLIOTHEQUE_READ_ONLY": "1",
++                        "BIBLIOTHEQUE_REINDEX_PATH": self.docs,
++                        "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "true",
++                        "BIBLIOTHEQUE_ROOT": self.root,
++                    },
++                ), mock.patch.object(subprocess, "Popen") as m_popen:
++                    table = {t[0]: t for t in mcp_server._table()}
++                    res = table["bibliotheque_reindex"][2]()
++                    self.assertEqual(res["status"], "already_running")
++                    self.assertEqual(res["source"], "external")
++                    m_popen.assert_not_called()
++            finally:
++                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
++
++        # Shutdown terminates an active child cleanly.
++        release = threading.Event()
++        fake = _FakePopen(release=release)
++        with mock.patch.dict(
++            os.environ,
++            {
++                "BIBLIOTHEQUE_READ_ONLY": "1",
++                "BIBLIOTHEQUE_REINDEX_PATH": self.docs,
++                "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "true",
++                "BIBLIOTHEQUE_ROOT": self.root,
++            },
++        ), mock.patch.object(subprocess, "Popen", return_value=fake):
++            table = {t[0]: t for t in mcp_server._table()}
++            self.assertEqual(table["bibliotheque_reindex"][2]()["status"], "started")
++            mcp_server._REINDEX_MANAGER.shutdown(timeout=2.0)
++            self.assertTrue(fake.terminated)
++            self.assertEqual(table["bibliotheque_reindex"][2]()["status"], "shutting_down")
++
++    def test_worker_finalization_gates_next_run_and_failed_exit_recorded(self) -> None:
++        # Simulate proc1 already exited (poll() returns 0) while _wait_worker is still draining.
++        release = threading.Event()
++        fake1 = _FakePopen(payload=b"reindex complete: 1 rows added\n", rc=0, release=release)
++        fake1._done = True  # poll() returns 0 immediately while pipe read is blocked on release.
++        with mock.patch.dict(
++            os.environ,
++            {
++                "BIBLIOTHEQUE_READ_ONLY": "1",
++                "BIBLIOTHEQUE_REINDEX_PATH": self.docs,
++                "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "true",
++                "BIBLIOTHEQUE_ROOT": self.root,
++            },
++        ), mock.patch.object(subprocess, "Popen", return_value=fake1) as m_popen:
++            table = {t[0]: t for t in mcp_server._table()}
++            self.assertEqual(table["bibliotheque_reindex"][2]()["status"], "started")
++            # Even though fake1.poll() is 0, single-flight must report already_running until worker clears _proc.
++            r2 = table["bibliotheque_reindex"][2]()
++            self.assertEqual(r2["status"], "already_running")
++            self.assertEqual(r2["source"], "mcp")
++            self.assertEqual(m_popen.call_count, 1)
++            release.set()
++            for _ in range(100):
++                st = table["bibliotheque_status"][2]()
++                if st.get("last_reindex", {}).get("state") == "succeeded":
++                    break
++                time.sleep(0.01)
++            self.assertEqual(st["last_reindex"]["state"], "succeeded")
++
++            # Non-zero exit records failed state with fallback summary.
++            fake_fail = _FakePopen(payload=b"unmatched noise\n", rc=1)
++            m_popen.return_value = fake_fail
++            self.assertEqual(table["bibliotheque_reindex"][2]()["status"], "started")
++            for _ in range(100):
++                st = table["bibliotheque_status"][2]()
++                if st.get("last_reindex", {}).get("state") == "failed":
++                    break
++                time.sleep(0.01)
++            self.assertEqual(st["last_reindex"]["state"], "failed")
++            self.assertEqual(st["last_reindex"]["exit_code"], 1)
++            self.assertEqual(st["last_reindex"]["summary"], "reindex exited with status 1")
++
++    def test_invalid_reindex_path_rejected_and_output_sanitized(self) -> None:
++        sym = os.path.join(self._td.name, "sym-docs")
++        os.symlink(self.docs, sym)
++        for bad in ("", "relative/path", "/data/../etc", sym):
++            with mock.patch.dict(
++                os.environ,
++                {
++                    "BIBLIOTHEQUE_READ_ONLY": "1",
++                    "BIBLIOTHEQUE_REINDEX_PATH": bad,
++                    "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "true",
++                },
++            ):
++                table = {t[0]: t for t in mcp_server._table()}
++                with self.assertRaises(ValueError, msg=f"accepted path {bad!r}") as ctx:
++                    table["bibliotheque_reindex"][2]()
++                if bad:
++                    self.assertNotIn(bad, str(ctx.exception))
++
++        # Both many noisy lines and a single >4 KiB line without newline still capture final summary.
++        noisy = (b"X" * 6000) + b"\n" + (b"SECRET_PATH=/private/secret\n" * 400) + b"reindex complete: no changes\n"
++        fake_noisy = _FakePopen(payload=noisy, rc=0)
++        with mock.patch.dict(
++            os.environ,
++            {
++                "BIBLIOTHEQUE_READ_ONLY": "1",
++                "BIBLIOTHEQUE_REINDEX_PATH": self.docs,
++                "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "true",
++                "BIBLIOTHEQUE_ROOT": self.root,
++            },
++        ), mock.patch.object(subprocess, "Popen", return_value=fake_noisy):
++            table = {t[0]: t for t in mcp_server._table()}
++            self.assertEqual(table["bibliotheque_reindex"][2]()["status"], "started")
++            for _ in range(100):
++                st = table["bibliotheque_status"][2]()
++                if st.get("last_reindex", {}).get("state") == "succeeded":
++                    break
++                time.sleep(0.01)
++            self.assertEqual(st["last_reindex"]["state"], "succeeded")
++            self.assertNotIn("SECRET_PATH", st["last_reindex"]["summary"])
++            self.assertIn("reindex complete: no changes", st["last_reindex"]["summary"])
++
++        # Explicit false hides tool; invalid boolean causes mcp_http_server.main() to exit 2.
++        import mcp_http_server
++        with mock.patch.dict(
++            os.environ,
++            {"BIBLIOTHEQUE_READ_ONLY": "1", "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "false"},
++        ):
++            self.assertNotIn("bibliotheque_reindex", {t[0] for t in mcp_server._table()})
++        with mock.patch.dict(
++            os.environ,
++            {"BIBLIOTHEQUE_HTTP_HOST": "127.0.0.1", "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "bad-bool"},
++        ), mock.patch.object(mcp_server, "_bootstrap_env", return_value=True):
++            self.assertEqual(mcp_http_server.main(), 2)
++
++    def test_http_server_sigterm_shuts_down_without_spawning_thread_and_reaps_child(self) -> None:
++        import signal
++        import mcp_http_server
++
++        release = threading.Event()
++        fake = _FakePopen(release=release)
++        serving = threading.Event()
++        orig_serve = mcp_http_server.McpHTTPServer.serve_forever
++        orig_start = threading.Thread.start
++        block_new_threads = threading.Event()
++
++        def _guarded_start(t_self):
++            if block_new_threads.is_set():
++                raise AssertionError("signal handler must not spawn a new Thread")
++            return orig_start(t_self)
++
++        def _notifying_serve(srv_self, *args, **kwargs):
++            serving.set()
++            return orig_serve(srv_self, *args, **kwargs)
++
++        def _send_sigterm():
++            self.assertTrue(serving.wait(timeout=5))
++            block_new_threads.set()
++            os.kill(os.getpid(), signal.SIGTERM)
++
++        prev_term = signal.getsignal(signal.SIGTERM)
++        prev_int = signal.getsignal(signal.SIGINT)
++        with mock.patch.dict(
++            os.environ,
++            {
++                "BIBLIOTHEQUE_HTTP_HOST": "127.0.0.1",
++                "BIBLIOTHEQUE_HTTP_PORT": "0",
++                "BIBLIOTHEQUE_READ_ONLY": "1",
++                "BIBLIOTHEQUE_REINDEX_PATH": self.docs,
++                "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "true",
++                "BIBLIOTHEQUE_ROOT": self.root,
++            },
++        ), mock.patch.object(mcp_server, "_bootstrap_env", return_value=True), \
++                mock.patch.object(subprocess, "Popen", return_value=fake), \
++                mock.patch.object(mcp_http_server.McpHTTPServer, "serve_forever", _notifying_serve):
++            # Start an active background reindex before entering main() so SIGTERM must reap it.
++            self.assertEqual(mcp_server._REINDEX_MANAGER.trigger()["status"], "started")
++            killer = threading.Thread(target=_send_sigterm, daemon=True)
++            killer.start()
++            with mock.patch.object(threading.Thread, "start", _guarded_start):
++                rc = mcp_http_server.main()
++            killer.join(timeout=2)
++        self.assertEqual(rc, 0)
++        self.assertTrue(fake.terminated)
++        self.assertEqual(signal.getsignal(signal.SIGTERM), prev_term)
++        self.assertEqual(signal.getsignal(signal.SIGINT), prev_int)
++
++
++if __name__ == "__main__":
++    unittest.main()
