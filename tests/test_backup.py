@@ -665,6 +665,20 @@ class BackupValidationTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'Refusing non-interactive restore'):
                     backup.restore_backup(root, str(archive), assume_yes=False)
 
+    def test_library_drop_is_excluded_from_backup_and_restore(self):
+        self.assertIn('library-drop', backup.EXCLUDED_VOLUMES)
+        self.assertIsNone(backup._volume_key_name('volumes/library-drop.tar'))
+        self.assertFalse(backup._is_allowed_outer_member('volumes/library-drop.tar'))
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / 'drop.tar.gz'
+            _make_outer_archive(archive, {'volumes/library-drop.tar': _make_inner_tar([])})
+            with self.assertRaisesRegex(ValueError, 'Unexpected archive member'):
+                backup.validate_archive(archive)
+        with patch.object(backup.subprocess, 'check_output', side_effect=['proj_library-drop\n', 'proj_library-drop\n']), \
+                patch.object(backup, '_inspect_volumes', return_value={}) as mock_inspect:
+            self.assertEqual(backup._existing_volumes('proj'), set())
+            mock_inspect.assert_called_with([])
+
 
 if __name__ == '__main__':
     unittest.main()

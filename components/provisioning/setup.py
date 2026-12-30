@@ -38,7 +38,8 @@ def main():
         return
     paths = [path for path in LAYOUT if path != WORKSPACE] if args.action == 'storage' else None
     prepare(DATA, HERMES, WALLET, INTERNAL, paths=paths,
-            host_workspace=os.environ.get('PRIVATE_HERMES_WORKSPACE_ACLS') == '1')
+            host_workspace=os.environ.get('PRIVATE_HERMES_WORKSPACE_ACLS') == '1',
+            include_library_drop=(args.action == 'init'))
     if args.action == 'init':
         initialize(INTERNAL, HERMES, COMPONENTS / 'hermes/config.example.yaml',
                    Path('/run/webapp/auth.json'), os.environ['WEBAPP_USERNAME'],

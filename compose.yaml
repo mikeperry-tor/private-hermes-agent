@@ -88,6 +88,7 @@ services:
       - ssh-executor:/var/lib/private-hermes/ssh/executor
       - x402_treazury-auth:/var/lib/private-hermes/x402_treazury-auth
       - teep-auth:/var/lib/private-hermes/teep-auth
+      - library-drop:/var/lib/private-hermes/library-drop
       - tor-data:/var/lib/private-hermes/tor
       - tailscale-data:/var/lib/private-hermes/tailscale
       # Only the trusted, networkless setup service sees the parent.
@@ -300,6 +301,7 @@ services:
     tmpfs: [/tmp:mode=1777, /run:mode=0755]
     volumes:
       - ssh-executor:/run/executor-auth:ro
+      - library-drop:/mnt/library-drop
       - type: bind
         source: ./data/executor/home
         target: /home/runner
@@ -630,6 +632,7 @@ volumes:
   ssh-executor: {}
   x402_treazury-auth: {}
   teep-auth: {}
+  library-drop: {}
   tor-data: {}
   tailscale-data: {}
   tor-x402_treazury: {}

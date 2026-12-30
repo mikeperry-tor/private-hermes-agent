@@ -89,6 +89,20 @@ class SidecarOverlayTests(unittest.TestCase):
         self.assertIn('SIDECAR_INTEGRATIONS_LAN_ENDPOINTS=none', cmd)
         self.assertIn('ENABLED_SIDECARS=', cmd)
 
+    def test_require_empty_project_rejects_extra_sidecar_volumes(self):
+        with mock.patch.object(smoke, 'engine_command', return_value=['docker']):
+            for vol in ('anymd-cache', 'bibliotheque-data'):
+                with mock.patch.object(
+                    smoke.subprocess,
+                    'check_output',
+                    side_effect=[f'private-hermes-curator-test_{vol}\n', ''],
+                ):
+                    with self.assertRaisesRegex(RuntimeError, 'Refusing to reuse test project'):
+                        smoke.require_empty_project(
+                            'private-hermes-curator-test',
+                            extra_volumes=('anymd-cache', 'bibliotheque-data'),
+                        )
+
     def test_parse_enabled_sidecars_validation(self):
         self.assertEqual(sidecars_mod.parse_enabled_sidecars(''), [])
         self.assertEqual(sidecars_mod.parse_enabled_sidecars('none'), [])
@@ -596,6 +610,73 @@ class SidecarOverlayTests(unittest.TestCase):
                 warn_file.read_text().splitlines(),
                 ['GRE TCP checksum repair unavailable for sidecar-egress-net. Local forwarding closed for sidecar-egress-net.'],
             )
+
+    def test_shared_library_drop_volume_allowlist_is_narrow_and_fail_closed(self):
+        core = sidecars_mod.core_model_info({
+            'name': 'private-hermes',
+            'services': {'executor': {}, 'hermes': {}},
+            'volumes': {
+                'hermes-data': {'name': 'private-hermes_hermes-data'},
+                'library-drop': {'name': 'private-hermes_library-drop'},
+            },
+        })
+        base_svc = {'network_mode': 'service:sidecar-egress-net', 'cap_drop': ['ALL']}
+        drop_mount = [{'type': 'volume', 'source': 'library-drop', 'target': '/mnt/library-drop'}]
+
+        def _spec(name, *, is_custom=False):
+            return sidecars_mod.SidecarSpec(
+                spec=name,
+                directory=Path('/tmp/sidecar'),
+                compose_file=Path('/tmp/sidecar/compose.yaml'),
+                env_file=Path('/tmp/sidecar/.env'),
+                services=('svc',),
+                build_services=(),
+                is_custom=is_custom,
+            )
+
+        # Allowed: built-in library-curator with canonical local library-drop volume.
+        for vol_def in ({}, {'name': 'private-hermes_library-drop'}, {'name': 'private-hermes_library-drop', 'driver': 'local'}):
+            sidecars_mod.validate_merged_sidecar_model(
+                _spec('library-curator', is_custom=False),
+                {'services': {'svc': {**base_svc, 'volumes': drop_mount}}, 'volumes': {'library-drop': vol_def}},
+                core,
+            )
+
+        # Denied: custom sidecar (even with matching leaf name) or other built-in sidecars.
+        for denied_spec in (_spec('custom/library-curator', is_custom=True), _spec('anymd', is_custom=False)):
+            with self.assertRaisesRegex(ValueError, 'cannot mount core volume'):
+                sidecars_mod.validate_merged_sidecar_model(
+                    denied_spec,
+                    {'services': {'svc': {**base_svc, 'volumes': drop_mount}},
+                     'volumes': {'library-drop': {'name': 'private-hermes_library-drop'}}},
+                    core,
+                )
+
+        # Denied: other core volumes, volume-name aliasing, external/driver_opts/non-local overrides, or empty project.
+        bad_cases = [
+            ({'volumes': [{'type': 'volume', 'source': 'hermes-data', 'target': '/x'}]},
+             {'hermes-data': {'name': 'private-hermes_hermes-data'}}, core),
+            ({'volumes': drop_mount},
+             {'library-drop': {'name': 'private-hermes_hermes-data'}}, core),
+            ({'volumes': [{'type': 'volume', 'source': 'alias', 'target': '/mnt/library-drop'}]},
+             {'alias': {'name': 'private-hermes_library-drop'}}, core),
+            ({'volumes': drop_mount},
+             {'library-drop': {'name': 'private-hermes_library-drop', 'external': True}}, core),
+            ({'volumes': drop_mount},
+             {'library-drop': {'name': 'private-hermes_library-drop', 'driver_opts': {'device': '/etc'}}}, core),
+            ({'volumes': drop_mount},
+             {'library-drop': {'name': 'private-hermes_library-drop', 'driver': 'nfs'}}, core),
+            ({'volumes': drop_mount},
+             {'library-drop': {'name': '_library-drop'}},
+             sidecars_mod.core_model_info({'name': '', 'services': {}, 'volumes': {'library-drop': {}}})),
+        ]
+        for svc_extra, vols, test_core in bad_cases:
+            with self.assertRaisesRegex(ValueError, 'cannot mount core volume'):
+                sidecars_mod.validate_merged_sidecar_model(
+                    _spec('library-curator', is_custom=False),
+                    {'services': {'svc': {**base_svc, **svc_extra}}, 'volumes': vols},
+                    test_core,
+                )
 
 
 if __name__ == '__main__':

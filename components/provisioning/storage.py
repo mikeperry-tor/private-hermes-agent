@@ -272,7 +272,8 @@ def initialize_volume(root, uid, gid, mode, *, verify_locks=True):
         root.chmod(mode)
 
 
-def prepare(root, hermes, wallet, internal_root=None, *, host_workspace=False, paths=None):
+def prepare(root, hermes, wallet, internal_root=None, *, host_workspace=False, paths=None,
+            include_library_drop=False):
     initialize(root, ownership=True, paths=paths, host_workspace=host_workspace)
     if internal_root is not None:
         internal_root = Path(internal_root)
@@ -280,6 +281,8 @@ def prepare(root, hermes, wallet, internal_root=None, *, host_workspace=False, p
             target = internal_root / relative
             migrate_legacy_directory(root, target, relative)
             initialize_volume(target, uid, gid, mode, verify_locks=False)
+        if include_library_drop:
+            initialize_volume(internal_root / 'library-drop', 10000, 10000, 0o700, verify_locks=False)
     initialize_volume(hermes, 10000, 10000, 0o755)
     initialize_volume(wallet, 10003, 10003, 0o700)
     print('Persistent bind directories and named volumes prepared; existing files were not changed.')

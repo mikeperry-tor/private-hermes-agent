@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'components/provisioning'))
 from storage import (INTERNAL_VOLUMES, LAYOUT, MIGRATED_DIR, STAGING_NAME,
                      initialize, legacy_state_present, migrate_legacy_directory,
-                     verify_filesystem)
+                     prepare, verify_filesystem)
 sys.path.insert(0, str(ROOT / 'scripts'))
 from deployment import compose_base  # noqa: E402
 import onion_address  # noqa: E402
@@ -248,7 +248,8 @@ class PersistentStorageTests(unittest.TestCase):
         self.assertEqual(
             set(config['volumes']),
             {'tor-x402_treazury', 'hermes-data', 'x402_treazury-data',
-             'ssh-agent', 'ssh-executor', 'x402_treazury-auth', 'teep-auth', 'tor-data', 'tailscale-data'},
+             'ssh-agent', 'ssh-executor', 'x402_treazury-auth', 'teep-auth',
+             'library-drop', 'tor-data', 'tailscale-data'},
         )
         # Verify least-privilege volume mounts on mcp-config, hermes, executor, tor, onion-*, tailscale.
         mcp_volumes = {m['source'] for m in config['services']['mcp-config']['volumes'] if m['type'] == 'volume'}
@@ -267,7 +268,7 @@ class PersistentStorageTests(unittest.TestCase):
         )
         self.assertEqual(
             {(m['source'], bool(m.get('read_only'))) for m in config['services']['executor']['volumes'] if m['type'] == 'volume'},
-            {('ssh-executor', True)},
+            {('ssh-executor', True), ('library-drop', False)},
         )
         self.assertEqual(
             {(m['source'], bool(m.get('read_only'))) for m in config['services']['x402_treazury']['volumes'] if m['type'] == 'volume'},
@@ -277,10 +278,11 @@ class PersistentStorageTests(unittest.TestCase):
             {(m['source'], bool(m.get('read_only'))) for m in config['services']['teep']['volumes'] if m['type'] == 'volume'},
             {('teep-auth', True)},
         )
-        self.assertNotIn(
-            'teep-auth',
-            {m['source'] for m in config['services']['setup-storage']['volumes'] if m['type'] == 'volume'},
-        )
+        setup_volumes = {m['source'] for m in config['services']['setup']['volumes'] if m['type'] == 'volume'}
+        setup_storage_volumes = {m['source'] for m in config['services']['setup-storage']['volumes'] if m['type'] == 'volume'}
+        self.assertIn('library-drop', setup_volumes)
+        self.assertNotIn('teep-auth', setup_storage_volumes)
+        self.assertNotIn('library-drop', setup_storage_volumes)
         self.assertEqual(
             {m['source'] for m in config['services']['tailscale']['volumes'] if m['type'] == 'volume'},
             {'tailscale-data'},
@@ -312,6 +314,38 @@ class PersistentStorageTests(unittest.TestCase):
         self.assertEqual(config_readers, {'x402_treazury', 'x402_treazury-setup', 'x402_treazury-admin'})
         self.assertEqual(wallet_readers, {'setup', 'setup-storage', 'x402_treazury', 'x402_treazury-setup', 'x402_treazury-admin', 'x402_treazury-inspect'})
         self.assertEqual(set(INTERNAL_VOLUMES), {'ssh/agent', 'ssh/executor', 'x402_treazury-auth', 'tor', 'tailscale'})
+
+    def test_prepare_initializes_library_drop_only_when_requested(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            data_root = base / 'data'
+            hermes = base / 'hermes'
+            wallet = base / 'wallet'
+            internal = base / 'internal'
+            for path in (hermes, wallet):
+                path.mkdir()
+            for rel in INTERNAL_VOLUMES:
+                (internal / rel).mkdir(parents=True)
+            initialize(data_root)
+            # Storage-only preparation does not require or touch library-drop.
+            with patch('storage.os.chown'), patch('storage.verify_filesystem'):
+                prepare(data_root, hermes, wallet, internal, include_library_drop=False)
+            self.assertFalse((internal / 'library-drop').exists())
+
+            # Full setup init prepares library-drop with 10000:10000 and 0700 without legacy migration.
+            drop = internal / 'library-drop'
+            drop.mkdir(mode=0o755)
+            legacy_decoy = data_root / 'library-drop'
+            legacy_decoy.mkdir()
+            (legacy_decoy / 'keep').write_text('untouched')
+            chown_calls = []
+            with patch('storage.os.chown', side_effect=lambda *args, **kw: chown_calls.append(args)), \
+                    patch('storage.verify_filesystem'):
+                prepare(data_root, hermes, wallet, internal, include_library_drop=True)
+            self.assertIn((drop, 10000, 10000), chown_calls)
+            self.assertEqual(stat.S_IMODE(drop.stat().st_mode), 0o700)
+            self.assertEqual((legacy_decoy / 'keep').read_text(), 'untouched')
+            self.assertFalse((drop / 'keep').exists())
 
 
 if __name__ == '__main__':

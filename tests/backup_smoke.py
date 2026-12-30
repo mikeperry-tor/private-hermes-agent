@@ -196,6 +196,7 @@ if {acls!r}:
             assert manifest['items'].get('host/sidecars.tar') is True, manifest['items']
             assert 'volumes/teep-auth.tar' not in manifest['items'], manifest['items']
             assert 'volumes/tor-x402_treazury.tar' not in manifest['items'], manifest['items']
+            assert 'volumes/library-drop.tar' not in manifest['items'], manifest['items']
             print(f'PASS: make backup produced 0600 archive in 0700 backups/: {archive.name}', flush=True)
 
             # Negative check: corrupted/traversal archive is rejected before mutating live state.

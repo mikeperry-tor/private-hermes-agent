@@ -24,15 +24,17 @@ import deployment  # noqa: E402
 NAME_RE = re.compile(r'^[a-z0-9][a-z0-9_-]*\Z')
 SERVICE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]*\Z')
 SIDECAR_LABEL = 'private-hermes.sidecar'
-ENV_REQUIRED_BUILTINS = frozenset({'gitlab', 'anymd', 'bibliotheque'})
+ENV_REQUIRED_BUILTINS = frozenset({'gitlab', 'anymd', 'bibliotheque', 'library-curator'})
+ALLOWED_SHARED_VOLUMES = {'library-curator': frozenset({'library-drop'})}
 
 USAGE = """Usage: ./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|link|logs|ps|config> [args...]
 
 Built-in sidecars (under sidecars/<name>/):
-  gitlab        zereight050/gitlab-mcp (port 3002)
-  anymd         ghcr.io/sylphxai/anymd (port 8080)
-  bibliotheque  bibliotheque HTTP MCP (port 8601)
-  signal        signal-cli HTTP JSON-RPC daemon (port 8085)
+  gitlab           zereight050/gitlab-mcp (port 3002)
+  anymd            ghcr.io/sylphxai/anymd (port 8080)
+  bibliotheque     bibliotheque HTTP MCP (port 8601)
+  library-curator  curated library HTTP MCP (port 8602)
+  signal           signal-cli HTTP JSON-RPC daemon (port 8085)
 
 Custom sidecars:
   custom/<name> User-defined overlay under sidecars/custom/<name>/compose.yaml
@@ -278,15 +280,29 @@ def validate_merged_sidecar_model(sidecar: SidecarSpec, merged_model: dict, core
             raise ValueError(
                 f'Sidecar {sidecar.spec!r} service {svc_name!r} cannot use volumes_from.'
             )
+        allowed_shared = frozenset() if sidecar.is_custom else ALLOWED_SHARED_VOLUMES.get(sidecar.spec, frozenset())
         for vol in svc_def.get('volumes') or []:
             if isinstance(vol, dict) and vol.get('type') == 'volume':
                 src = vol.get('source')
                 vol_def = volumes_map.get(src) if isinstance(src, str) else None
                 resolved_name = vol_def.get('name') if isinstance(vol_def, dict) else None
                 if src in core.volumes or (resolved_name and resolved_name in core.volumes):
-                    raise ValueError(
-                        f'Sidecar {sidecar.spec!r} service {svc_name!r} cannot mount core volume {src!r}.'
+                    canonical_ok = (
+                        isinstance(src, str)
+                        and src in allowed_shared
+                        and (vol_def is None or isinstance(vol_def, dict))
+                        and (
+                            resolved_name is None
+                            or (bool(core.project_name) and resolved_name == f'{core.project_name}_{src}')
+                        )
+                        and not (vol_def or {}).get('external')
+                        and not (vol_def or {}).get('driver_opts')
+                        and (vol_def or {}).get('driver') in (None, '', 'local')
                     )
+                    if not canonical_ok:
+                        raise ValueError(
+                            f'Sidecar {sidecar.spec!r} service {svc_name!r} cannot mount core volume {src!r}.'
+                        )
         build = svc_def.get('build')
         if build:
             out_tags = []

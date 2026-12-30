@@ -50,7 +50,7 @@ ALLOWED_OUTER_MEMBERS = frozenset({
 })
 VOLUME_NAME_RE = re.compile(r'^[A-Za-z0-9_.-]+\Z')
 SIDECAR_NAME_RE = re.compile(r'^[a-z0-9][a-z0-9_-]*\Z')
-EXCLUDED_VOLUMES = frozenset({'tor-x402_treazury', 'teep-auth'})
+EXCLUDED_VOLUMES = frozenset({'tor-x402_treazury', 'teep-auth', 'library-drop'})
 EXTRA_VOLUME_MOUNT = '/var/lib/private-hermes/extra-volume'
 SIDECARS_ARCHIVE_MEMBER = 'host/sidecars.tar'
 

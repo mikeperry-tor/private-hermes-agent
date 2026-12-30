@@ -74,7 +74,7 @@ Offline maintenance jobs use minimal mounts and have no network access (except
 
 | Job | Purpose and mounts |
 | --- | --- |
-| `setup` | Full stack provisioning. Shares `<COMPOSE_PROJECT_NAME>-agent:local` with read-only root, no network, and `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Mounts persistent directories, `./config/webapp`, `./config/teep`, `hermes-data`, `x402_treazury-data`, the five internal service named volumes (`ssh-agent`, `ssh-executor`, `x402_treazury-auth`, `tor-data`, and `tailscale-data`), and the derived `teep-auth` volume for ownership, lock checks, Teep runtime config rendering, and legacy bind migration, without running the wallet CLI. |
+| `setup` | Full stack provisioning. Shares `<COMPOSE_PROJECT_NAME>-agent:local` with read-only root, no network, and `CHOWN`, `FOWNER`, `DAC_OVERRIDE`. Mounts persistent directories, `./config/webapp`, `./config/teep`, `hermes-data`, `x402_treazury-data`, the five internal service named volumes (`ssh-agent`, `ssh-executor`, `x402_treazury-auth`, `tor-data`, and `tailscale-data`), the derived `teep-auth` volume, and the `library-drop` handoff volume for ownership, lock checks, Teep runtime config rendering, and legacy bind migration, without running the wallet CLI. |
 | `hermes-config` | Runs the Hermes configuration CLI as UID/GID 10000 with only `hermes-data` mounted and no startup validation. Repairs incompatible settings without touching webapp credentials, executor paths, or wallet state. |
 | `setup-storage` | Prepares storage outside the executor workspace, runs named-volume filesystem lock probes, and provides the offline container helper (with `FSETID` alongside `CHOWN`, `FOWNER`, and `DAC_OVERRIDE`) used by `make backup` and `make restore`. |
 | `mcp-config` | Publishes the MCP bearer token and Hermes registrations using `hermes-data` and `x402_treazury-auth` (no webapp credentials, wallet, or host `data/` mounts). Disconnection runs as UID 10000 via `hermes-config` so missing auth paths never block removal. |
@@ -927,10 +927,11 @@ identity, recover the correct one before restarting.
   `setup-storage` mount the whole `data/` parent; runtime containers mount only
   their own directories or named volumes. The executor never mounts Hermes
   state, wallet files, the MCP token, or the agent SSH key.
-- The Tor SOCKS Unix socket directory (`tor-x402_treazury`) and Teep's derived
+- The Tor SOCKS Unix socket directory (`tor-x402_treazury`), Teep's derived
   runtime config volume (`teep-auth`, regenerated on `make up` from
-  `config/teep/api_key` and `TEEP_HOST_PORT`) do not need backup. `/tmp` is
-  ephemeral; `/workspace` is durable.
+  `config/teep/api_key` and `TEEP_HOST_PORT`), and the transient `library-drop`
+  handoff volume do not need backup. `/tmp` is ephemeral; `/workspace` is
+  durable.
 - `.env`, `config/`, and `data/` are Git-ignored and excluded from container
   build contexts (builds receive only `components/`).
 
@@ -1068,8 +1069,8 @@ includes that key).
   on an initialized instance detaches it from its existing volumes and creates a
   separate volume set.
 - **Runtime files:** `make backup` excludes the Tor socket volume
-  (`tor-x402_treazury`), the derived `teep-auth` volume, and the project lock
-  file (`.operation.lock`).
+  (`tor-x402_treazury`), the derived `teep-auth` volume, the transient
+  `library-drop` handoff volume, and the project lock file (`.operation.lock`).
 - **Onion identity recovery:** Restore `onion-service/` in the `tor-data` named
   volume with UID 101 / GID 102 and its private permissions. After `make down`,
   `make onion-address` can rebuild a missing `hostname` and public key from an
@@ -1252,7 +1253,14 @@ plugin (using `HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS` or the internal
   `agent-net` (`<prefix>.84.2`) can initiate connections to `<prefix>.84.3` on
   allowlisted ports. Each sidecar keeps its own filesystem, process namespace,
   and `env_file`, so neither Hermes nor the executor can read its credentials
-  directly.
+  directly. `scripts/sidecars.py` rejects core named-volume mounts for all
+  sidecars except the explicit `library-drop` handoff volume shared between
+  `executor` and the built-in `library-curator` sidecar (`library-drop` is a
+  reserved core volume name excluded from `make backup` and `make restore`
+  alongside `teep-auth` and `tor-x402_treazury`; if an existing deployment had
+  a custom sidecar volume named `library-drop`, rename it before taking a
+  pre-upgrade backup and upgrading, or restore an archive containing it on the
+  prior release first).
 - **Multiple sidecars on `sidecar-egress-net`:** Sidecars attached to
   `sidecar-egress-net` share loopback (`127.0.0.1`), port space on
   `<prefix>.84.3`, and the same Tor `TransPort` with one another, including
