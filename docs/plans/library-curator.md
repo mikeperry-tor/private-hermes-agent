@@ -11,8 +11,12 @@ library or weakening Private Hermes isolation boundaries.
 - **Plan path:** `docs/plans/library-curator.md`
 - **Working branch and starting baseline SHA:** `agent_curated_rag` at
   `3f5f8f17e409b81892539337e46c2b0760a202c1`
-- **Status:** Pre-implementation independent design review approved (Round 3 at
-  `89cbe70`); ready for operator confirmation before Phase 1 implementation.
+- **Status:** Phases 1 through 4 implemented, locally squashed (`ab0d3ff`,
+  `642e66a`, `fa97463`, `bd1c1ea`), verified across macOS Docker Desktop ARM64
+  (including FUSE-T SMB, WebDAV, Cryptomator, and iCloud Drive), native Linux
+  Docker 29.10.0 (with `setfacl 2.3.2` POSIX ACLs), and rootless Podman 5.4.2
+  (with `podman unshare setfacl` POSIX ACLs) on Debian 13 ARM64, and approved
+  by independent post-squash review; ready for plan cleanup.
 
 ## Agent handoff protocol
 
@@ -46,18 +50,26 @@ If an agent resumes this plan without prior conversation history:
 
 | Phase or item | Target | Commit or ref | Validation | Review | Status |
 | --- | --- | --- | --- | --- | --- |
-| Plan creation and design review | `docs/plans/library-curator.md` | `89cbe70` | Link check, ASCII check, 80-column prose check, and `git diff --check` | Approved in Round 3 (0 material defects after Round 1 and Round 2 fixes) | Done |
-| Phase 1: `library-drop` volume setup and `sidecars.py` allowlist | `compose.yaml`, `components/provisioning/storage.py`, `scripts/backup.py`, `scripts/sidecars.py`, tests, docs | Pending | `make check` and focused storage, backup, and sidecar unit tests | Per-commit review pending | Pending |
-| Phase 2: `sidecars/library-curator/` MCP server, Dockerfile, Compose overlay, and unit tests | `sidecars/library-curator/`, `sidecars/README.md`, `tests/test_library_curator.py`, `tests/test_sidecars.py` | Pending | `make check`, `tests/test_library_curator.py`, and sidecar config and build checks | Per-commit review pending | Pending |
-| Phase 3: Opt-in `bibliotheque_reindex` MCP trigger | `sidecars/bibliotheque/patches/0005-mcp-reindex-trigger.patch`, `Dockerfile`, `.env.example`, `README.md`, `docs/configuration.md`, tests | Pending | `make check` and in-image `bibliotheque` unittest suite including `test_mcp_reindex.py` | Per-commit review pending | Pending |
-| Phase 4: Bundled `library-curator` skill, runtime smoke test, and owning docs | `components/hermes/skills/research/library-curator/`, `anymd-sidecar/SKILL.md`, `tests/hermes_build.py`, `tests/library_curator_smoke.py`, `Makefile`, docs | Pending | `make check`, `tests/hermes_build.py`, `tests/library_curator_smoke.py` (Docker; Podman on Linux) | Per-commit review pending | Pending |
-| Final integration boundary and whole-changeset review | `3f5f8f17e409b81892539337e46c2b0760a202c1..HEAD` | Pending | Full baseline, build, and runtime smoke suite | Pre-squash, post-squash, and whole-changeset review pending | Pending |
+| Plan creation and design review | `docs/plans/library-curator.md` | `6f5683d` | Link check, ASCII check, 80-column prose check, and `git diff --check` | Approved in Round 3 (0 material defects after Round 1 and Round 2 fixes) | Done |
+| Phase 1: `library-drop` volume setup and `sidecars.py` allowlist | `compose.yaml`, `components/provisioning/storage.py`, `scripts/backup.py`, `scripts/sidecars.py`, tests, docs | `ab0d3ff` | `make check` (all five Compose models and `compileall`) and `git diff --check` | Approved (0 material defects; sidecar volume guard and `library-drop` upgrade note folded) | Done |
+| Phase 2: `sidecars/library-curator/` MCP server, Dockerfile, Compose overlay, and unit tests | `sidecars/library-curator/`, `sidecars/README.md`, `tests/test_library_curator.py`, `tests/test_sidecars.py` | `642e66a` | `make check`, `tests/test_library_curator.py` (18 tests), `sidecars.py config`, Docker build, and Linux container probe (`PR_SET_DUMPABLE=0`, `renameat2`, FUSE `_fsync_dir`) | Converged across per-commit, simplification, external-audit, and FUSE/Podman fixup reviews (0 unresolved material defects) | Done |
+| Phase 3: Opt-in `bibliotheque_reindex` MCP trigger | `sidecars/bibliotheque/patches/0005-mcp-reindex-trigger.patch`, `Dockerfile`, `.env.example`, `README.md`, `docs/configuration.md`, tests | `fa97463` | `make check`, `private-hermes-bibliotheque:local` build, and all 27 in-image tests across all 5 patch suites | Converged across per-commit and fixup reviews (0 unresolved material defects) | Done |
+| Phase 4: Bundled `library-curator` skill, runtime smoke test, and owning docs | `components/hermes/skills/research/library-curator/`, `anymd-sidecar/SKILL.md`, `tests/hermes_build.py`, `tests/library_curator_smoke.py`, `Makefile`, docs | `bd1c1ea` | `make check` (431 tests), `tests/hermes_build.py`, `make library-curator-test` (Hermes MCP SDK 2.3.0, live `teep`, `CURATOR_SMOKE_DOCS_PARENT`, cross-engine checks, live FUSE-T/WebDAV/Cryptomator/iCloud, and Linux/Podman `setfacl`) | Converged across Phase 4, external-audit, and cross-engine fixup reviews (0 unresolved material defects) | Done |
+| Final integration boundary and whole-changeset review | `3f5f8f17e409b81892539337e46c2b0760a202c1..bd1c1ea` | `bd1c1ea` | Implementation tree parity vs. pre-squash `c73bdac`, `make check` (431 tests), `tests/hermes_build.py`, 27 in-image `bibliotheque` tests, `make library-curator-test`, `git diff --check` | Fixup reviews and fresh post-squash review approved (0 material defects) | Done |
 | Plan cleanup | Remove `docs/plans/library-curator.md` after user review | Pending | Link check and `git diff --check` | Plan-free cleanup review pending | Pending |
 
 #### Open findings and next action
 
-- No unresolved design-review findings. Awaiting operator confirmation to start
-  Phase 1 (`library-drop` volume setup and `sidecars.py` allowlist).
+- Zero unresolved material findings on `agent_curated_rag` (`bd1c1ea`).
+- Qualified on macOS Docker Desktop ARM64 (APFS, FUSE-T SMB, and WebDAV
+  Cryptomator/iCloud Drive), native Linux Docker 29.10.0 (Debian 13 ARM64:
+  `make check`, `library-curator-test` with and without `setfacl 2.3.2`, 27
+  in-image `bibliotheque` tests, `backup-test`, and `storage-test`), and
+  rootless Podman 5.4.2 (Debian 13 ARM64: `library-curator-test` with and
+  without `podman unshare setfacl`, 27 in-image `bibliotheque` tests,
+  `backup-test`, and `storage-test`).
+- Next action: await operator review of the finished branch before removing
+  `docs/plans/library-curator.md` in the plan-cleanup commit.
 
 ## Intent and scope
 
@@ -479,8 +491,10 @@ If an agent resumes this plan without prior conversation history:
     `/opt/library-curator/curator_mcp.py`.
   - `sidecars/library-curator/.dockerignore`
   - `sidecars/library-curator/compose.yaml`: attaches to `sidecar-egress-net`,
-    binds `<prefix>.84.3:8602`, `user: "10000:10000"`, `init: true`,
-    `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`,
+    binds `<prefix>.84.3:8602`, `user: "10000:10000"` (omitting `init: true`
+    so `curator_mcp.py` runs directly as PID 1 with `PR_SET_DUMPABLE=0` and no
+    dumpable `docker-init` copy of `/proc/1/environ`), `cap_drop: [ALL]`,
+    `security_opt: [no-new-privileges:true]`,
     `read_only: true`, `tmpfs: [/tmp:mode=1777]`, sets `HOME: "/tmp"` and
     clears `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `http_proxy`,
     `https_proxy`, and `all_proxy`, mounts
