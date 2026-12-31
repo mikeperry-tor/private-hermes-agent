@@ -21,11 +21,14 @@ Hermes. This skill overrides upstream MCP instructions on conflict.
 
 - When configured inside `bibliotheque` and `anymd`'s document library, all
   `library-curator` tools use the same `/data/pdfs/...` path namespace as
-  `bibliotheque_browse`, `bibliotheque_search`, and `anymd` (accepting either
-  absolute `/data/pdfs/...` paths or paths relative to `/data/pdfs`). Call
+  `bibliotheque_browse`, `bibliotheque_search`, and `anymd`. Call
   `curated_status` if you need to check `writable_root` (for example
   `/data/pdfs` for whole-library curation or `/data/pdfs/hermes_curated` for a
-  dedicated subdirectory).
+  dedicated subdirectory). Every path argument (`dst`, `src`, `path_prefix`)
+  must start with `writable_root` (or the matching subpath relative to
+  `/data/pdfs`, such as `/data/pdfs/hermes_curated/notes/a.md` or
+  `hermes_curated/notes/a.md`); bare paths like `notes/a.md` or
+  `/data/pdfs/notes/a.md` are rejected when `writable_root` is a subdirectory.
 - **Public HTTP(S) URLs:** Use `curated_fetch_url(url, dst)` to capture public
   PDFs and documents into the library (use `anymd` `read` instead for small
   ephemeral reads that complete within 30 seconds). `curated_fetch_url` routes

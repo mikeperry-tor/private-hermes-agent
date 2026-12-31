@@ -406,15 +406,29 @@ class CuratorConfig:
 
         expected = ("data", "pdfs", *self.library_subpath_parts) if is_abs else self.library_subpath_parts
         if len(parts) < len(expected) or parts[: len(expected)] != expected:
-            rel_hint = (
-                f" or '{'/'.join(self.library_subpath_parts)}/...'"
-                if self.library_subpath_parts
-                else " or a path relative to /data/pdfs"
-            )
+            if self.library_subpath_parts:
+                sub = "/".join(self.library_subpath_parts)
+                sample_dir = "docs" if self.library_subpath_parts[-1] == "notes" else "notes"
+                if allow_empty:
+                    msg = (
+                        f"{field} must be '{self.library_prefix}' or '{sub}' or start with"
+                        f" '{self.library_prefix}/' or '{sub}/' (bare paths without '{sub}'"
+                        " are rejected)."
+                    )
+                else:
+                    msg = (
+                        f"{field} must start with '{self.library_prefix}/' or '{sub}/'"
+                        f" (for example '{self.library_prefix}/{sample_dir}/a.md'; bare paths"
+                        f" without '{sub}/' are rejected)."
+                    )
+            else:
+                msg = (
+                    f"{field} must be inside writable root {self.library_prefix}"
+                    f" (use '{self.library_prefix}/...' or a path relative to /data/pdfs)."
+                )
             raise CuratorError(
                 "outside_writable_root",
-                f"{field} must be inside writable root {self.library_prefix}"
-                f" (use '{self.library_prefix}/...'{rel_hint}).",
+                msg,
                 {"writable_root": self.library_prefix},
             )
         internal = parts[len(expected) :]
@@ -1819,15 +1833,23 @@ class CuratorService:
 
 def _instructions(cfg: CuratorConfig) -> str:
     if cfg.library_prefix:
-        rel_example = (
-            f" or '{'/'.join(cfg.library_subpath_parts)}/...'"
-            if cfg.library_subpath_parts
-            else " or relative to /data/pdfs"
-        )
-        path_hint = (
-            f" Writable root is {cfg.library_prefix}. Use paths under {cfg.library_prefix}/..."
-            f" ({rel_example.lstrip()}); returned paths match bibliotheque and anymd directly."
-        )
+        if cfg.library_subpath_parts:
+            sub = "/".join(cfg.library_subpath_parts)
+            sample_dir = "docs" if cfg.library_subpath_parts[-1] == "notes" else "notes"
+            path_hint = (
+                f" Writable root is {cfg.library_prefix}. Every library path argument"
+                f" (dst, src, and path_prefix; not drop_path) must start with"
+                f" '{cfg.library_prefix}/' or '{sub}/' (for example"
+                f" '{cfg.library_prefix}/{sample_dir}/a.md'; bare paths like 'a.md' or"
+                f" '/data/pdfs/a.md' are rejected); returned paths match bibliotheque"
+                " and anymd directly."
+            )
+        else:
+            path_hint = (
+                f" Writable root is {cfg.library_prefix}. Use paths under {cfg.library_prefix}/..."
+                " (or relative to /data/pdfs); returned paths match bibliotheque and anymd"
+                " directly."
+            )
         trash_hint = f"{cfg.library_prefix}/.trash/"
     else:
         path_hint = " Use relative paths inside the standalone curated library."
@@ -1848,17 +1870,31 @@ def _instructions(cfg: CuratorConfig) -> str:
 def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, dict, list[str]]]:
     cfg = service.config
     if cfg.library_prefix:
-        rel_hint = (
-            f" (or '{'/'.join(cfg.library_subpath_parts)}/...')"
-            if cfg.library_subpath_parts
-            else " (or relative to /data/pdfs)"
-        )
-        path_scope = f"under {cfg.library_prefix}{rel_hint}"
-        prefix_desc = f"optional folder prefix {path_scope}"
-        dst_desc = f"destination path {path_scope}"
-        text_dst_desc = f"destination path {path_scope} with an allowed text extension"
-        src_desc = f"source file or directory path {path_scope}"
-        replace_dst_desc = f"destination file path {path_scope}"
+        if cfg.library_subpath_parts:
+            sub = "/".join(cfg.library_subpath_parts)
+            sample_dir = "docs" if cfg.library_subpath_parts[-1] == "notes" else "notes"
+            path_scope = f"starting with '{cfg.library_prefix}/' or '{sub}/'"
+            prefix_desc = (
+                f"optional folder prefix ('{cfg.library_prefix}', '{sub}', or {path_scope};"
+                " omit for root)"
+            )
+            dst_desc = (
+                f"destination path {path_scope} (e.g. '{cfg.library_prefix}/papers/a.pdf';"
+                f" do not omit '{sub}/')"
+            )
+            text_dst_desc = (
+                f"destination path {path_scope} with an allowed text extension"
+                f" (e.g. '{cfg.library_prefix}/{sample_dir}/a.md'; do not omit '{sub}/')"
+            )
+            src_desc = f"source file or directory path {path_scope} (do not omit '{sub}/')"
+            replace_dst_desc = f"destination file path {path_scope} (do not omit '{sub}/')"
+        else:
+            path_scope = f"under {cfg.library_prefix} (or relative to /data/pdfs)"
+            prefix_desc = f"optional folder prefix {path_scope}"
+            dst_desc = f"destination path {path_scope}"
+            text_dst_desc = f"destination path {path_scope} with an allowed text extension"
+            src_desc = f"source file or directory path {path_scope}"
+            replace_dst_desc = f"destination file path {path_scope}"
         trash_loc = f"{cfg.library_prefix}/.trash/<utc-stamp>/..."
     else:
         prefix_desc = "optional relative folder prefix"

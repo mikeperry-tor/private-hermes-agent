@@ -276,8 +276,23 @@ class CuratorServiceTests(unittest.TestCase):
         svc_sub = self._service(library_prefix="/data/pdfs/curated")
         self.assertEqual(svc_sub.tool_status()["writable_root"], "/data/pdfs/curated")
         self.assertIn("/data/pdfs/curated", curator._instructions(svc_sub.config))
+        self.assertIn("not drop_path", curator._instructions(svc_sub.config))
+        self.assertIn("bare paths like 'a.md'", curator._instructions(svc_sub.config))
         schemas = {name: params for name, _d, _fn, params, _r in curator.build_tool_table(svc_sub)}
         self.assertIn("/data/pdfs/curated", schemas["curated_save_text"]["dst"]["description"])
+        self.assertIn("do not omit 'curated/'", schemas["curated_save_text"]["dst"]["description"])
+        self.assertIn("do not omit 'curated/'", schemas["curated_promote"]["dst"]["description"])
+        self.assertIn("'/data/pdfs/curated'", schemas["curated_list"]["path_prefix"]["description"])
+        # A /data/pdfs/notes root must never claim 'notes/a.md' is rejected.
+        svc_notes = self._service(library_prefix="/data/pdfs/notes")
+        notes_inst = curator._instructions(svc_notes.config)
+        self.assertIn("'/data/pdfs/notes/docs/a.md'", notes_inst)
+        self.assertNotIn("like 'notes/a.md'", notes_inst)
+        self.assertIn("bare paths like 'a.md'", notes_inst)
+        with self.assertRaises(curator.CuratorError) as err_ctx:
+            svc_sub.config.resolve_library_path("a.md", field="dst")
+        self.assertEqual(err_ctx.exception.code, "outside_writable_root")
+        self.assertIn("bare paths without 'curated/'", err_ctx.exception.message)
 
         res = svc_sub.tool_save_text("/data/pdfs/curated/notes/a.md", "hello subdir")
         self.assertEqual(res["path"], "/data/pdfs/curated/notes/a.md")
