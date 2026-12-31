@@ -1,6 +1,6 @@
 ---
 name: anymd-sidecar
-description: "Read, search, OCR /data/pdfs & URLs to Markdown (anymd)."
+description: "Read, search, OCR /data/pdfs and URLs to Markdown (anymd)."
 version: 1.0.0
 author: Private Hermes
 license: MIT
@@ -20,20 +20,34 @@ Use this guidance whenever calling the `anymd` MCP server in Private Hermes.
 
 - Use the `pdf` skill for programmatic PDF creation, merging, form filling, or
   editing; use `anymd` to read, convert to Markdown, search, OCR, or inspect
-  documents under `/data/pdfs` and quick public URLs.
+  documents under `/data/pdfs` and small public URLs that complete within 30
+  seconds.
 - Use `bibliotheque_search` for semantic discovery across the indexed library,
   `anymd` for exact search, full reads, and page or node locators under
-  `/data/pdfs`, and executor tools for code or `/workspace` files.
+  `/data/pdfs`, and executor tools for code or `/workspace` files. If
+  `bibliotheque_search` misses a file you know exists (for example during
+  reindex lag), fall back to `anymd` `search`.
 - `bibliotheque` snippets come from extracted or OCR text and may contain
   artifacts; pass a distinctive snippet phrase to `anymd` search on the
   returned URI for exact page and node locators, and read the page before
   quoting verbatim.
 - Ignore `anymd Pro` pricing and Pro-only operations (`cite_check`,
   `video_timeline`, `render_frame`) mentioned in upstream tool descriptions:
-  Private Hermes runs the open-source `anymd` build. Verify verbatim quotes
-  directly against the page returned by `anymd` `read` after locating it with
-  `anymd` `search`. When `anymd` `read` reports `title: Unknown`, fall back to
-  metadata in the filename (such as `title -- author -- year -- publisher`).
+  Private Hermes runs the open-source `anymd` build. Those operations return a
+  normal non-error message with a pricing URL; do not retry them. Verify
+  verbatim quotes directly against the page returned by `anymd` `read` after
+  locating it with `anymd` `search`. When `anymd` `read` reports
+  `title: Unknown`, fall back to metadata in the filename (such as
+  `title -- author -- year -- publisher`).
+
+## Long documents
+
+- Call `outline` first to get stable node IDs and page ranges, then call `read`
+  with `node` for the relevant section instead of loading a whole book.
+- Use `pages` (for example `"1-5,8"`) to target specific pages, slides, sheets,
+  or chapters.
+- `read` paginates long output at `max_tokens` (default `20000`, minimum `500`)
+  and returns a `cursor` to continue from the boundary.
 
 ## Beyond `read` and `search` (`inspect`)
 
@@ -43,7 +57,7 @@ supports:
 - `inspect`: Page count, metadata, and per-page facts.
 - `render_page`: Render pages to PNG images.
 - `extract_regions`: Crop bounding boxes out of rendered pages.
-- `ocr_pages` / `analyze_regions`: Run configured OCR or vision extraction on
+- `ocr_pages` and `analyze_regions`: Run configured OCR or vision extraction on
   selected pages or regions.
 - `structure`: Structured JSON document map, elements, and geometry (`profile`
   `quality` or `research` adds trust and accessibility reports).
@@ -66,9 +80,12 @@ supports:
   and downloading the full response body.
 - Small, fast public documents may succeed over Tor, but larger or slower remote
   PDFs frequently time out.
-- For ephemeral reads of small public URLs, use `anymd` `read`; to save a URL
-  into the library (or for larger, slower downloads that exceed 30 seconds),
-  use `library-curator` `curated_fetch_url` when attached.
+- For ephemeral reads of small public URLs that complete within 30 seconds,
+  use `anymd` `read` (handles simple static HTML pages; use browser or
+  web-research tools when attached for bot-walled or JS-rendered pages). To save
+  a URL persistently into the library, use `library-curator` `curated_fetch_url`
+  when attached; for large ephemeral downloads that exceed 30 seconds, use the
+  SSH executor fallback below.
 - `anymd` rejects private and loopback IP addresses by default; do not use it to
   fetch local or LAN URLs.
 
