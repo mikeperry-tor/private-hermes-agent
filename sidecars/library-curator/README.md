@@ -27,7 +27,7 @@ reorganize curated subdirectories.
 
 When `CURATOR_DOCS_DIR` matches or sits inside `BIBLIOTHEQUE_DOCS_DIR` and
 `ANYMD_DOCS_DIR`, `make up` and `./scripts/sidecars.py library-curator up`
-automatically derive the matching `/data/pdfs/...` writable root from the
+automatically derive the matching `/data/library/...` writable root from the
 effective Compose bind mounts so `library-curator`, `bibliotheque`, and `anymd`
 share one consistent path view with no extra subpath configuration. When
 `ENABLED_SIDECARS` is non-empty, only enabled `anymd` and `bibliotheque`
@@ -223,8 +223,11 @@ displaced host edit instead of unlinking it.
 
 ## Manual management and backups
 
-If you prefer not to list `library-curator` in `ENABLED_SIDECARS`, manage it
-individually after `make up`:
+Using `ENABLED_SIDECARS` in root `.env` is strongly recommended so `make up`
+rebuilds `library-curator` together with `anymd` and `bibliotheque` and keeps
+images, mounts, and derived library paths synchronized across updates. If you
+manage `library-curator` manually instead, run `build` before `up` after stack
+updates so the container picks up image and path changes:
 
 ```sh
 ./scripts/sidecars.py library-curator build

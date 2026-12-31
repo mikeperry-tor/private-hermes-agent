@@ -1,6 +1,6 @@
 ---
 name: anymd-sidecar
-description: "Read, search, OCR /data/pdfs and URLs to Markdown (anymd)."
+description: "Read, search, OCR /data/library and URLs to Markdown."
 version: 1.0.0
 author: Private Hermes
 license: MIT
@@ -21,11 +21,11 @@ This skill overrides upstream MCP instructions on conflict.
 
 - Use the `pdf` skill for programmatic PDF creation, merging, form filling, or
   editing; use `anymd` to read, convert to Markdown, search, OCR, or inspect
-  documents under `/data/pdfs` and small public URLs that complete within 30
+  documents under `/data/library` and small public URLs that complete within 30
   seconds.
 - Use `bibliotheque_search` for semantic discovery across the indexed library,
   `anymd` for exact search, full reads, and page or node locators under
-  `/data/pdfs`, and executor tools for code or `/workspace` files. If
+  `/data/library`, and executor tools for code or `/workspace` files. If
   `bibliotheque_search` misses a file you know exists (for example during
   reindex lag), fall back to `anymd` `search`.
 - `bibliotheque` snippets come from extracted or OCR text and may contain
@@ -53,7 +53,7 @@ This skill overrides upstream MCP instructions on conflict.
 
 ## Beyond `read` and `search` (`inspect`)
 
-For PDFs under `/data/pdfs` when Markdown is not enough, `anymd` `inspect`
+For PDFs under `/data/library` when Markdown is not enough, `anymd` `inspect`
 supports:
 
 - `inspect`: Page count, metadata, and per-page facts.
@@ -66,10 +66,11 @@ supports:
 - `compare`: Page-level text diff between two PDFs (`sources[0]` vs
   `sources[1]`).
 
-## Filesystem scope (`/data/pdfs` only)
+## Filesystem scope (`/data/library` only)
 
 - `anymd` runs in a separate sidecar container with read-only access only to the
-  operator's host document tree mounted at `/data/pdfs` (its working directory).
+  operator's host document tree mounted at `/data/library` (its working
+  directory).
 - `anymd` cannot see files in the SSH executor (`/workspace`, `/home/runner`, or
   mounted project directories).
 - Do not search `anymd` for files downloaded into the SSH executor or pass
@@ -102,7 +103,8 @@ the SSH executor:
    with Python PDF libraries or shell utilities) instead of retrying `anymd` on
    the executor path.
 3. Reserve `anymd` for reading and searching documents already present under
-   `/data/pdfs` and small public URLs that complete within 30 seconds.
+   `/data/library` and small public URLs that complete within 30 seconds.
 4. If the `library-curator` MCP server is also attached, use
    `curated_fetch_url` or stage the file in `/mnt/library-drop` and call
-   `curated_promote`, then pass the returned `/data/pdfs/...` path to `anymd`.
+   `curated_promote`, then pass the returned `/data/library/...` path to
+   `anymd`.

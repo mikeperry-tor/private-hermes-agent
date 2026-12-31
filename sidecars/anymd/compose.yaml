@@ -8,8 +8,8 @@
 services:
   anymd:
     image: ghcr.io/sylphxai/anymd:latest
-    working_dir: /data/pdfs
-    command: ["--allow-dir=/data/pdfs"]
+    working_dir: /data/library
+    command: ["--allow-dir=/data/library"]
     network_mode: service:sidecar-egress-net
     depends_on:
       sidecar-egress-net:
@@ -39,7 +39,7 @@ services:
     volumes:
       - type: bind
         source: ${ANYMD_DOCS_DIR:-./data/documents}
-        target: /data/pdfs
+        target: /data/library
         read_only: true
         bind:
           create_host_path: false

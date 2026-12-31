@@ -25,12 +25,14 @@ separate local index inside `hermes`.
    ```env
    BIBLIOTHEQUE_DOCS_DIR=/path/to/documents
    BIBLIOTHEQUE_HTTP_TOKEN=<output of openssl rand -hex 32>
-   BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES=60
    ```
 
-   Setting `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES` to a non-zero value runs an
-   initial incremental index automatically on startup and repeats N minutes
-   after each run finishes, so no manual indexing command is required.
+   By default (`BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES=60`), the sidecar runs an
+   initial incremental index automatically on startup and repeats 60 minutes
+   after each run finishes. Keeping this setting non-zero is recommended so the
+   index stays synchronized across library changes and stack updates without
+   manual reindex commands (setting `0` disables scheduled reindexing and
+   requires manual `reindex` runs).
 
    On Linux hosts with private (`0600`/`0700`) document trees, see
    [Linux document-directory permissions](../README.md#linux-document-directory-permissions)
@@ -78,7 +80,7 @@ separate local index inside `hermes`.
 ## Configuration reference (`sidecars/bibliotheque/.env`)
 
 - `BIBLIOTHEQUE_DOCS_DIR` (required): Absolute host path to the read-only
-  document tree mounted at `/data/pdfs`. It can share the same directory as
+  document tree mounted at `/data/library`. It can share the same directory as
   `anymd`.
 - `BIBLIOTHEQUE_HTTP_TOKEN` (required): Bearer token for HTTP MCP access
   (`openssl rand -hex 32`).
@@ -118,16 +120,18 @@ separate local index inside `hermes`.
   [full rebuild](#reindexing-behavior-and-flags) to refresh previously indexed,
   unchanged PDFs. EPUB, DOCX, ODT, CSV, and RTF documents use upstream
   `firecrawl-anydoc` (their extracted text also goes to the embedding endpoint).
-- `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES`: Optional automatic background
-  incremental reindexing inside the sidecar (`0` disables it; set for example
-  `60` to run incremental reindexing at container startup and 60 minutes after
-  each run finishes). Set `BIBLIOTHEQUE_REINDEX_ON_START=false` to skip the
-  startup run.
+- `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES`: Automatic background incremental
+  reindexing interval inside the sidecar (default `60` minutes: runs
+  incremental reindexing at container startup and 60 minutes after each run
+  finishes). Keeping this non-zero is recommended so the index stays
+  synchronized across library changes and stack updates; set `0` to disable
+  (requiring manual `reindex` runs). Set `BIBLIOTHEQUE_REINDEX_ON_START=false`
+  to skip the startup run.
 - `BIBLIOTHEQUE_ALLOW_MCP_REINDEX`: Optional boolean (`false` by default). Set
   `true` to expose `bibliotheque_reindex` alongside `BIBLIOTHEQUE_READ_ONLY=1`
   so an agent (for example, after curating documents with `library-curator`)
-  can trigger a single-flight background incremental reindex of `/data/pdfs` or
-  a validated `path_prefix` subdirectory. Subtree reindexing requires an
+  can trigger a single-flight background incremental reindex of `/data/library`
+  or a validated `path_prefix` subdirectory. Subtree reindexing requires an
   existing index built with the same embedder, skips walking the rest of the
   library, and never discards an interrupted full-root stage. When enabled,
   `bibliotheque_status` reports `last_reindex` (including `scope`,
@@ -149,34 +153,44 @@ make up`, or `down` then `up` via `./scripts/sidecars.py`).
 
 - `bibliotheque_search`: Hybrid semantic and BM25 search over indexed documents
   (and images, audio, and video when using local EG2), with optional
-  `path_prefix` filtering. Returns matching URIs under `/data/pdfs` (matching
+  `path_prefix` filtering. Returns matching URIs under `/data/library` (matching
   `anymd` when both mount the same host tree), snippets, scores, spans
   (character offsets into extracted text; seconds for `.srt`/`.vtt` subtitles,
   and for audio and video under local EG2; `-1` for filename or folder label
   matches), and image thumbnails under local EG2.
 - `bibliotheque_browse`: Lists indexed directories (with recursive file counts)
   and files up to a requested depth with `limit` and `offset` pagination,
-  returning `/data/pdfs` paths (also accepts paths relative to `/data/pdfs`).
+  returning `/data/library` paths (also accepts paths relative to
+  `/data/library`).
 - `bibliotheque_status`: Reports indexed row counts (`total` and `counts` by
   kind), distinct indexed file count (`uris`), active embedder, and indexed
   documents root (plus `last_reindex` when
   `BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true`).
 - `bibliotheque_reindex` (when `BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true`): Starts a
-  single-flight background incremental reindex of `/data/pdfs` or an optional
+  single-flight background incremental reindex of `/data/library` or an optional
   validated `path_prefix` subdirectory using `.reindex.lock`-serialized
   staging.
 
 ## Manual management and reindexing
 
-If you prefer not to list `bibliotheque` in `ENABLED_SIDECARS`, manage it
-individually after `make up`:
+Using `ENABLED_SIDECARS` in root `.env` is strongly recommended so `make up`
+rebuilds `bibliotheque` together with `anymd` and `library-curator` and keeps
+images, mounts, and indexed paths synchronized across updates. If you manage
+`bibliotheque` manually instead, run `build` before `up` after stack updates so
+the container picks up updated patches and mounts:
 
 ```sh
 ./scripts/sidecars.py bibliotheque build
-./scripts/sidecars.py bibliotheque reindex /data/pdfs
+./scripts/sidecars.py bibliotheque ls
+./scripts/sidecars.py bibliotheque reindex /data/library
 ./scripts/sidecars.py bibliotheque up
 ./scripts/sidecars.py bibliotheque down
 ```
+
+Use `./scripts/sidecars.py bibliotheque ls` to inspect `/data/library` inside a
+fresh container with the same managed environment and mounts as `reindex`
+(useful before running `--replace`, since running `--replace` against an empty
+or unmounted directory clears the index).
 
 ### Reindexing behavior and flags
 
@@ -192,18 +206,20 @@ subdirectories that vanish mid-walk (`ENOENT`) are skipped rather than aborting
 the run.
 
 - **Incremental by default:** When the stored embedder stamp matches your
-  current model and prefixes, unchanged files are skipped, moved files and
-  renamed roots reuse existing content rows without re-embedding (re-embedding
-  only changed label rows, or media files whose basename changed), new or
-  modified files are embedded, and deleted, truncated, or symlink-replaced
-  files are removed.
+  current model and prefixes, unchanged files are skipped, moved files reuse
+  existing content rows without re-embedding, and renamed roots reuse them when
+  the old root has no remaining live indexed files and verified matches are at
+  least as numerous as missing files (incompatible extraction-mode renames,
+  changed label rows, and renamed media basenames are re-embedded), new or
+  modified files are embedded, and deleted, truncated, symlink-replaced, or
+  relocated stale URIs are removed.
 - **Full rebuild (`--full`):** Pass `--full` to force re-embedding every file
   (required after extraction-logic updates, changing `BIBLIOTHEQUE_OCR_MODE`, or
   if a provider changes embedding dimensions or weights behind the same model
   name):
 
   ```sh
-  ./scripts/sidecars.py bibliotheque reindex --full /data/pdfs
+  ./scripts/sidecars.py bibliotheque reindex --full /data/library
   ```
 
 - **Clearing or changing roots (`--replace`):** Pass `--replace` if you
@@ -215,7 +231,7 @@ the run.
   (preserving previously indexed rows on incremental runs, and omitting skipped
   files on `--full`, `--replace`, or stamp-change rebuilds).
 - **Single-directory incremental refresh (`--subtree`):** Pass
-  `--subtree /data/pdfs/<subdir> /data/pdfs` on an existing index with a
+  `--subtree /data/library/<subdir> /data/library` on an existing index with a
   matching embedder stamp to walk and reap only that subdirectory without
   touching the rest of the library or an interrupted full-root stage.
 

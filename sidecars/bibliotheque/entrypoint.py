@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Entrypoint for the bibliotheque sidecar with optional periodic incremental reindexing.
+"""Entrypoint for the bibliotheque sidecar with periodic incremental reindexing.
 
-When BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES is unset, empty, or 0 (default),
-replaces itself directly with scripts/mcp_http_server.py via os.execv.
-When set to a positive integer, runs scripts/mcp_http_server.py alongside a
-background loop that runs scripts/reindex.py /data/pdfs immediately (unless
-BIBLIOTHEQUE_REINDEX_ON_START=false) and then every N minutes.
+When BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES is 0, replaces itself directly with
+scripts/mcp_http_server.py via os.execv. Otherwise (default: 60 minutes when
+unset or empty), runs scripts/mcp_http_server.py alongside a background loop
+that runs scripts/reindex.py against BIBLIOTHEQUE_REINDEX_PATH (default
+/data/library) immediately (unless BIBLIOTHEQUE_REINDEX_ON_START=false) and
+then every N minutes.
 """
 from __future__ import annotations
 
@@ -16,10 +17,13 @@ import sys
 import threading
 
 
+DEFAULT_REINDEX_INTERVAL_MINUTES = 60
+
+
 def parse_interval_minutes(raw: str | None) -> int:
     text = (raw or '').strip()
     if not text:
-        return 0
+        return DEFAULT_REINDEX_INTERVAL_MINUTES
     try:
         value = int(text)
     except ValueError:
@@ -71,7 +75,11 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, _terminate_children)
 
     def _run_reindex_once() -> None:
-        cmd = [sys.executable, 'scripts/reindex.py', '--summary-only', '/data/pdfs']
+        reindex_path = (os.environ.get('BIBLIOTHEQUE_REINDEX_PATH') or '').strip() or '/data/library'
+        cmd = [
+            sys.executable, 'scripts/reindex.py', '--summary-only',
+            reindex_path,
+        ]
         print('[bibliotheque-entrypoint] starting scheduled incremental reindex',
               file=sys.stderr, flush=True)
         with proc_lock:
@@ -117,6 +125,14 @@ def main(argv: list[str] | None = None) -> int:
             if p.poll() is None:
                 p.terminate()
     worker.join(timeout=10)
+    with proc_lock:
+        for p in list(active_reindex):
+            if p.poll() is None:
+                try:
+                    p.kill()
+                    p.wait(timeout=5)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
     if was_stopped and rc in (0, -signal.SIGTERM, -signal.SIGINT):
         return 0
     return (128 - rc) if rc < 0 else rc

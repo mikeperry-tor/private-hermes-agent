@@ -1,10 +1,12 @@
 # Optional MCP sidecars
 
 This directory holds opt-in Compose overlays for third-party services attached
-to `sidecar-egress-net`. By default they are managed manually with
-`./scripts/sidecars.py`; to start selected sidecars automatically on `make up`,
-set `ENABLED_SIDECARS` in root `.env`. `make down` automatically stops and
-removes all managed sidecar containers in the project (tagged with
+to `sidecar-egress-net`. Setting `ENABLED_SIDECARS` in root `.env` is strongly
+recommended (especially for `anymd`, `bibliotheque`, and `library-curator`) so
+`make up` rebuilds images, updates mounts, and synchronizes derived library
+paths together across updates without desync. You can also manage individual
+sidecars manually with `./scripts/sidecars.py`. `make down` automatically stops
+and removes all managed sidecar containers in the project (tagged with
 `private-hermes.sidecar=true`, covering both `ENABLED_SIDECARS` and sidecars
 started manually via `./scripts/sidecars.py`) while preserving named volumes.
 Overlays launched directly outside `./scripts/sidecars.py` and
@@ -43,8 +45,8 @@ above. The shared lifecycle across all sidecars is:
    required for `signal`). Sidecar-specific environment variables belong in
    `sidecars/<name>/.env`, never in root `.env`. Recreate the sidecar (`down`
    then `up`) after editing its `.env`.
-3. **Run any one-time initialization** (such as `bibliotheque build` and
-   `reindex`, or `signal link`) and start the sidecar:
+3. **Run any one-time initialization** (such as `bibliotheque build` or
+   `signal link`) and start the sidecar:
 
    ```sh
    ./scripts/sidecars.py <name> up
@@ -65,7 +67,7 @@ above. The shared lifecycle across all sidecars is:
    ```
 
 Other commands supported by `./scripts/sidecars.py <name>`: `config`, `build`,
-`logs`, `ps`, `reindex` (`bibliotheque`), and `link` (`signal`).
+`logs`, `ps`, `ls` and `reindex` (`bibliotheque`), and `link` (`signal`).
 
 ## Custom user sidecars
 
@@ -159,7 +161,7 @@ listener addresses remain operator responsibilities.
 ## Linux document-directory permissions
 
 `anymd` (UID `10001`) and `bibliotheque` (UID `10006`) mount the host document
-tree read-only at `/data/pdfs`. On macOS (Docker Desktop) and on Linux trees
+tree read-only at `/data/library`. On macOS (Docker Desktop) and on Linux trees
 with standard `0644`/`0755` permissions, both sidecars read files without extra
 setup.
 

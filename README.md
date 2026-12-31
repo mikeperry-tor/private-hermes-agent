@@ -329,7 +329,7 @@ executor:
 - **[`anymd`](sidecars/anymd/README.md):** Multi-format document reader and
   Tor-routed remote URL reader (`<prefix>.84.3:8080`). Register the MCP server
   under the name `anymd` so Hermes enables the bundled `anymd-sidecar` skill
-  covering its `/data/pdfs`-only scope and 30-second Tor URL timeout; see
+  covering its `/data/library`-only scope and 30-second Tor URL timeout; see
   [anymd limitations](sidecars/anymd/README.md#limitations-and-bundled-agent-skill).
 - **[`library-curator`](sidecars/library-curator/README.md):** Opt-in document
   curation MCP (`<prefix>.84.3:8602`) for Tor-routed downloads, Markdown notes,

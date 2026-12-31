@@ -176,28 +176,31 @@ assert st == 401, st
 st, _ = raw_post(8602, ping_b, {"Host": "evil.example:8602", "Authorization": f"Bearer {curator_tok}", "Content-Type": "application/json", "Content-Length": str(len(ping_b))})
 assert st == 403, st
 
-# 1. Nested curated_save_text using unified /data/pdfs/curated/... path.
-err, saved = tool_json(8602, cur_h, "curated_save_text", {"dst": "/data/pdfs/curated/notes/2026/summary.md", "content": "Quantum lattice summary note for bibliotheque indexing.\n" * 3})
+# 1. Nested curated_save_text using unified /data/library/curated/... path.
+err, saved = tool_json(8602, cur_h, "curated_save_text", {"dst": "/data/library/curated/notes/2026/summary.md", "content": "Quantum lattice summary note for bibliotheque indexing.\n" * 3})
 assert not err and saved["status"] == "created", saved
-assert saved["path"] == "/data/pdfs/curated/notes/2026/summary.md", saved
+assert saved["path"] == "/data/library/curated/notes/2026/summary.md", saved
 assert "relpath" not in saved and "anymd_path" not in saved, saved
 
+err, saved_move = tool_json(8602, cur_h, "curated_save_text", {"dst": "/data/library/curated/notes/2026/keep-moved.md", "content": "GIRAFFE_SURVIVING_MOVE_TOKEN enduring document content for move reuse.\n" * 3})
+assert not err and saved_move["status"] == "created", saved_move
+
 # 1b. Forbidden paths outside writable root (readonly, sibling prefix, bare root) fail closed.
-for bad_out in ("/data/pdfs/readonly/evil.md", "/data/pdfs/curated2/evil.md", "readonly/evil.md"):
+for bad_out in ("/data/library/readonly/evil.md", "/data/library/curated2/evil.md", "readonly/evil.md"):
     err, res = tool_json(8602, cur_h, "curated_save_text", {"dst": bad_out, "content": "blocked"})
     assert err and res["code"] == "outside_writable_root", (bad_out, res)
-    assert res["writable_root"] == "/data/pdfs/curated", res
+    assert res["writable_root"] == "/data/library/curated", res
 err, res = tool_json(8602, cur_h, "curated_list", {"path_prefix": "/"})
 assert err and res["code"] == "invalid_path", res
 
 # 2. curated_promote from /mnt/library-drop (staged by executor) using library-relative path.
 err, prom = tool_json(8602, cur_h, "curated_promote", {"drop_path": "staged/report.txt", "dst": "curated/reports/2026/report.txt"})
 assert not err and prom["status"] == "created", prom
-assert prom["path"] == "/data/pdfs/curated/reports/2026/report.txt", prom
+assert prom["path"] == "/data/library/curated/reports/2026/report.txt", prom
 
 # 3. Forbidden symlink and FIFO in /mnt/library-drop rejected cleanly.
 for bad_drop in ("sym.txt", "pipe.txt"):
-    err, res = tool_json(8602, cur_h, "curated_promote", {"drop_path": bad_drop, "dst": f"/data/pdfs/curated/reports/{bad_drop}"})
+    err, res = tool_json(8602, cur_h, "curated_promote", {"drop_path": bad_drop, "dst": f"/data/library/curated/reports/{bad_drop}"})
     assert err, (bad_drop, res)
 
 # 4. Forbidden SSRF targets rejected by curated_fetch_url (loopback, Docker/Podman
@@ -212,14 +215,14 @@ for bad_url in (
     f"http://{prefix}.92.1:8080/doc.pdf",
     f"http://{host}:8080/mcp",
 ):
-    err, res = tool_json(8602, cur_h, "curated_fetch_url", {"url": bad_url, "dst": "/data/pdfs/curated/web/bad.pdf"})
+    err, res = tool_json(8602, cur_h, "curated_fetch_url", {"url": bad_url, "dst": "/data/library/curated/web/bad.pdf"})
     assert err and res["code"] in ("invalid_url", "ssrf_blocked"), (bad_url, res)
 
 # 5. Forbidden extension bypass on curated_move rejected.
-err, res = tool_json(8602, cur_h, "curated_move", {"src": "/data/pdfs/curated/notes/2026/summary.md", "dst": "/data/pdfs/curated/notes/2026/summary.sh"})
+err, res = tool_json(8602, cur_h, "curated_move", {"src": "/data/library/curated/notes/2026/summary.md", "dst": "/data/library/curated/notes/2026/summary.sh"})
 assert err and res["code"] == "disallowed_extension", res
 
-# 6. anymd immediately reads the promoted file at prom["path"] (/data/pdfs/curated/reports/2026/report.txt).
+# 6. anymd immediately reads the promoted file at prom["path"] (/data/library/curated/reports/2026/report.txt).
 anymd_tool_defs = mcp_call(8080, any_h, "tools/list")["result"]["tools"]
 assert anymd_tool_defs, "anymd returned no tools"
 read_def = next(
@@ -252,37 +255,42 @@ assert not err, hits
 assert any(h["uri"] == prom["path"] for h in hits["results"]), hits
 
 # 8. curated_list (exact set + include_sha256, confirming forbidden writes stayed absent),
-#    curated_move (file and directory), curated_replace (CAS), curated_archive,
-#    and reindex reap.
+#    curated_move (file and directory, including a surviving unchanged move),
+#    curated_replace (CAS), curated_archive, and reindex move-reuse + reap.
 err, listed = tool_json(8602, cur_h, "curated_list", {"depth": 3, "include_sha256": True})
-assert not err and listed["total_files"] == 2 and listed["base"] == "/data/pdfs/curated", listed
+assert not err and listed["total_files"] == 3 and listed["base"] == "/data/library/curated", listed
 assert {f["path"] for f in listed["files"]} == {
-    "/data/pdfs/curated/notes/2026/summary.md",
-    "/data/pdfs/curated/reports/2026/report.txt",
+    "/data/library/curated/notes/2026/summary.md",
+    "/data/library/curated/notes/2026/keep-moved.md",
+    "/data/library/curated/reports/2026/report.txt",
 }, listed
 assert all(len(f.get("sha256", "")) == 64 for f in listed["files"]), listed
 
-err, mv_file = tool_json(8602, cur_h, "curated_move", {"src": "/data/pdfs/curated/notes/2026/summary.md", "dst": "/data/pdfs/curated/notes/2026/summary-v1.md"})
+err, mv_file = tool_json(8602, cur_h, "curated_move", {"src": "/data/library/curated/notes/2026/summary.md", "dst": "/data/library/curated/notes/2026/summary-v1.md"})
 assert not err and mv_file["status"] == "moved" and mv_file["kind"] == "file", mv_file
-assert mv_file["path"] == "/data/pdfs/curated/notes/2026/summary-v1.md", mv_file
+assert mv_file["path"] == "/data/library/curated/notes/2026/summary-v1.md", mv_file
+
+err, mv_keep = tool_json(8602, cur_h, "curated_move", {"src": "/data/library/curated/notes/2026/keep-moved.md", "dst": "/data/library/curated/organized/keep-moved-v2.md"})
+assert not err and mv_keep["status"] == "moved" and mv_keep["kind"] == "file", mv_keep
+assert mv_keep["path"] == "/data/library/curated/organized/keep-moved-v2.md", mv_keep
 
 err, mv_dir = tool_json(8602, cur_h, "curated_move", {"src": "curated/reports/2026", "dst": "curated/organized/reports-2026"})
 assert not err and mv_dir["status"] == "moved" and mv_dir["kind"] == "directory", mv_dir
 
 # Moving a directory onto an existing empty directory must fail closed with conflict
 # on the live host bind filesystem (APFS/VirtioFS, ext4, or FUSE-T).
-err, mv_empty = tool_json(8602, cur_h, "curated_move", {"src": "/data/pdfs/curated/organized/reports-2026", "dst": "/data/pdfs/curated/empty-target"})
+err, mv_empty = tool_json(8602, cur_h, "curated_move", {"src": "/data/library/curated/organized/reports-2026", "dst": "/data/library/curated/empty-target"})
 assert err and mv_empty["code"] == "conflict", mv_empty
 
 err, rep = tool_json(8602, cur_h, "curated_replace", {
-    "dst": "/data/pdfs/curated/notes/2026/summary-v1.md",
+    "dst": "/data/library/curated/notes/2026/summary-v1.md",
     "expected_sha256": saved["sha256"],
     "content": "Updated summary content replacing v1 cleanly.\n" * 3,
 })
-assert not err and rep["status"] == "replaced" and rep["trash_path"].startswith("/data/pdfs/curated/.trash/"), rep
+assert not err and rep["status"] == "replaced" and rep["trash_path"].startswith("/data/library/curated/.trash/"), rep
 
-err, arch = tool_json(8602, cur_h, "curated_archive", {"src": "/data/pdfs/curated/organized/reports-2026/report.txt"})
-assert not err and arch["status"] == "archived" and arch["trash_path"].startswith("/data/pdfs/curated/.trash/"), arch
+err, arch = tool_json(8602, cur_h, "curated_archive", {"src": "/data/library/curated/organized/reports-2026/report.txt"})
+assert not err and arch["status"] == "archived" and arch["trash_path"].startswith("/data/library/curated/.trash/"), arch
 
 err, trig2 = tool_json(8601, bib_h, "bibliotheque_reindex", {})
 assert not err and trig2["status"] == "started", trig2
@@ -296,9 +304,15 @@ for _ in range(60):
     time.sleep(0.5)
 else:
     raise RuntimeError(f"second bibliotheque_reindex did not complete: {st_bib}")
+assert "1 moved" in (last.get("summary") or ""), last
 err, hits2 = tool_json(8601, bib_h, "bibliotheque_search", {"query": "ZEBRA_CURATED_REPORT_TOKEN", "k": 5})
 assert not err, hits2
 assert not any("report.txt" in h["uri"] for h in hits2["results"]), hits2
+
+err, hits_mv = tool_json(8601, bib_h, "bibliotheque_search", {"query": "GIRAFFE_SURVIVING_MOVE_TOKEN", "k": 5})
+assert not err, hits_mv
+assert any(h["uri"] == "/data/library/curated/organized/keep-moved-v2.md" for h in hits_mv["results"]), hits_mv
+assert not any("keep-moved.md" in h["uri"] for h in hits_mv["results"]), hits_mv
 
 print("HERMES_MCP_PROBE_PASS")
 """
@@ -409,15 +423,15 @@ async def run():
 
                 ok = await session.call_tool(
                     "curated_save_text",
-                    {"dst": "/data/pdfs/curated/sdk/probe.md", "content": "Hermes MCP SDK 2026-07-28 verification note.\n" * 2},
+                    {"dst": "/data/library/curated/sdk/probe.md", "content": "Hermes MCP SDK 2026-07-28 verification note.\n" * 2},
                 )
                 assert not ok.is_error, ok
                 ok_data = json.loads(ok.content[0].text)
-                assert ok_data["status"] == "created" and ok_data["path"] == "/data/pdfs/curated/sdk/probe.md", ok_data
+                assert ok_data["status"] == "created" and ok_data["path"] == "/data/library/curated/sdk/probe.md", ok_data
 
                 err = await session.call_tool(
                     "curated_save_text",
-                    {"dst": "/data/pdfs/curated/sdk/bad.sh", "content": "blocked"},
+                    {"dst": "/data/library/curated/sdk/bad.sh", "content": "blocked"},
                 )
                 assert err.is_error, err
                 err_data = json.loads(err.content[0].text)
@@ -687,7 +701,7 @@ def main() -> int:
             for k, v in saved_derive_env.items():
                 if v is not None:
                     os.environ[k] = v
-        assert derived_prefix == "/data/pdfs/curated", derived_prefix
+        assert derived_prefix == "/data/library/curated", derived_prefix
 
         sidecar_resolv = str(data_root / "sidecar-resolv.conf")
         overlay_file.write_text(
@@ -719,6 +733,7 @@ def main() -> int:
     env_file: !reset []
     environment:
       BIBLIOTHEQUE_HTTP_TOKEN: {json.dumps(bib_tok)}
+      BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES: "0"
       BIBLIOTHEQUE_ALLOW_MCP_REINDEX: "true"
       BIBLIOTHEQUE_VECTOR_BACKEND: "sqlite-vec"
       BIBLIOTHEQUE_EMBEDDING_BASE_URL: "http://127.0.0.1:18081/v1"
@@ -843,6 +858,79 @@ def main() -> int:
                 teep_host_port,
             ])
             assert "HERMES_MCP_PROBE_PASS" in res.stdout, res.stdout + res.stderr
+
+            # Verify live populated prior-release (/data/pdfs -> /data/library) upgrade migration
+            # against a pre-0006 two-column fingerprints fixture inside bibliotheque, including
+            # concurrent unchanged moves, an edited file, and a deleted file.
+            upgrade_script = (
+                "import os, shutil, sqlite3, subprocess, sys, tempfile\n"
+                "sys.path.insert(0, '/opt/bibliotheque')\n"
+                "from core import store\n"
+                "td = tempfile.mkdtemp(prefix='bib-upgrade-')\n"
+                "try:\n"
+                "  live = store.connect('/var/lib/bibliotheque')\n"
+                "  mig = store.connect(td)\n"
+                "  live.backup(mig)\n"
+                "  live.close()\n"
+                "  mig.execute(\"UPDATE assets SET uri = replace(uri, '/data/library/', '/data/pdfs/')\")\n"
+                "  mig.execute(\"UPDATE kw_fts SET uri = replace(uri, '/data/library/', '/data/pdfs/')\")\n"
+                "  fp_rows = mig.execute(\"SELECT replace(uri, '/data/library/', '/data/pdfs/'), fp FROM fingerprints\").fetchall()\n"
+                "  mig.execute('DROP TABLE fingerprints')\n"
+                "  mig.execute('CREATE TABLE fingerprints (uri TEXT PRIMARY KEY, fp TEXT NOT NULL)')\n"
+                "  mig.executemany('INSERT INTO fingerprints(uri, fp) VALUES(?, ?)', fp_rows)\n"
+                "  # Simulate an edited file (stale fp) and a deleted file present under /data/pdfs.\n"
+                "  mig.execute(\"UPDATE fingerprints SET fp = '0:0' WHERE uri = '/data/pdfs/readonly/existing.txt'\")\n"
+                "  sample_vec = mig.execute(\"SELECT vec FROM assets WHERE uri = '/data/pdfs/readonly/existing.txt' LIMIT 1\").fetchone()[0]\n"
+                "  mig.execute(\n"
+                "    'INSERT INTO assets(uri, kind, span_start, span_end, snippet, thumb, vec) VALUES(?,?,?,?,?,?,?)',\n"
+                "    ('/data/pdfs/deleted-before-upgrade.txt', 'text', 0.0, 64.0, 'deleted pre-upgrade token ZEBRA_DELETED', None, sample_vec),\n"
+                "  )\n"
+                "  mig.execute(\n"
+                "    'INSERT INTO kw_fts(uri, span_start, kind, text) VALUES(?,?,?,?)',\n"
+                "    ('/data/pdfs/deleted-before-upgrade.txt', 0.0, 'text', 'deleted pre-upgrade token ZEBRA_DELETED'),\n"
+                "  )\n"
+                "  mig.execute(\n"
+                "    'INSERT INTO fingerprints(uri, fp) VALUES(?, ?)',\n"
+                "    ('/data/pdfs/deleted-before-upgrade.txt', '1:40'),\n"
+                "  )\n"
+                "  mig.commit()\n"
+                "  mig.close()\n"
+                "  p = subprocess.run(\n"
+                "    ['python3', '/opt/bibliotheque/scripts/reindex.py', '--root', td,\n"
+                "     '/data/library'],\n"
+                "    capture_output=True, text=True, check=False,\n"
+                "  )\n"
+                "  assert p.returncode == 0, (p.returncode, p.stdout, p.stderr)\n"
+                "  c = store.connect(td)\n"
+                "  uris = sorted(r[0] for r in c.execute('SELECT DISTINCT uri FROM assets').fetchall())\n"
+                "  fts_uris = sorted(r[0] for r in c.execute('SELECT DISTINCT uri FROM kw_fts').fetchall())\n"
+                "  shas = {r[0]: r[1] for r in c.execute('SELECT uri, content_sha256 FROM fingerprints').fetchall()}\n"
+                "  fts_hits = store.keyword_search(c, 'GIRAFFE_SURVIVING_MOVE_TOKEN', k=5)\n"
+                "  deleted_hits = store.keyword_search(c, 'ZEBRA_DELETED', k=5)\n"
+                "  c.close()\n"
+                "  assert uris and all(u.startswith('/data/library/') for u in uris), uris\n"
+                "  assert fts_uris and all(u.startswith('/data/library/') for u in fts_uris), fts_uris\n"
+                "  assert all(u.startswith('/data/library/') for u in shas), shas\n"
+                "  assert '/data/library/curated/organized/keep-moved-v2.md' in uris, uris\n"
+                "  assert shas.get('/data/library/curated/organized/keep-moved-v2.md') is None, shas\n"
+                "  assert '/data/library/readonly/existing.txt' in uris, uris\n"
+                "  assert shas.get('/data/library/readonly/existing.txt') is not None, shas\n"
+                "  assert any(h['uri'] == '/data/library/curated/organized/keep-moved-v2.md' for h in fts_hits), fts_hits\n"
+                "  assert deleted_hits == [], deleted_hits\n"
+                "  print('PRIOR_RELEASE_UPGRADE_PASS')\n"
+                "finally:\n"
+                "  shutil.rmtree(td, ignore_errors=True)\n"
+            )
+            upg_res = _run([
+                *compose_cmd,
+                "exec",
+                "-T",
+                "bibliotheque",
+                "python3",
+                "-c",
+                upgrade_script,
+            ])
+            assert "PRIOR_RELEASE_UPGRADE_PASS" in upg_res.stdout, upg_res.stdout + upg_res.stderr
 
             # Verify created file/dir ownership and cross-UID readable modes inside library-curator
             # (catches 0600/0700 regressions on macOS VirtioFS, and validates Linux POSIX ACL masks

@@ -8,7 +8,7 @@
 #    in root .env (skip this step for built-in local EmbeddingGemma-2).
 #
 # Build with:  ./scripts/sidecars.py bibliotheque build
-# Index with:  ./scripts/sidecars.py bibliotheque reindex /data/pdfs
+# Index with:  ./scripts/sidecars.py bibliotheque reindex /data/library
 # Launch with: ./scripts/sidecars.py bibliotheque up
 # Stop with:   ./scripts/sidecars.py bibliotheque down
 
@@ -33,7 +33,7 @@ services:
       BIBLIOTHEQUE_HTTP_HOST: "${NETWORK_PREFIX:-10.203}.84.3"
       BIBLIOTHEQUE_HTTP_PORT: "8601"
       BIBLIOTHEQUE_ROOT: "/var/lib/bibliotheque"
-      BIBLIOTHEQUE_REINDEX_PATH: "/data/pdfs"
+      BIBLIOTHEQUE_REINDEX_PATH: "/data/library"
       BIBLIOTHEQUE_READ_ONLY: "1"
       BIBLIOTHEQUE_PDF_EXTRACTOR: "anymd"
       BIBLIOTHEQUE_VECTOR_BACKEND: "${BIBLIOTHEQUE_VECTOR_BACKEND:-sqlite-vec}"
@@ -52,7 +52,7 @@ services:
     volumes:
       - type: bind
         source: ${BIBLIOTHEQUE_DOCS_DIR:-./data/documents}
-        target: /data/pdfs
+        target: /data/library
         read_only: true
         bind:
           create_host_path: false
