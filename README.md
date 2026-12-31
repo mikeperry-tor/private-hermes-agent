@@ -333,10 +333,11 @@ executor:
   [anymd limitations](sidecars/anymd/README.md#limitations-and-bundled-agent-skill).
 - **[`library-curator`](sidecars/library-curator/README.md):** Opt-in document
   curation MCP (`<prefix>.84.3:8602`) for Tor-routed downloads, Markdown notes,
-  promoting files staged by the executor, and reorganizing a dedicated curated
-  subdirectory on your host (`CURATOR_DOCS_DIR`) while keeping `anymd` and
-  `bibliotheque` read-only. Register the MCP server under the name
-  `library-curator` so Hermes enables the bundled `library-curator` skill.
+  promoting files staged by the executor, and reorganizing a configured host
+  directory (`CURATOR_DOCS_DIR`, either a dedicated subdirectory or the full
+  library) while keeping `anymd` and `bibliotheque` read-only. Register the MCP
+  server under the name `library-curator` so Hermes enables the bundled
+  `library-curator` skill.
 - **[`gitlab`](sidecars/gitlab/README.md):** GitLab Streamable HTTP MCP server
   over Tor (`<prefix>.84.3:3002`).
 - **[`signal`](sidecars/signal/README.md):** `signal-cli` HTTP JSON-RPC daemon
@@ -349,9 +350,8 @@ browsing, and full-document reading) over most document formats, including PDFs
 them as sidecars provides stronger isolation than the in-gateway `bibliotheque`
 Hermes plugin: they run in separate containers with read-only document mounts,
 dedicated UIDs and volumes, and no access to Hermes secrets or wallet state.
-Adding **`library-curator`** lets the agent curate a dedicated subdirectory
-inside that document library while keeping `anymd` and `bibliotheque`
-read-only.
+Adding **`library-curator`** lets the agent curate a dedicated subdirectory or
+the whole document library while keeping `anymd` and `bibliotheque` read-only.
 
 Set `ENABLED_SIDECARS` in root `.env` (for example,
 `ENABLED_SIDECARS=anymd,bibliotheque`) to build and start selected sidecars

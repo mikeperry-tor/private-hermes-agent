@@ -30,6 +30,7 @@ services:
       CURATOR_HTTP_PORT: "8602"
       CURATOR_ROOT: "/data/curated"
       CURATOR_DROP_ROOT: "/mnt/library-drop"
+      PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX: "${PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX:-}"
       HOME: "/tmp"
       HTTP_PROXY: ""
       HTTPS_PROXY: ""

@@ -98,6 +98,10 @@ class SidecarOverlayTests(unittest.TestCase):
         self.assertIn('cap_drop: [ALL]', compose_text)
         self.assertIn('read_only: true', compose_text)
         self.assertIn('CURATOR_HTTP_PORT: "8602"', compose_text)
+        self.assertIn(
+            'PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX: "${PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX:-}"',
+            compose_text,
+        )
         self.assertIn('library-drop:/mnt/library-drop', compose_text)
         self.assertIn('create_host_path: false', compose_text)
         self.assertIn('HTTP_PROXY: ""', compose_text)
@@ -126,13 +130,13 @@ class SidecarOverlayTests(unittest.TestCase):
         for key in (
             'CURATOR_DOCS_DIR=',
             'CURATOR_HTTP_TOKEN=',
-            'CURATOR_LIBRARY_SUBPATH=curated',
             'CURATOR_ALLOW_REORG=true',
             'CURATOR_MAX_FILE_MB=250',
             'CURATOR_FETCH_TIMEOUT=120',
             'CURATOR_ALLOW_MEDIA=false',
         ):
             self.assertIn(key, env_example)
+        self.assertNotIn('CURATOR_LIBRARY_SUBPATH', env_example)
 
     def test_library_curator_conditional_skill_frontmatter(self):
         skill_path = ROOT / 'components' / 'hermes' / 'skills' / 'research' / 'library-curator' / 'SKILL.md'
@@ -744,6 +748,369 @@ class SidecarOverlayTests(unittest.TestCase):
                     {'services': {'svc': {**base_svc, **svc_extra}}, 'volumes': vols},
                     test_core,
                 )
+
+    def test_derive_curator_library_prefix_layouts_defaults_and_edge_cases(self):
+        import io
+        from contextlib import redirect_stderr
+
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if k not in (
+                'COMPOSE_ENV_FILES',
+                'CURATOR_DOCS_DIR',
+                'ANYMD_DOCS_DIR',
+                'BIBLIOTHEQUE_DOCS_DIR',
+                'ENABLED_SIDECARS',
+                'PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX',
+                'SHELF',
+            )
+        }
+        with tempfile.TemporaryDirectory(prefix='curator-prefix-') as td, \
+                mock.patch.dict(os.environ, clean_env, clear=True):
+            root = Path(td)
+            docs = root / 'docs'
+            curated = docs / 'curated'
+            nested = docs / 'a' / 'b'
+            spaced = docs / 'docs ' / 'curated'
+            dollar = docs / '$notes'
+            outside = root / 'standalone'
+            for d in (curated, nested, spaced, dollar, outside, root / 'data' / 'documents' / 'curated'):
+                d.mkdir(parents=True)
+            for name in ('library-curator', 'anymd', 'bibliotheque'):
+                sdir = root / 'sidecars' / name
+                sdir.mkdir(parents=True)
+                (sdir / 'compose.yaml').write_text((ROOT / 'sidecars' / name / 'compose.yaml').read_text())
+
+            cur_env = root / 'sidecars' / 'library-curator' / '.env'
+            any_env = root / 'sidecars' / 'anymd' / '.env'
+            bib_env = root / 'sidecars' / 'bibliotheque' / '.env'
+            spec = sidecars_mod.SidecarSpec(
+                spec='library-curator',
+                directory=cur_env.parent,
+                compose_file=cur_env.parent / 'compose.yaml',
+                env_file=cur_env,
+                services=('library-curator',),
+                build_services=('library-curator',),
+                is_custom=False,
+            )
+
+            # 1. No peer .env -> standalone (''). Empty ambient peer env vars stay unconfigured.
+            cur_env.write_text(f'CURATOR_DOCS_DIR={curated}\n')
+            with mock.patch.dict(os.environ, {'ANYMD_DOCS_DIR': '', 'BIBLIOTHEQUE_DOCS_DIR': ''}):
+                self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
+
+            # 2. Whole library (CURATOR_DOCS_DIR == BIBLIOTHEQUE_DOCS_DIR) -> '/data/pdfs'.
+            bib_env.write_text(f'BIBLIOTHEQUE_DOCS_DIR={docs}\n')
+            cur_env.write_text(f'CURATOR_DOCS_DIR={docs}\n')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs')
+
+            # 3. Single-level, nested, Compose-interpolated ${VAR}, literal $, and trailing-space subdirs.
+            any_env.write_text(f'ANYMD_DOCS_DIR={docs}\n')
+            cur_env.write_text(f'CURATOR_DOCS_DIR={curated}\n')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/curated')
+            cur_env.write_text(f'SHELF=curated\nCURATOR_DOCS_DIR={docs}/${{SHELF}}\n')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/curated')
+            cur_env.write_text(f"CURATOR_DOCS_DIR='{dollar}'\n")
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/$notes')
+            cur_env.write_text(f'CURATOR_DOCS_DIR={nested}\n')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/a/b')
+            cur_env.write_text(f'CURATOR_DOCS_DIR="{spaced}"\n')
+            self.assertEqual(
+                sidecars_mod.derive_curator_library_prefix(root, spec),
+                '/data/pdfs/docs /curated',
+            )
+
+            # 4. Outside or parent of docs dir -> standalone ('').
+            cur_env.write_text(f'CURATOR_DOCS_DIR={outside}\n')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
+            cur_env.write_text(f'CURATOR_DOCS_DIR={root}\n')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
+
+            # 5. Symlink (including literal $ name) inside docs pointing outside -> standalone ('').
+            sym_out = docs / 'escape'
+            sym_out.symlink_to(outside, target_is_directory=True)
+            cur_env.write_text(f'CURATOR_DOCS_DIR={sym_out}\n')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
+            sym_dollar = docs / '$escape'
+            sym_dollar.symlink_to(outside, target_is_directory=True)
+            cur_env.write_text(f"CURATOR_DOCS_DIR='{sym_dollar}'\n")
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
+
+            # 6. Compose :- defaults honored when *_DOCS_DIR is omitted/empty in existing .env files.
+            cur_env.write_text('CURATOR_HTTP_TOKEN=tok\n')
+            bib_env.write_text('BIBLIOTHEQUE_HTTP_TOKEN=tok\n')
+            any_env.write_text('MCP_API_KEY=tok\n')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/curated')
+
+            # 7. Peer mismatch (ANYMD_DOCS_DIR != BIBLIOTHEQUE_DOCS_DIR) warns and falls back to ''.
+            any_env.write_text(f'ANYMD_DOCS_DIR={docs}\n')
+            bib_env.write_text(f'BIBLIOTHEQUE_DOCS_DIR={outside}\n')
+            cur_env.write_text(f'CURATOR_DOCS_DIR={curated}\n')
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
+            self.assertIn('different directories', err_buf.getvalue())
+
+            # 7b. ENABLED_SIDECARS scopes derivation to enabled peers (disabled peers ignored).
+            (root / '.env').write_text('ENABLED_SIDECARS=anymd,library-curator\n')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/curated')
+
+            # Enabled curator-only ignores disabled readers even when their paths match.
+            bib_env.write_text(f'BIBLIOTHEQUE_DOCS_DIR={docs}\n')
+            (root / '.env').write_text('ENABLED_SIDECARS=library-curator\n')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
+
+            # Explicit enabled_peers (managed make up) scopes strictly to passed peers and
+            # catches ~nonexistent RuntimeError without blocking library-curator.
+            def _fake_tilde_peer(cmd):
+                joined = ' '.join(cmd)
+                if 'sidecars/library-curator/' in joined:
+                    return json.dumps({
+                        'services': {'library-curator': {'volumes': [
+                            {'type': 'bind', 'source': str(curated), 'target': '/data/curated'}
+                        ]}}
+                    })
+                if 'sidecars/anymd/' in joined:
+                    return json.dumps({
+                        'services': {'anymd': {'volumes': [
+                            {'type': 'bind', 'source': str(docs), 'target': '/data/pdfs'}
+                        ]}}
+                    })
+                if 'sidecars/bibliotheque/' in joined:
+                    return json.dumps({
+                        'services': {'bibliotheque': {'volumes': [
+                            {'type': 'bind', 'source': '~nonexistent_user_99999/docs', 'target': '/data/pdfs'}
+                        ]}}
+                    })
+                raise AssertionError(f'unexpected cmd: {cmd}')
+
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                self.assertEqual(
+                    sidecars_mod.derive_curator_library_prefix(
+                        root,
+                        spec,
+                        enabled_peers=frozenset({'anymd', 'bibliotheque'}),
+                        capture_fn=_fake_tilde_peer,
+                    ),
+                    '/data/pdfs/curated',
+                )
+            self.assertIn('ignoring bibliotheque docs dir', err_buf.getvalue())
+            self.assertEqual(
+                sidecars_mod.derive_curator_library_prefix(root, spec, enabled_peers=frozenset()),
+                '',
+            )
+
+            # Pinned Compose config (NETWORK_PREFIX) is honored identically on manual derivation.
+            pinned_cfg = mock.Mock(project_name='private-hermes', network_prefix='10.203')
+            net_dir = docs / '10.203'
+            net_dir.mkdir()
+            bib_env.write_text(f'BIBLIOTHEQUE_DOCS_DIR={docs}\n')
+            any_env.write_text(f'ANYMD_DOCS_DIR={docs}\n')
+            cur_env.write_text(f'CURATOR_DOCS_DIR={docs}/${{NETWORK_PREFIX:-old}}\n')
+            (root / '.env').unlink()
+            self.assertEqual(
+                sidecars_mod.derive_curator_library_prefix(root, spec, config=pinned_cfg),
+                '/data/pdfs/10.203',
+            )
+
+            # 8. Invalid segments (dot-prefixed, > 200 UTF-8 bytes, or > 16 depth) warn and fall back to ''.
+            hidden = docs / '.hidden'
+            hidden.mkdir()
+            cur_env.write_text(f'CURATOR_DOCS_DIR={hidden}\n')
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
+            self.assertIn('disallowed or overly deep', err_buf.getvalue())
+
+            long_seg = docs / ('x' * 201)
+            long_seg.mkdir()
+            cur_env.write_text(f'CURATOR_DOCS_DIR={long_seg}\n')
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
+            self.assertIn('disallowed or overly deep', err_buf.getvalue())
+
+            deep_17 = docs.joinpath(*[f'd{i}' for i in range(17)])
+            deep_17.mkdir(parents=True)
+            cur_env.write_text(f'CURATOR_DOCS_DIR={deep_17}\n')
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
+            self.assertIn('disallowed or overly deep', err_buf.getvalue())
+
+            # 9. Malformed optional peer .env warns without leaking secrets or blocking library-curator.
+            any_env.write_text('MCP_API_KEY="UNTERMINATED_SECRET_TOKEN_XYZ\n')
+            cur_env.write_text(f'CURATOR_DOCS_DIR={curated}\n')
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/curated')
+            self.assertIn('ignoring anymd docs dir', err_buf.getvalue())
+            self.assertNotIn('UNTERMINATED_SECRET_TOKEN_XYZ', err_buf.getvalue())
+
+            # 10. Malformed library-curator .env itself still fails closed.
+            cur_env.write_text('CURATOR_HTTP_TOKEN="UNTERMINATED\n')
+            with self.assertRaises((subprocess.CalledProcessError, ValueError)):
+                sidecars_mod.derive_curator_library_prefix(root, spec)
+
+    def test_curator_prefix_injected_on_up_and_config_and_preserves_dollar_sign(self):
+        cfg = mock.Mock(project_name='private-hermes', network_prefix='10.203')
+        core = sidecars_mod.core_model_info({'name': 'private-hermes', 'services': {}, 'volumes': {}})
+        seen_cmds: list[list[str]] = []
+
+        def _fake_capture(cmd):
+            seen_cmds.append(cmd)
+            return json.dumps({
+                'services': {
+                    'library-curator': {
+                        'network_mode': 'service:sidecar-egress-net',
+                        'cap_drop': ['ALL'],
+                    }
+                }
+            })
+
+        def _fake_run(cmd):
+            seen_cmds.append(cmd)
+
+        # Verify Compose config and launch_sidecar in an isolated temp project
+        # (never reading operator checkout .env or writing temp override files into ROOT):
+        # 1) literal $ inside PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX is not interpolated to $notes;
+        # 2) an injected empty PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX= overrides any stray value in .env.
+        compose_src = (ROOT / 'sidecars' / 'library-curator' / 'compose.yaml').read_text()
+        with tempfile.TemporaryDirectory(prefix='curator-compose-') as td:
+            root = Path(td)
+            sdir = root / 'sidecars' / 'library-curator'
+            sdir.mkdir(parents=True)
+            (root / 'base.yaml').write_text('services:\n  sidecar-egress-net:\n    image: scratch\n')
+            (sdir / 'compose.yaml').write_text(compose_src)
+            (sdir / '.env').write_text('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/pdfs/stray\n')
+            spec = sidecars_mod.SidecarSpec(
+                spec='library-curator',
+                directory=sdir,
+                compose_file=sdir / 'compose.yaml',
+                env_file=sdir / '.env',
+                services=('library-curator',),
+                build_services=('library-curator',),
+                is_custom=False,
+            )
+
+            with mock.patch.object(sidecars_mod, 'derive_curator_library_prefix', return_value='/data/pdfs/$notes'), \
+                    mock.patch.object(sidecars_mod.deployment, 'compose', return_value=['docker', 'compose', '-f', 'c.yaml']), \
+                    mock.patch.object(sidecars_mod.deployment, 'check_bind_sources', return_value={}):
+                sidecars_mod.launch_sidecar(
+                    root, cfg, [], spec, core, action='up', run_fn=_fake_run, capture_fn=_fake_capture
+                )
+            self.assertTrue(any('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/pdfs/$notes' in c for c in seen_cmds))
+
+            base_cmd = [
+                *sidecars_mod.deployment.compose_base(),
+                '--project-directory', str(root),
+                '--env-file', str(sdir / '.env'),
+                '-f', str(root / 'base.yaml'),
+                '-f', str(sdir / 'compose.yaml'),
+                'config', '--format', 'json',
+            ]
+            rendered = json.loads(
+                subprocess.check_output(
+                    ['env', 'PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/pdfs/$notes', 'notes=WRONG', *base_cmd],
+                    cwd=root,
+                    text=True,
+                )
+            )
+            env_map = rendered['services']['library-curator']['environment']
+            self.assertIn(
+                env_map['PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX'],
+                ('/data/pdfs/$notes', '/data/pdfs/$$notes'),
+            )
+            self.assertNotIn('WRONG', env_map['PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX'])
+
+            rendered_empty = json.loads(
+                subprocess.check_output(
+                    ['env', 'PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=', *base_cmd],
+                    cwd=root,
+                    text=True,
+                )
+            )
+            self.assertEqual(
+                rendered_empty['services']['library-curator']['environment']['PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX'],
+                '',
+            )
+
+            # Verify cli() injects derived prefix on `config` but not on `build`.
+            cli_cmds: list[list[str]] = []
+            with mock.patch.object(sidecars_mod.deployment, 'settings', return_value=(cfg, [])), \
+                    mock.patch.object(sidecars_mod, '_load_core_info', return_value=core), \
+                    mock.patch.object(sidecars_mod, 'discover_sidecar', return_value=spec), \
+                    mock.patch.object(sidecars_mod, 'derive_curator_library_prefix', return_value='/data/pdfs/curated') as m_drv, \
+                    mock.patch.object(sidecars_mod.deployment, 'compose', return_value=['docker', 'compose', '-f', 'c.yaml']), \
+                    mock.patch.object(sidecars_mod, '_default_capture', side_effect=lambda c, _r: (cli_cmds.append(c), _fake_capture(c))[1]), \
+                    mock.patch.object(sidecars_mod, '_default_run', side_effect=lambda c, _r: cli_cmds.append(c)):
+                self.assertEqual(sidecars_mod.cli(['library-curator', 'config']), 0)
+                self.assertEqual(m_drv.call_count, 1)
+                self.assertTrue(any('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/pdfs/curated' in c for c in cli_cmds))
+                cli_cmds.clear()
+                self.assertEqual(sidecars_mod.cli(['library-curator', 'build']), 0)
+                self.assertEqual(m_drv.call_count, 1)
+                self.assertFalse(any('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=' in tok for c in cli_cmds for tok in c))
+
+    def test_managed_enabled_sidecars_reuses_merged_docs_dir_and_ignores_disabled_peers(self):
+        cfg = mock.Mock(project_name='private-hermes', network_prefix='10.203', funnel=False)
+        core = sidecars_mod.core_model_info({'name': 'private-hermes', 'services': {}, 'volumes': {}})
+        with tempfile.TemporaryDirectory(prefix='curator-managed-') as td:
+            root = Path(td)
+            docs = root / 'docs'
+            curated = docs / '$notes'
+            curated.mkdir(parents=True)
+            for name in ('library-curator', 'anymd', 'bibliotheque'):
+                sdir = root / 'sidecars' / name
+                sdir.mkdir(parents=True)
+                (sdir / 'compose.yaml').write_text('services: {}\n')
+                (sdir / '.env').write_text('DUMMY=1\n')
+            # Disabled bibliotheque has a broken .env that must never be read when not enabled.
+            (root / 'sidecars' / 'bibliotheque' / '.env').write_text('BROKEN="UNTERMINATED\n')
+
+            def _fake_capture(cmd):
+                joined = ' '.join(cmd)
+                if 'sidecars/library-curator/' in joined:
+                    return json.dumps({
+                        'services': {
+                            'library-curator': {
+                                'network_mode': 'service:sidecar-egress-net',
+                                'cap_drop': ['ALL'],
+                                'volumes': [
+                                    {'type': 'bind', 'source': f'{docs}/$$notes', 'target': '/data/curated'}
+                                ],
+                            }
+                        }
+                    })
+                if 'sidecars/anymd/' in joined:
+                    return json.dumps({
+                        'services': {
+                            'anymd': {
+                                'network_mode': 'service:sidecar-egress-net',
+                                'cap_drop': ['ALL'],
+                                'volumes': [
+                                    {'type': 'bind', 'source': str(docs), 'target': '/data/pdfs'}
+                                ],
+                            }
+                        }
+                    })
+                raise AssertionError(f'unexpected compose call: {cmd}')
+
+            ran_cmds: list[list[str]] = []
+            # Order independence + live launch-time resolution + disabled peer ignored.
+            with mock.patch.object(sidecars_mod.deployment, 'compose_base', return_value=['docker', 'compose']), \
+                    mock.patch.object(sidecars_mod.deployment, 'compose', return_value=['docker', 'compose', '-f', 'c.yaml']), \
+                    mock.patch.object(sidecars_mod.deployment, 'check_bind_sources', return_value={}):
+                validated = sidecars_mod.validate_enabled_sidecars(
+                    root, ['library-curator', 'anymd'], cfg, [], core, capture_fn=_fake_capture
+                )
+                sidecars_mod.start_enabled_sidecars(
+                    root, cfg, [], validated, core, run_fn=ran_cmds.append, capture_fn=_fake_capture
+                )
+            curator_up = [c for c in ran_cmds if 'library-curator' in c]
+            self.assertEqual(len(curator_up), 1)
+            self.assertIn('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/pdfs/$notes', curator_up[0])
 
 
 if __name__ == '__main__':

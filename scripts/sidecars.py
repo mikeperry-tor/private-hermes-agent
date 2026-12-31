@@ -26,6 +26,14 @@ SERVICE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]*\Z')
 SIDECAR_LABEL = 'private-hermes.sidecar'
 ENV_REQUIRED_BUILTINS = frozenset({'gitlab', 'anymd', 'bibliotheque', 'library-curator'})
 ALLOWED_SHARED_VOLUMES = {'library-curator': frozenset({'library-drop'})}
+_CURATOR_PREFIX_ENV = 'PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX'
+_CURATOR_MAX_DEPTH = 16
+_CURATOR_MAX_SEGMENT_BYTES = 200
+_LIBRARY_PEER_DOCS = (
+    ('anymd', 'ANYMD_DOCS_DIR'),
+    ('bibliotheque', 'BIBLIOTHEQUE_DOCS_DIR'),
+)
+_LIBRARY_PEER_NAMES = frozenset(peer for peer, _ in _LIBRARY_PEER_DOCS)
 
 USAGE = """Usage: ./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|link|logs|ps|config> [args...]
 
@@ -345,26 +353,242 @@ def _insert_env_flags(base_cmd: list[str], env_flags: list[str]) -> list[str]:
     return [*base_cmd[:idx], *env_flags, *base_cmd[idx:]]
 
 
+def _pinned_env_prefix(
+    config,
+    prefix: list[str] | tuple[str, ...] = (),
+    extra_env: dict[str, str] | None = None,
+) -> list[str]:
+    env_pin: list[str] = []
+    if config is not None:
+        env_pin = [
+            'env',
+            f'COMPOSE_PROJECT_NAME={config.project_name}',
+            f'NETWORK_PREFIX={config.network_prefix}',
+            'COMPOSE_REMOVE_ORPHANS=false',
+        ]
+    elif extra_env:
+        env_pin = ['env']
+    if extra_env:
+        for key, value in extra_env.items():
+            env_pin.append(f'{key}={value}')
+    return [*env_pin, *prefix]
+
+
+def _extract_bind_source(model: dict, service_name: str, target: str) -> str | None:
+    svc = (model.get('services') or {}).get(service_name)
+    if not isinstance(svc, dict):
+        return None
+    for vol in svc.get('volumes') or []:
+        if not isinstance(vol, dict) or vol.get('type') != 'bind':
+            continue
+        vol_target = vol.get('target')
+        vol_source = vol.get('source')
+        if (
+            isinstance(vol_target, str)
+            and vol_target.replace('$$', '$') == target
+            and isinstance(vol_source, str)
+            and vol_source
+        ):
+            return vol_source.replace('$$', '$')
+    return None
+
+
+def _compose_bind_source(
+    root: Path,
+    service_name: str,
+    target: str,
+    *,
+    compose_file: Path,
+    env_file: Path,
+    config=None,
+    prefix: list[str] | tuple[str, ...] = (),
+    capture_fn=None,
+) -> str | None:
+    cap = capture_fn or (lambda cmd: _default_capture(cmd, root))
+    cmd = [
+        *_pinned_env_prefix(config, prefix),
+        *deployment.compose_base(),
+        '--project-directory', str(root),
+        *_env_file_flags(root, env_file),
+        '-f', str(compose_file),
+        'config', '--no-consistency', '--format', 'json',
+    ]
+    model = json.loads(cap(cmd))
+    return _extract_bind_source(model, service_name, target)
+
+
+def _resolve_host_dir(root: Path, raw: str) -> Path:
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = root / path
+    return Path(os.path.realpath(path))
+
+
+def _valid_curator_subpath_parts(parts: tuple[str, ...]) -> bool:
+    if len(parts) > _CURATOR_MAX_DEPTH:
+        return False
+    for seg in parts:
+        if not seg or seg in ('.', '..') or seg.startswith('.'):
+            return False
+        if '\x00' in seg or '\\' in seg or any(ord(ch) < 32 or ord(ch) == 127 for ch in seg):
+            return False
+        try:
+            seg_bytes = seg.encode('utf-8')
+        except UnicodeEncodeError:
+            return False
+        if len(seg_bytes) > _CURATOR_MAX_SEGMENT_BYTES:
+            return False
+    return True
+
+
+def derive_curator_library_prefix(
+    root: Path,
+    sidecar: SidecarSpec,
+    *,
+    config=None,
+    prefix: list[str] | tuple[str, ...] = (),
+    enabled_peers: frozenset[str] | None = None,
+    capture_fn=None,
+) -> str:
+    """Derive library-curator's /data/pdfs prefix from effective Compose bind sources.
+
+    Returns '/data/pdfs' when library-curator's /data/curated bind matches
+    active anymd / bibliotheque /data/pdfs binds, '/data/pdfs/<rel>' when it is
+    a valid subdirectory, or '' for standalone mode when unmapped, mismatched,
+    or invalid.
+    """
+    curator_raw = _compose_bind_source(
+        root,
+        'library-curator',
+        '/data/curated',
+        compose_file=sidecar.compose_file,
+        env_file=sidecar.env_file,
+        config=config,
+        prefix=prefix,
+        capture_fn=capture_fn,
+    )
+    if not curator_raw:
+        return ''
+    curator_path = _resolve_host_dir(root, curator_raw)
+
+    if enabled_peers is not None:
+        selected_peers = [
+            (peer, env_key) for peer, env_key in _LIBRARY_PEER_DOCS if peer in enabled_peers
+        ]
+    else:
+        enabled_specs: list[str] = []
+        try:
+            enabled_specs = read_enabled_sidecars(root)
+        except (ValueError, OSError):
+            print(
+                'Warning: could not read ENABLED_SIDECARS while deriving library-curator prefix; '
+                'checking configured peer sidecar files.',
+                file=sys.stderr,
+            )
+        enabled_set = set(enabled_specs)
+        selected_peers = [
+            (peer, env_key)
+            for peer, env_key in _LIBRARY_PEER_DOCS
+            if not enabled_set or peer in enabled_set
+        ]
+
+    peer_roots: list[tuple[str, Path]] = []
+    for peer, env_key in selected_peers:
+        peer_dir = root / 'sidecars' / peer
+        peer_compose = peer_dir / 'compose.yaml'
+        peer_env = peer_dir / '.env'
+        if not peer_compose.is_file():
+            continue
+        if enabled_peers is None and not (peer_env.is_file() or os.environ.get(env_key)):
+            continue
+        try:
+            raw = _compose_bind_source(
+                root,
+                peer,
+                '/data/pdfs',
+                compose_file=peer_compose,
+                env_file=peer_env,
+                config=config,
+                prefix=prefix,
+                capture_fn=capture_fn,
+            )
+            if raw:
+                peer_roots.append((peer, _resolve_host_dir(root, raw)))
+        except (subprocess.CalledProcessError, OSError, ValueError, RuntimeError, json.JSONDecodeError):
+            print(
+                f'Warning: ignoring {peer} docs dir while deriving library-curator prefix '
+                '(could not resolve peer Compose configuration).',
+                file=sys.stderr,
+            )
+
+    if not peer_roots:
+        return ''
+    unique_roots = {path for _, path in peer_roots}
+    if len(unique_roots) > 1:
+        print(
+            'Warning: ANYMD_DOCS_DIR and BIBLIOTHEQUE_DOCS_DIR resolve to different directories; '
+            'library-curator will use standalone relative paths.',
+            file=sys.stderr,
+        )
+        return ''
+
+    docs_root = next(iter(unique_roots))
+    try:
+        rel = curator_path.relative_to(docs_root)
+    except ValueError:
+        return ''
+    if rel == Path('.'):
+        return '/data/pdfs'
+    parts = rel.parts
+    if not _valid_curator_subpath_parts(parts):
+        print(
+            'Warning: CURATOR_DOCS_DIR relative path inside the document library contains '
+            'disallowed or overly deep segments; library-curator will use standalone relative paths.',
+            file=sys.stderr,
+        )
+        return ''
+    return f"/data/pdfs/{'/'.join(parts)}"
+
+
+def sidecar_runtime_env(
+    root: Path,
+    sidecar: SidecarSpec,
+    *,
+    config=None,
+    prefix: list[str] | tuple[str, ...] = (),
+    enabled_peers: frozenset[str] | None = None,
+    capture_fn=None,
+) -> dict[str, str]:
+    """Return wrapper-derived Compose interpolation overrides for a sidecar."""
+    if sidecar.spec == 'library-curator' and not sidecar.is_custom:
+        return {
+            _CURATOR_PREFIX_ENV: derive_curator_library_prefix(
+                root,
+                sidecar,
+                config=config,
+                prefix=prefix,
+                enabled_peers=enabled_peers,
+                capture_fn=capture_fn,
+            )
+        }
+    return {}
+
+
 def sidecar_compose_command(
     root: Path,
     config,
     prefix: list[str],
     sidecar: SidecarSpec,
     override_file: Path | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> list[str]:
     """Build a Compose command inheriting the managed project identity and network prefix."""
     extra = [str(sidecar.compose_file)]
     if override_file is not None:
         extra.append(str(override_file))
-    env_pin = [
-        'env',
-        f'COMPOSE_PROJECT_NAME={config.project_name}',
-        f'NETWORK_PREFIX={config.network_prefix}',
-        'COMPOSE_REMOVE_ORPHANS=false',
-    ]
     base_cmd = deployment.compose(config, extra=extra)
     env_flags = _env_file_flags(root, sidecar.env_file)
-    return [*env_pin, *prefix, *_insert_env_flags(base_cmd, env_flags)]
+    return [*_pinned_env_prefix(config, prefix, extra_env), *_insert_env_flags(base_cmd, env_flags)]
 
 
 def sidecar_maintenance_command(root: Path, sidecar: SidecarSpec, project_name: str) -> list[str]:
@@ -456,6 +680,7 @@ def launch_sidecar(
     run_fn=None,
     capture_fn=None,
     prepare: bool = False,
+    enabled_peers: frozenset[str] | None = None,
 ) -> None:
     """Shared launch path for automatic startup and manual up, reindex, and link."""
     runner = run_fn or (lambda c: _default_run(c, root))
@@ -480,9 +705,16 @@ def launch_sidecar(
     else:
         raise ValueError(f'Unsupported sidecar launch action: {action!r}')
 
+    extra_env = (
+        sidecar_runtime_env(
+            root, sidecar, config=config, prefix=prefix, enabled_peers=enabled_peers, capture_fn=cap
+        )
+        if action == 'up'
+        else None
+    )
     override_ctx = label_override(sidecar) if action == 'up' else nullcontext(None)
     with override_ctx as ov:
-        cmd = sidecar_compose_command(root, config, prefix, sidecar, override_file=ov)
+        cmd = sidecar_compose_command(root, config, prefix, sidecar, override_file=ov, extra_env=extra_env)
         if prepare:
             deployment.check_engine()
         bind_model = deployment.check_bind_sources(cmd, bind_args)
@@ -516,10 +748,14 @@ def start_enabled_sidecars(
     capture_fn=None,
 ) -> None:
     """Start validated enabled sidecars through the shared launch path."""
+    enabled_peers = frozenset(
+        s.spec for s in sidecars if (not s.is_custom) and s.spec in _LIBRARY_PEER_NAMES
+    )
     for sidecar in sidecars:
         launch_sidecar(
             root, config, prefix, sidecar, core,
             action='up', run_fn=run_fn, capture_fn=capture_fn, prepare=False,
+            enabled_peers=enabled_peers,
         )
 
 
@@ -626,7 +862,8 @@ def cli(argv: list[str] | None = None) -> int:
         require_env_file=(subcmd in ('up', 'reindex', 'build')),
     )
     if subcmd in ('config', 'build'):
-        cmd = sidecar_compose_command(ROOT, config, prefix, sidecar)
+        extra_env = sidecar_runtime_env(ROOT, sidecar, config=config, prefix=prefix) if subcmd == 'config' else None
+        cmd = sidecar_compose_command(ROOT, config, prefix, sidecar, extra_env=extra_env)
         merged = json.loads(_default_capture([*cmd, 'config', '--format', 'json'], ROOT))
         validate_merged_sidecar_model(sidecar, merged, core)
         if subcmd == 'config':

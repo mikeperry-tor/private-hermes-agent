@@ -19,6 +19,13 @@ Hermes.
 
 ## Adding documents and notes
 
+- When configured inside `bibliotheque` and `anymd`'s document library, all
+  `library-curator` tools use the same `/data/pdfs/...` path namespace as
+  `bibliotheque_browse`, `bibliotheque_search`, and `anymd` (accepting either
+  absolute `/data/pdfs/...` paths or paths relative to `/data/pdfs`). Call
+  `curated_status` if you need to check `writable_root` (for example
+  `/data/pdfs` for whole-library curation or `/data/pdfs/curated` for a
+  dedicated subdirectory).
 - **Public HTTP(S) URLs:** Use `curated_fetch_url(url, dst)` for direct public
   PDFs and documents. It routes through Tor without `anymd`'s 30-second timeout
   and rejects private, loopback, or local addresses.
@@ -47,9 +54,10 @@ Hermes.
 
 ## Reading and searching curated files
 
-- Tool responses return `anymd_path` (`/data/pdfs/<subpath>/<relpath>` when
-  configured). Pass that path directly to `anymd` to read newly promoted or
-  fetched files immediately.
+- Tool responses return `path` in the shared `/data/pdfs/...` namespace (when
+  mapped into the library), matching `bibliotheque` and `anymd` directly. Pass
+  that `path` straight to `anymd` to read newly promoted or fetched files
+  immediately.
 - If `bibliotheque_reindex` is available on the `bibliotheque` MCP server, call
   it after curating or archiving files so `bibliotheque_search` and
   `bibliotheque_browse` reflect the updated library.

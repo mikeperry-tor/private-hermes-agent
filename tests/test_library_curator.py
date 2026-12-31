@@ -107,7 +107,7 @@ class CuratorConfigTests(unittest.TestCase):
             "CURATOR_HTTP_TOKEN": "tok-secret-123",
             "CURATOR_ROOT": str(self.curated),
             "CURATOR_DROP_ROOT": str(self.drop),
-            "CURATOR_LIBRARY_SUBPATH": "curated",
+            "PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX": "/data/pdfs/curated",
         }
         env.update(overrides)
         return env
@@ -121,7 +121,25 @@ class CuratorConfigTests(unittest.TestCase):
         self.assertEqual(cfg.allowed_extensions, curator.DEFAULT_DOC_EXTENSIONS)
         self.assertEqual(len(curator.DEFAULT_DOC_EXTENSIONS), 16)
         self.assertEqual(len(curator.DEFAULT_MEDIA_EXTENSIONS), 16)
-        self.assertEqual(cfg.anymd_path("a/b.pdf"), "/data/pdfs/curated/a/b.pdf")
+        self.assertEqual(cfg.library_prefix, "/data/pdfs/curated")
+        self.assertEqual(cfg.library_subpath_parts, ("curated",))
+        self.assertEqual(cfg.format_path("a/b.pdf"), "/data/pdfs/curated/a/b.pdf")
+        self.assertEqual(cfg.format_path(""), "/data/pdfs/curated")
+
+        # Whole-library mode (/data/pdfs) and nested subdirectory mode.
+        cfg_whole = curator.CuratorConfig.from_env(
+            self._env(PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX="/data/pdfs")
+        )
+        self.assertEqual(cfg_whole.library_prefix, "/data/pdfs")
+        self.assertEqual(cfg_whole.library_subpath_parts, ())
+        self.assertEqual(cfg_whole.format_path("a/b.pdf"), "/data/pdfs/a/b.pdf")
+        self.assertEqual(cfg_whole.format_path(""), "/data/pdfs")
+
+        cfg_spaced = curator.CuratorConfig.from_env(
+            self._env(PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX="/data/pdfs/docs /curated")
+        )
+        self.assertEqual(cfg_spaced.library_subpath_parts, ("docs ", "curated"))
+        self.assertEqual(cfg_spaced.format_path("a.md"), "/data/pdfs/docs /curated/a.md")
 
         # CURATOR_DOCS_DIR from env_file is recognized; unknown CURATOR_* keys fail closed.
         cfg_docs = curator.CuratorConfig.from_env(self._env(CURATOR_DOCS_DIR=str(self.curated)))
@@ -136,8 +154,13 @@ class CuratorConfigTests(unittest.TestCase):
             curator.DEFAULT_DOC_EXTENSIONS | curator.DEFAULT_MEDIA_EXTENSIONS,
         )
 
-        cfg_blank_sub = curator.CuratorConfig.from_env(self._env(CURATOR_LIBRARY_SUBPATH=""))
-        self.assertIsNone(cfg_blank_sub.anymd_path("a.pdf"))
+        # Standalone mode when PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX is empty or omitted.
+        cfg_blank_sub = curator.CuratorConfig.from_env(
+            self._env(PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX="")
+        )
+        self.assertEqual(cfg_blank_sub.library_prefix, "")
+        self.assertEqual(cfg_blank_sub.format_path("a.pdf"), "a.pdf")
+        self.assertEqual(cfg_blank_sub.format_path(""), "")
 
     def test_fail_closed_config_validation_and_redaction(self) -> None:
         # Non-loopback requires token.
@@ -150,10 +173,24 @@ class CuratorConfigTests(unittest.TestCase):
             curator.CuratorConfig.from_env(
                 self._env(CURATOR_ALLOW_MEDIA="true", CURATOR_ALLOWED_EXTENSIONS=".pdf,.md")
             )
-        # Bad subpath inputs.
-        for bad in ("/curated", "curated/", "../escape", "a/.trash", "a\\b", "a\x00b"):
-            with self.assertRaises(ValueError, msg=f"accepted subpath {bad!r}"):
-                curator.CuratorConfig.from_env(self._env(CURATOR_LIBRARY_SUBPATH=bad))
+        # Bad library prefix inputs (including whitespace-only, trailing slash, sibling prefix, traversal).
+        for bad in (
+            "   ",
+            "curated",
+            "/curated",
+            "/data/pdfs/",
+            "/data/pdfs2",
+            "/data/pdfs/curated/",
+            "/data/pdfs/../escape",
+            "/data/pdfs/a/.trash",
+            "/data/pdfs/a\\b",
+            "/data/pdfs/a\x00b",
+            "/data/pdfs/" + "x" * 201,
+        ):
+            with self.assertRaises(ValueError, msg=f"accepted library prefix {bad!r}"):
+                curator.CuratorConfig.from_env(
+                    self._env(PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=bad)
+                )
         # Redacted parse-boundary errors do not echo secret-like invalid values.
         for key, bad_val in (
             ("CURATOR_ALLOW_REORG", "SecretBoolValue"),
@@ -174,6 +211,8 @@ class CuratorConfigTests(unittest.TestCase):
             ("CURATOR_ALLOW_REORGANIZE", "false-secret-val"),
             ("CURATOR_ALLOWED_EXT", ".pdf-secret"),
             ("CURATOR_TMP_DIR", "/mnt/library-drop"),
+            ("CURATOR_LIBRARY_SUBPATH", "curated"),
+            ("CURATOR_LIBRARY_PREFIX", "/data/pdfs/curated"),
         ):
             with self.assertRaisesRegex(ValueError, typo_key) as ctx:
                 curator.CuratorConfig.from_env(self._env(**{typo_key: secret_val}))
@@ -198,14 +237,23 @@ class CuratorServiceTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._td.cleanup()
 
-    def _service(self, *, allow_reorg: bool = True, max_file_mb: int = 2, **kwargs) -> curator.CuratorService:
+    def _service(
+        self,
+        *,
+        allow_reorg: bool = True,
+        max_file_mb: int = 2,
+        library_prefix: str = "",
+        **kwargs,
+    ) -> curator.CuratorService:
+        prefix, sub_parts = curator.validate_library_prefix(library_prefix)
         cfg = curator.CuratorConfig(
             host="127.0.0.1",
             port=8602,
             token="test-token",
             curated_root=str(self.curated),
             drop_root=str(self.drop),
-            library_subpath="curated",
+            library_prefix=prefix,
+            library_subpath_parts=sub_parts,
             allow_reorg=allow_reorg,
             max_file_mb=max_file_mb,
             max_file_bytes=max_file_mb * 1024 * 1024,
@@ -217,52 +265,176 @@ class CuratorServiceTests(unittest.TestCase):
         )
         return curator.CuratorService(cfg, **kwargs)
 
+    def test_unified_library_modes_subdirectory_whole_and_standalone(self) -> None:
+        # 1. Subdirectory mode: /data/pdfs/curated accepts both absolute and library-relative paths.
+        svc_sub = self._service(library_prefix="/data/pdfs/curated")
+        self.assertEqual(svc_sub.tool_status()["writable_root"], "/data/pdfs/curated")
+        self.assertIn("/data/pdfs/curated", curator._instructions(svc_sub.config))
+        schemas = {name: params for name, _d, _fn, params, _r in curator.build_tool_table(svc_sub)}
+        self.assertIn("/data/pdfs/curated", schemas["curated_save_text"]["dst"]["description"])
+
+        res = svc_sub.tool_save_text("/data/pdfs/curated/notes/a.md", "hello subdir")
+        self.assertEqual(res["path"], "/data/pdfs/curated/notes/a.md")
+        self.assertNotIn("relpath", res)
+        self.assertNotIn("anymd_path", res)
+        self.assertEqual((self.curated / "notes/a.md").read_text(), "hello subdir")
+
+        # Relative-to-/data/pdfs path also works and produces identical canonical /data/pdfs/... output.
+        res2 = svc_sub.tool_save_text("curated/notes/b.md", "hello relative")
+        self.assertEqual(res2["path"], "/data/pdfs/curated/notes/b.md")
+
+        # Listing with empty, absolute, or relative prefix formats base, dirs, files, and hydrates sha256.
+        for pref in (None, "", "/data/pdfs/curated", "/data/pdfs/curated/", "curated", "curated/"):
+            listed = svc_sub.tool_list(path_prefix=pref, depth=2, include_sha256=True)
+            self.assertEqual(listed["base"], "/data/pdfs/curated", msg=f"prefix={pref!r}")
+            self.assertEqual([d["path"] for d in listed["directories"]], ["/data/pdfs/curated/notes"])
+            self.assertEqual(
+                [f["path"] for f in listed["files"]],
+                ["/data/pdfs/curated/notes/a.md", "/data/pdfs/curated/notes/b.md"],
+            )
+            self.assertEqual(len(listed["files"][0]["sha256"]), 64)
+            self.assertNotIn("relpath", listed["files"][0])
+            self.assertNotIn("anymd_path", listed["files"][0])
+
+        # Missing subfolder early-return formats base with prefix too.
+        missing = svc_sub.tool_list(path_prefix="/data/pdfs/curated/missing")
+        self.assertEqual(missing["base"], "/data/pdfs/curated/missing")
+        self.assertEqual(missing["files"], [])
+
+        # Move, replace, and archive return unified paths (including trash_path).
+        mv = svc_sub.tool_move("curated/notes/a.md", "/data/pdfs/curated/archive/a.md")
+        self.assertEqual(mv["src"], "/data/pdfs/curated/notes/a.md")
+        self.assertEqual(mv["path"], "/data/pdfs/curated/archive/a.md")
+        rep = svc_sub.tool_replace("/data/pdfs/curated/archive/a.md", res["sha256"], content="updated")
+        self.assertEqual(rep["path"], "/data/pdfs/curated/archive/a.md")
+        self.assertTrue(rep["trash_path"].startswith("/data/pdfs/curated/.trash/"), rep["trash_path"])
+        rel_trash = rep["trash_path"].removeprefix("/data/pdfs/curated/")
+        self.assertEqual((self.curated / rel_trash).read_text(), "hello subdir")
+        arch = svc_sub.tool_archive("curated/archive/a.md")
+        self.assertEqual(arch["path"], "/data/pdfs/curated/archive/a.md")
+        self.assertTrue(arch["trash_path"].startswith("/data/pdfs/curated/.trash/"), arch["trash_path"])
+
+        # Out-of-scope paths (including sibling-prefix curated2 and parent /data/pdfs) fail with outside_writable_root.
+        for outside in (
+            "/data/pdfs/readonly/evil.md",
+            "/data/pdfs/curated2/evil.md",
+            "readonly/evil.md",
+            "curated2/evil.md",
+            "notes/evil.md",
+            "/etc/passwd",
+        ):
+            with self.assertRaises(curator.CuratorError, msg=f"accepted {outside!r}") as ctx:
+                svc_sub.tool_save_text(outside, "nope")
+            self.assertEqual(ctx.exception.code, "outside_writable_root")
+            self.assertEqual(ctx.exception.detail, {"writable_root": "/data/pdfs/curated"})
+
+        with self.assertRaises(curator.CuratorError) as ctx:
+            svc_sub.tool_list(path_prefix="/data/pdfs")
+        self.assertEqual(ctx.exception.code, "outside_writable_root")
+
+        # Traversal/dot/bare-slash inputs fail with invalid_path BEFORE prefix checks.
+        for bad in (
+            "/",
+            "//",
+            "/data/pdfs/curated//",
+            "/data/pdfs/curated/../readonly/a.md",
+            "curated/../readonly/a.md",
+            "/data/pdfs/curated/.trash/a.md",
+            "/data/pdfs/curated",
+            "curated",
+        ):
+            with self.assertRaises(curator.CuratorError, msg=f"accepted mutating {bad!r}") as ctx:
+                svc_sub.tool_save_text(bad, "nope")
+            self.assertEqual(ctx.exception.code, "invalid_path", msg=f"wrong code for {bad!r}")
+
+        for bad_list in ("/", "//", "/data/pdfs/curated//", "/data/pdfs/curated/../readonly"):
+            with self.assertRaises(curator.CuratorError, msg=f"accepted list {bad_list!r}") as ctx:
+                svc_sub.tool_list(path_prefix=bad_list)
+            self.assertEqual(ctx.exception.code, "invalid_path")
+
+        # 2. Whole-library mode: /data/pdfs accepts both /data/pdfs/... and root-relative paths.
+        svc_whole = self._service(library_prefix="/data/pdfs")
+        self.assertEqual(svc_whole.tool_status()["writable_root"], "/data/pdfs")
+        w1 = svc_whole.tool_save_text("whole/note.md", "whole library")
+        self.assertEqual(w1["path"], "/data/pdfs/whole/note.md")
+        w2 = svc_whole.tool_save_text("/data/pdfs/whole/note2.md", "whole library abs")
+        self.assertEqual(w2["path"], "/data/pdfs/whole/note2.md")
+        wlist = svc_whole.tool_list(path_prefix="/data/pdfs/", depth=2)
+        self.assertEqual(wlist["base"], "/data/pdfs")
+        self.assertIn("/data/pdfs/whole/note.md", [f["path"] for f in wlist["files"]])
+        with self.assertRaises(curator.CuratorError) as ctx:
+            svc_whole.tool_save_text("/data/pdfs", "root target")
+        self.assertEqual(ctx.exception.code, "invalid_path")
+        with self.assertRaises(curator.CuratorError) as ctx:
+            svc_whole.tool_save_text("/data/pdfs2/evil.md", "sibling")
+        self.assertEqual(ctx.exception.code, "outside_writable_root")
+
+        # 3. Standalone mode reports writable_root=None and rejects absolute paths.
+        svc_standalone = self._service(library_prefix="")
+        self.assertIsNone(svc_standalone.tool_status()["writable_root"])
+        with self.assertRaises(curator.CuratorError) as ctx:
+            svc_standalone.tool_save_text("/data/pdfs/a.md", "nope")
+        self.assertEqual(ctx.exception.code, "invalid_path")
+
     def test_save_text_subdirs_conflicts_and_extension_guard(self) -> None:
-        svc = self._service()
-        res = svc.tool_save_text("research/2026/notes.md", "# Hello\nBody text\n")
+        svc = self._service(library_prefix="/data/pdfs/curated")
+        res = svc.tool_save_text("/data/pdfs/curated/research/2026/notes.md", "# Hello\nBody text\n")
         self.assertEqual(res["status"], "created")
-        self.assertEqual(res["relpath"], "research/2026/notes.md")
-        self.assertEqual(res["anymd_path"], "/data/pdfs/curated/research/2026/notes.md")
+        self.assertEqual(res["path"], "/data/pdfs/curated/research/2026/notes.md")
         self.assertEqual((self.curated / "research/2026/notes.md").read_text(), "# Hello\nBody text\n")
 
         # Identical content is idempotent unchanged.
-        same = svc.tool_save_text("research/2026/notes.md", "# Hello\nBody text\n")
+        same = svc.tool_save_text("curated/research/2026/notes.md", "# Hello\nBody text\n")
         self.assertEqual(same["status"], "unchanged")
         self.assertEqual(same["sha256"], res["sha256"])
 
         # Different content fails closed with conflict and existing sha256.
         with self.assertRaises(curator.CuratorError) as ctx:
-            svc.tool_save_text("research/2026/notes.md", "different")
+            svc.tool_save_text("/data/pdfs/curated/research/2026/notes.md", "different")
         self.assertEqual(ctx.exception.code, "conflict")
         self.assertEqual(ctx.exception.detail["existing_sha256"], res["sha256"])
-        self.assertEqual(ctx.exception.detail["anymd_path"], "/data/pdfs/curated/research/2026/notes.md")
+        self.assertEqual(ctx.exception.detail["path"], "/data/pdfs/curated/research/2026/notes.md")
 
         # Non-text extensions (including .pdf and .sh) and lone UTF-16 surrogates rejected.
-        for bad in ("a.pdf", "a.docx", "a.sh", "a.py", ".hidden.md", "../escape.md", "/abs.md", "a//b.md", "\ud800.md"):
+        for bad in (
+            "curated/a.pdf",
+            "curated/a.docx",
+            "curated/a.sh",
+            "curated/a.py",
+            "curated/.hidden.md",
+            "curated/../escape.md",
+            "/abs.md",
+            "curated/a//b.md",
+            "curated/\ud800.md",
+        ):
             with self.assertRaises(curator.CuratorError, msg=f"accepted {bad!r}"):
                 svc.tool_save_text(bad, "hello")
         with self.assertRaises(curator.CuratorError) as ctx:
-            svc.tool_save_text("surrogate.md", "bad \ud800 text")
+            svc.tool_save_text("curated/surrogate.md", "bad \ud800 text")
         self.assertEqual(ctx.exception.code, "invalid_argument")
 
-        # Segment > 200 UTF-8 bytes and depth > 16 rejected.
+        # Segment > 200 UTF-8 bytes and depth > 16 (internal) rejected; depth == 16 allowed.
         with self.assertRaises(curator.CuratorError):
-            svc.tool_save_text("x" * 198 + ".md", "hello")
+            svc.tool_save_text("curated/" + "x" * 198 + ".md", "hello")
         with self.assertRaises(curator.CuratorError):
-            svc.tool_save_text("/".join(f"d{i}" for i in range(17)) + "/a.md", "hello")
+            svc.tool_save_text("curated/" + "/".join(f"d{i}" for i in range(17)) + "/a.md", "hello")
+        deep_ok = svc.tool_save_text(
+            "/data/pdfs/curated/" + "/".join(f"d{i}" for i in range(15)) + "/a.md", "ok"
+        )
+        self.assertEqual(deep_ok["status"], "created")
 
     def test_promote_fresh_inode_security_and_toctou_unlink(self) -> None:
-        svc = self._service(max_file_mb=1)
+        svc = self._service(max_file_mb=1, library_prefix="/data/pdfs/curated")
         src = self.drop / "incoming" / "paper.pdf"
         src.parent.mkdir()
         payload = b"%PDF-1.4\nhello world\n"
         src.write_bytes(payload)
         src_ino = src.stat().st_ino
 
-        res = svc.tool_promote("incoming/paper.pdf", "papers/crypto/paper.pdf")
+        res = svc.tool_promote("incoming/paper.pdf", "/data/pdfs/curated/papers/crypto/paper.pdf")
         self.assertEqual(res["status"], "created")
         self.assertEqual(res["sha256"], hashlib.sha256(payload).hexdigest())
-        self.assertEqual(res["anymd_path"], "/data/pdfs/curated/papers/crypto/paper.pdf")
+        self.assertEqual(res["path"], "/data/pdfs/curated/papers/crypto/paper.pdf")
         dst = self.curated / "papers/crypto/paper.pdf"
         self.assertTrue(dst.is_file())
         self.assertNotEqual(dst.stat().st_ino, src_ino)
@@ -270,14 +442,14 @@ class CuratorServiceTests(unittest.TestCase):
 
         # Identical redrop returns unchanged and unlinks drop file.
         src.write_bytes(payload)
-        same = svc.tool_promote("incoming/paper.pdf", "papers/crypto/paper.pdf")
+        same = svc.tool_promote("incoming/paper.pdf", "curated/papers/crypto/paper.pdf")
         self.assertEqual(same["status"], "unchanged")
         self.assertFalse(src.exists())
 
         # Conflicting drop fails closed and preserves both curated and drop files.
         src.write_bytes(b"%PDF-1.4\ndifferent\n")
         with self.assertRaises(curator.CuratorError) as ctx:
-            svc.tool_promote("incoming/paper.pdf", "papers/crypto/paper.pdf")
+            svc.tool_promote("incoming/paper.pdf", "/data/pdfs/curated/papers/crypto/paper.pdf")
         self.assertEqual(ctx.exception.code, "conflict")
         self.assertTrue(src.exists())
         self.assertEqual(dst.read_bytes(), payload)
@@ -288,24 +460,24 @@ class CuratorServiceTests(unittest.TestCase):
         sym_leaf = self.drop / "leak.pdf"
         sym_leaf.symlink_to(outside)
         with self.assertRaises(curator.CuratorError):
-            svc.tool_promote("leak.pdf", "papers/leak.pdf")
+            svc.tool_promote("leak.pdf", "/data/pdfs/curated/papers/leak.pdf")
 
         sym_dir = self.drop / "symdir"
         sym_dir.symlink_to(self.base, target_is_directory=True)
         with self.assertRaises(curator.CuratorError):
-            svc.tool_promote("symdir/secret.pdf", "papers/leak2.pdf")
+            svc.tool_promote("symdir/secret.pdf", "/data/pdfs/curated/papers/leak2.pdf")
 
         # FIFO in drop rejected without blocking.
         fifo = self.drop / "pipe.pdf"
         os.mkfifo(fifo)
         with self.assertRaises(curator.CuratorError):
-            svc.tool_promote("pipe.pdf", "papers/pipe.pdf")
+            svc.tool_promote("pipe.pdf", "/data/pdfs/curated/papers/pipe.pdf")
 
         # Max + 1 fail-closed size limit.
         big = self.drop / "big.pdf"
         big.write_bytes(b"A" * (1024 * 1024 + 1))
         with self.assertRaises(curator.CuratorError) as ctx:
-            svc.tool_promote("big.pdf", "papers/big.pdf")
+            svc.tool_promote("big.pdf", "/data/pdfs/curated/papers/big.pdf")
         self.assertEqual(ctx.exception.code, "file_too_large")
         self.assertFalse((self.curated / "papers/big.pdf").exists())
         self.assertEqual(list(self.tmp.iterdir()), [])
@@ -771,7 +943,7 @@ class CuratorServiceTests(unittest.TestCase):
 
         listed = svc.tool_list(depth=2)
         self.assertEqual([d["path"] for d in listed["directories"]], ["sub"])
-        self.assertEqual([f["relpath"] for f in listed["files"]], ["sub/doc.md"])
+        self.assertEqual([f["path"] for f in listed["files"]], ["sub/doc.md"])
         self.assertNotIn("sha256", listed["files"][0])
 
         # Leading slashes including "///" rejected cleanly.
@@ -786,12 +958,12 @@ class CuratorServiceTests(unittest.TestCase):
             self.assertEqual(m_hash.call_count, 1)
         self.assertTrue(p1["truncated"])
         self.assertEqual(p1["next_offset"], 1)
-        self.assertEqual([f["relpath"] for f in p1["files"]], ["sub/doc.md"])
+        self.assertEqual([f["path"] for f in p1["files"]], ["sub/doc.md"])
         self.assertEqual(len(p1["files"][0]["sha256"]), 64)
         p2 = svc.tool_list(path_prefix="sub", depth=1, limit=1, offset=p1["next_offset"], include_sha256=True)
         self.assertFalse(p2["truncated"])
         self.assertIsNone(p2["next_offset"])
-        self.assertEqual([f["relpath"] for f in p2["files"]], ["sub/doc2.md"])
+        self.assertEqual([f["path"] for f in p2["files"]], ["sub/doc2.md"])
 
         # Unreadable entry skipped during include_sha256 hydration still advances pagination cleanly.
         orig_open = curator._open_regular_fd
@@ -805,7 +977,7 @@ class CuratorServiceTests(unittest.TestCase):
             all_page = svc.tool_list(path_prefix="sub", depth=1, limit=200, offset=0, include_sha256=True)
         self.assertFalse(all_page["truncated"])
         self.assertIsNone(all_page["next_offset"])
-        self.assertEqual([f["relpath"] for f in all_page["files"]], ["sub/doc.md"])
+        self.assertEqual([f["path"] for f in all_page["files"]], ["sub/doc.md"])
 
         # Deep nested drop tree triggers drop_scan_truncated rather than unbounded walk.
         deep = self.drop
@@ -853,7 +1025,8 @@ class CuratorHTTPTransportTests(unittest.TestCase):
             token="secret-bearer-token",
             curated_root=str(curated),
             drop_root=str(drop),
-            library_subpath="curated",
+            library_prefix="/data/pdfs/curated",
+            library_subpath_parts=("curated",),
             allow_reorg=True,
             max_file_mb=2,
             max_file_bytes=2 * 1024 * 1024,
@@ -1024,7 +1197,11 @@ class CuratorHTTPTransportTests(unittest.TestCase):
             "jsonrpc": "2.0",
             "id": 32,
             "method": "tools/call",
-            "params": {"_meta": modern_meta, "name": "curated_save_text", "arguments": {"dst": "modern.md", "content": "ok"}},
+            "params": {
+                "_meta": modern_meta,
+                "name": "curated_save_text",
+                "arguments": {"dst": "/data/pdfs/curated/modern.md", "content": "ok"},
+            },
         }).encode()
         st, raw = self._raw_post("/mcp", ok_call_b, self._auth_headers(ok_call_b))
         self.assertEqual(st, 200)
@@ -1036,7 +1213,11 @@ class CuratorHTTPTransportTests(unittest.TestCase):
             "jsonrpc": "2.0",
             "id": 33,
             "method": "tools/call",
-            "params": {"_meta": modern_meta, "name": "curated_save_text", "arguments": {"dst": "modern.sh", "content": "no"}},
+            "params": {
+                "_meta": modern_meta,
+                "name": "curated_save_text",
+                "arguments": {"dst": "/data/pdfs/curated/modern.sh", "content": "no"},
+            },
         }).encode()
         st, raw = self._raw_post("/mcp", err_call_b, self._auth_headers(err_call_b))
         self.assertEqual(st, 200)
@@ -1106,7 +1287,8 @@ class CuratorHTTPTransportTests(unittest.TestCase):
                 token="tok",
                 curated_root=str(curated),
                 drop_root=str(drop),
-                library_subpath="curated",
+                library_prefix="/data/pdfs/curated",
+                library_subpath_parts=("curated",),
                 allow_reorg=True,
                 max_file_mb=2,
                 max_file_bytes=2 * 1024 * 1024,

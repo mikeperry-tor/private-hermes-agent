@@ -189,6 +189,26 @@ def _parse_extensions(raw: str) -> frozenset[str]:
     return frozenset(exts)
 
 
+_LIBRARY_BASE_PREFIX = "/data/pdfs"
+_LIBRARY_PREFIX_ENV = "PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX"
+
+
+def _validate_path_segments(parts: list[str], *, field: str) -> tuple[str, ...]:
+    for seg in parts:
+        if not seg or seg in (".", "..") or seg.startswith("."):
+            raise CuratorError("invalid_path", f"{field} contains a disallowed segment.")
+        try:
+            seg_bytes = seg.encode("utf-8")
+        except UnicodeEncodeError:
+            raise CuratorError("invalid_path", f"{field} contains invalid UTF-8 characters.") from None
+        if len(seg_bytes) > _MAX_SEGMENT_BYTES:
+            raise CuratorError(
+                "invalid_path",
+                f"{field} segment exceeds {_MAX_SEGMENT_BYTES} UTF-8 bytes.",
+            )
+    return tuple(parts)
+
+
 def validate_relpath(raw: object, *, field: str = "path", allow_empty: bool = False) -> tuple[str, ...]:
     """Validate a relative POSIX path and return its path segments."""
     if not isinstance(raw, str):
@@ -206,30 +226,26 @@ def validate_relpath(raw: object, *, field: str = "path", allow_empty: bool = Fa
     parts = raw.split("/")
     if len(parts) > _MAX_PATH_DEPTH:
         raise CuratorError("invalid_path", f"{field} exceeds maximum depth of {_MAX_PATH_DEPTH}.")
-    for seg in parts:
-        if not seg or seg in (".", "..") or seg.startswith("."):
-            raise CuratorError("invalid_path", f"{field} contains a disallowed segment.")
-        try:
-            seg_bytes = seg.encode("utf-8")
-        except UnicodeEncodeError:
-            raise CuratorError("invalid_path", f"{field} contains invalid UTF-8 characters.") from None
-        if len(seg_bytes) > _MAX_SEGMENT_BYTES:
-            raise CuratorError(
-                "invalid_path",
-                f"{field} segment exceeds {_MAX_SEGMENT_BYTES} UTF-8 bytes.",
-            )
-    return tuple(parts)
+    return _validate_path_segments(parts, field=field)
 
 
-def validate_subpath_env(raw: str | None) -> str:
-    text = (raw or "").strip()
-    if not text:
-        return ""
+def validate_library_prefix(raw: str | None) -> tuple[str, tuple[str, ...]]:
+    """Validate PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX and return (prefix, subpath_parts)."""
+    if raw is None or raw == "":
+        return "", ()
+    if raw == _LIBRARY_BASE_PREFIX:
+        return _LIBRARY_BASE_PREFIX, ()
+    if not raw.startswith(f"{_LIBRARY_BASE_PREFIX}/"):
+        raise ValueError(
+            f"{_LIBRARY_PREFIX_ENV} must be empty, '{_LIBRARY_BASE_PREFIX}', "
+            f"or '{_LIBRARY_BASE_PREFIX}/<subpath>'."
+        )
+    sub = raw[len(_LIBRARY_BASE_PREFIX) + 1 :]
     try:
-        parts = validate_relpath(text, field="CURATOR_LIBRARY_SUBPATH")
+        sub_parts = validate_relpath(sub, field=_LIBRARY_PREFIX_ENV)
     except CuratorError as exc:
         raise ValueError(exc.message) from None
-    return "/".join(parts)
+    return f"{_LIBRARY_BASE_PREFIX}/{'/'.join(sub_parts)}", sub_parts
 
 
 def validate_sha256(raw: object, *, field: str = "expected_sha256") -> str:
@@ -257,7 +273,6 @@ _KNOWN_CURATOR_ENV_KEYS = frozenset({
     "CURATOR_HTTP_TOKEN",
     "CURATOR_ROOT",
     "CURATOR_DROP_ROOT",
-    "CURATOR_LIBRARY_SUBPATH",
     "CURATOR_ALLOW_REORG",
     "CURATOR_MAX_FILE_MB",
     "CURATOR_FETCH_TIMEOUT",
@@ -273,7 +288,8 @@ class CuratorConfig:
     token: str
     curated_root: str
     drop_root: str
-    library_subpath: str
+    library_prefix: str
+    library_subpath_parts: tuple[str, ...]
     allow_reorg: bool
     max_file_mb: int
     max_file_bytes: int
@@ -304,7 +320,7 @@ class CuratorConfig:
         drop_root = _require_non_symlink_dir(
             (src.get("CURATOR_DROP_ROOT") or "/mnt/library-drop").strip(), "CURATOR_DROP_ROOT"
         )
-        library_subpath = validate_subpath_env(src.get("CURATOR_LIBRARY_SUBPATH", "curated"))
+        library_prefix, library_subpath_parts = validate_library_prefix(src.get(_LIBRARY_PREFIX_ENV))
         allow_reorg = _parse_bool_env(src, "CURATOR_ALLOW_REORG", True)
         max_file_mb = _parse_positive_int_env(src, "CURATOR_MAX_FILE_MB", 250)
         max_file_bytes = max_file_mb * 1024 * 1024
@@ -327,7 +343,8 @@ class CuratorConfig:
             token=token,
             curated_root=curated_root,
             drop_root=drop_root,
-            library_subpath=library_subpath,
+            library_prefix=library_prefix,
+            library_subpath_parts=library_subpath_parts,
             allow_reorg=allow_reorg,
             max_file_mb=max_file_mb,
             max_file_bytes=max_file_bytes,
@@ -338,10 +355,73 @@ class CuratorConfig:
             tmp_dir="/tmp",
         )
 
-    def anymd_path(self, relpath: str) -> str | None:
-        if not self.library_subpath:
-            return None
-        return f"/data/pdfs/{self.library_subpath}/{relpath}" if relpath else f"/data/pdfs/{self.library_subpath}"
+    def format_path(self, internal_rel: str) -> str:
+        if not self.library_prefix:
+            return internal_rel
+        return f"{self.library_prefix}/{internal_rel}" if internal_rel else self.library_prefix
+
+    def resolve_library_path(
+        self, raw: object, *, field: str = "path", allow_empty: bool = False
+    ) -> tuple[str, ...]:
+        """Validate a user/agent library path and return segments internal to curated_root."""
+        if not isinstance(raw, str):
+            raise CuratorError("invalid_path", f"{field} must be a string.")
+        if not raw:
+            if allow_empty:
+                return ()
+            raise CuratorError("invalid_path", f"{field} must not be empty.")
+        if "\x00" in raw or "\\" in raw:
+            raise CuratorError("invalid_path", f"{field} contains forbidden path characters.")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+            raise CuratorError("invalid_path", f"{field} contains control characters.")
+
+        is_abs = raw.startswith("/")
+        if allow_empty:
+            if raw == "/":
+                raise CuratorError("invalid_path", f"{field} must not be '/'.")
+            cleaned = raw[:-1] if raw.endswith("/") else raw
+        else:
+            if raw.endswith("/"):
+                raise CuratorError("invalid_path", f"{field} must not end with '/'.")
+            cleaned = raw
+
+        raw_parts = cleaned[1:].split("/") if is_abs else cleaned.split("/")
+        if len(raw_parts) > 2 + 2 * _MAX_PATH_DEPTH:
+            raise CuratorError("invalid_path", f"{field} exceeds maximum depth of {_MAX_PATH_DEPTH}.")
+        parts = _validate_path_segments(raw_parts, field=field)
+
+        if not self.library_prefix:
+            if is_abs:
+                raise CuratorError(
+                    "invalid_path",
+                    f"{field} must be a relative path without leading slashes.",
+                )
+            if len(parts) > _MAX_PATH_DEPTH:
+                raise CuratorError("invalid_path", f"{field} exceeds maximum depth of {_MAX_PATH_DEPTH}.")
+            return parts
+
+        expected = ("data", "pdfs", *self.library_subpath_parts) if is_abs else self.library_subpath_parts
+        if len(parts) < len(expected) or parts[: len(expected)] != expected:
+            rel_hint = (
+                f" or '{'/'.join(self.library_subpath_parts)}/...'"
+                if self.library_subpath_parts
+                else " or a path relative to /data/pdfs"
+            )
+            raise CuratorError(
+                "outside_writable_root",
+                f"{field} must be inside writable root {self.library_prefix}"
+                f" (use '{self.library_prefix}/...'{rel_hint}).",
+                {"writable_root": self.library_prefix},
+            )
+        internal = parts[len(expected) :]
+        if not internal and not allow_empty:
+            raise CuratorError(
+                "invalid_path",
+                f"{field} must name a path inside writable root {self.library_prefix}.",
+            )
+        if len(internal) > _MAX_PATH_DEPTH:
+            raise CuratorError("invalid_path", f"{field} exceeds maximum depth of {_MAX_PATH_DEPTH}.")
+        return internal
 
 
 def _open_root_dir(path: str) -> int:
@@ -941,10 +1021,7 @@ class CuratorService:
 
     def _result_with_path(self, payload: dict, relpath: str) -> dict:
         out = dict(payload)
-        out["relpath"] = relpath
-        anymd = self.config.anymd_path(relpath)
-        if anymd is not None:
-            out["anymd_path"] = anymd
+        out["path"] = self.config.format_path(relpath)
         return out
 
     def _publish_new_locked(
@@ -963,6 +1040,7 @@ class CuratorService:
         Raises CuratorError('conflict', ...) if dst exists with different content.
         """
         relpath = "/".join(dst_parts)
+        pub_path = self.config.format_path(relpath)
         parent_parts, leaf = dst_parts[:-1], dst_parts[-1]
 
         # Check existing destination without creating missing directories first.
@@ -978,7 +1056,7 @@ class CuratorService:
                     raise CuratorError(
                         "conflict",
                         "Destination already exists as a directory or special file.",
-                        {"relpath": relpath},
+                        {"path": pub_path},
                     )
                 ef_fd, ef_st = _open_regular_fd(existing_parent_fd, leaf)
                 try:
@@ -990,10 +1068,7 @@ class CuratorService:
                         {"status": "unchanged", "size": existing_size, "sha256": existing_sha},
                         relpath,
                     )
-                detail = {"relpath": relpath, "existing_sha256": existing_sha, "existing_size": existing_size}
-                anymd = self.config.anymd_path(relpath)
-                if anymd is not None:
-                    detail["anymd_path"] = anymd
+                detail = {"path": pub_path, "existing_sha256": existing_sha, "existing_size": existing_size}
                 raise CuratorError(
                     "conflict",
                     "Destination already exists with different content; choose a new path or use curated_replace.",
@@ -1015,14 +1090,10 @@ class CuratorService:
                 )
                 tmp_name = None
             except FileExistsError:
-                detail = {"relpath": relpath}
-                anymd = self.config.anymd_path(relpath)
-                if anymd is not None:
-                    detail["anymd_path"] = anymd
                 raise CuratorError(
                     "conflict",
                     "Destination appeared concurrently; retry or choose a new path.",
-                    detail,
+                    {"path": pub_path},
                 ) from None
             _fsync_dir(parent_fd)
             return "created", self._result_with_path(
@@ -1062,23 +1133,18 @@ class CuratorService:
 
         prefix_parts: tuple[str, ...] = ()
         if path_prefix is not None and path_prefix != "":
-            if not isinstance(path_prefix, str):
-                raise CuratorError("invalid_path", "path_prefix must be a string.")
-            if path_prefix.startswith("/"):
-                raise CuratorError(
-                    "invalid_path",
-                    "path_prefix must be a relative path without leading slashes.",
-                )
-            cleaned = path_prefix[:-1] if path_prefix.endswith("/") else path_prefix
-            prefix_parts = validate_relpath(cleaned, field="path_prefix", allow_empty=True)
+            prefix_parts = self.config.resolve_library_path(
+                path_prefix, field="path_prefix", allow_empty=True
+            )
 
+        base_path = self.config.format_path("/".join(prefix_parts))
         curated_fd = _open_root_dir(self.config.curated_root)
         try:
             try:
                 start_fd, _ = _open_dir_chain(curated_fd, prefix_parts, create=False)
             except FileNotFoundError:
                 return {
-                    "base": "/".join(prefix_parts),
+                    "base": base_path,
                     "depth": depth,
                     "offset": offset,
                     "next_offset": None,
@@ -1096,7 +1162,7 @@ class CuratorService:
                 raise
             try:
                 dir_counts: dict[str, int] = {}
-                files: list[dict] = []
+                files: list[tuple[tuple[str, ...], dict]] = []
 
                 def _walk(dir_fd: int, rel_prefix: tuple[str, ...], level: int) -> int:
                     entries = sorted(os.listdir(dir_fd))
@@ -1132,14 +1198,11 @@ class CuratorService:
                             total_under += 1
                             if level <= depth:
                                 item = {
-                                    "relpath": rel,
+                                    "path": self.config.format_path(rel),
                                     "size": st.st_size,
                                     "mtime": int(st.st_mtime),
                                 }
-                                anymd = self.config.anymd_path(rel)
-                                if anymd is not None:
-                                    item["anymd_path"] = anymd
-                                files.append(item)
+                                files.append((rel_parts, item))
                     return total_under
 
                 _walk(start_fd, prefix_parts, 1)
@@ -1147,26 +1210,22 @@ class CuratorService:
                 os.close(start_fd)
 
             sorted_dirs = sorted(dir_counts)
-            files.sort(key=lambda item: item["relpath"])
+            files.sort(key=lambda pair: pair[1]["path"])
             total_dirs = len(sorted_dirs)
             total_files = len(files)
             dir_start = min(offset, total_dirs)
             dir_end = min(offset + limit, total_dirs)
-            shown_dirs = []
-            for d in sorted_dirs[dir_start:dir_end]:
-                entry = {"path": d, "file_count": dir_counts[d]}
-                anymd = self.config.anymd_path(d)
-                if anymd is not None:
-                    entry["anymd_path"] = anymd
-                shown_dirs.append(entry)
+            shown_dirs = [
+                {"path": self.config.format_path(d), "file_count": dir_counts[d]}
+                for d in sorted_dirs[dir_start:dir_end]
+            ]
             remaining = limit - len(shown_dirs)
             file_start = max(0, offset - total_dirs)
-            shown_files = files[file_start: file_start + remaining] if remaining > 0 else []
-            selected_count = len(shown_dirs) + len(shown_files)
+            selected_file_pairs = files[file_start: file_start + remaining] if remaining > 0 else []
+            selected_count = len(shown_dirs) + len(selected_file_pairs)
             if include_sha256:
-                hydrated = []
-                for item in shown_files:
-                    parts = tuple(item["relpath"].split("/"))
+                shown_files = []
+                for parts, item in selected_file_pairs:
                     pfd = None
                     ffd = None
                     try:
@@ -1176,7 +1235,7 @@ class CuratorService:
                         item["sha256"] = sha
                         item["size"] = actual_size
                         item["mtime"] = int(st.st_mtime)
-                        hydrated.append(item)
+                        shown_files.append(item)
                     except (OSError, CuratorError):
                         continue
                     finally:
@@ -1184,7 +1243,8 @@ class CuratorService:
                             os.close(ffd)
                         if pfd is not None:
                             os.close(pfd)
-                shown_files = hydrated
+            else:
+                shown_files = [item for _, item in selected_file_pairs]
         finally:
             os.close(curated_fd)
 
@@ -1192,7 +1252,7 @@ class CuratorService:
         truncated = (offset + selected_count) < total_entries
         next_offset = (offset + selected_count) if truncated else None
         return {
-            "base": "/".join(prefix_parts),
+            "base": base_path,
             "depth": depth,
             "offset": offset,
             "next_offset": next_offset,
@@ -1204,7 +1264,7 @@ class CuratorService:
         }
 
     def tool_save_text(self, dst: str, content: str) -> dict:
-        dst_parts = validate_relpath(dst, field="dst")
+        dst_parts = self.config.resolve_library_path(dst, field="dst")
         relpath = "/".join(dst_parts)
         self._check_ext(relpath, text_only=True)
         if not isinstance(content, str):
@@ -1231,7 +1291,7 @@ class CuratorService:
 
     def tool_promote(self, drop_path: str, dst: str) -> dict:
         drop_parts = validate_relpath(drop_path, field="drop_path")
-        dst_parts = validate_relpath(dst, field="dst")
+        dst_parts = self.config.resolve_library_path(dst, field="dst")
         relpath = "/".join(dst_parts)
         self._check_ext(relpath, text_only=False)
 
@@ -1290,7 +1350,7 @@ class CuratorService:
             os.close(drop_root_fd)
 
     def tool_fetch_url(self, url: str, dst: str) -> dict:
-        dst_parts = validate_relpath(dst, field="dst")
+        dst_parts = self.config.resolve_library_path(dst, field="dst")
         relpath = "/".join(dst_parts)
         self._check_ext(relpath, text_only=False)
         parse_public_url(url)
@@ -1323,10 +1383,12 @@ class CuratorService:
 
     def tool_move(self, src: str, dst: str, expected_sha256: str | None = None) -> dict:
         self._require_reorg()
-        src_parts = validate_relpath(src, field="src")
-        dst_parts = validate_relpath(dst, field="dst")
+        src_parts = self.config.resolve_library_path(src, field="src")
+        dst_parts = self.config.resolve_library_path(dst, field="dst")
         src_rel = "/".join(src_parts)
         dst_rel = "/".join(dst_parts)
+        src_pub = self.config.format_path(src_rel)
+        dst_pub = self.config.format_path(dst_rel)
         if src_parts == dst_parts:
             raise CuratorError("invalid_argument", "src and dst must be different paths.")
         expected_hash = validate_sha256(expected_sha256) if expected_sha256 is not None else None
@@ -1383,7 +1445,7 @@ class CuratorService:
                             raise CuratorError(
                                 "sha256_mismatch",
                                 "Source file SHA-256 does not match expected_sha256.",
-                                {"relpath": src_rel, "actual_sha256": actual_sha},
+                                {"path": src_pub, "actual_sha256": actual_sha},
                             )
                         moved_sha = actual_sha
 
@@ -1399,7 +1461,7 @@ class CuratorService:
                         raise CuratorError(
                             "conflict",
                             "Destination path already exists.",
-                            {"relpath": dst_rel},
+                            {"path": dst_pub},
                         )
                 except FileNotFoundError:
                     pass
@@ -1423,7 +1485,7 @@ class CuratorService:
                     raise CuratorError(
                         "conflict",
                         "Destination path already exists.",
-                        {"relpath": dst_rel},
+                        {"path": dst_pub},
                     ) from None
                 except Exception:
                     os.close(dst_parent_fd)
@@ -1442,7 +1504,7 @@ class CuratorService:
                 payload = {
                     "status": "moved",
                     "kind": "directory" if is_dir else "file",
-                    "src": src_rel,
+                    "src": src_pub,
                 }
                 if moved_sha is not None:
                     payload["sha256"] = moved_sha
@@ -1462,8 +1524,9 @@ class CuratorService:
         content: str | None = None,
     ) -> dict:
         self._require_reorg()
-        dst_parts = validate_relpath(dst, field="dst")
+        dst_parts = self.config.resolve_library_path(dst, field="dst")
         relpath = "/".join(dst_parts)
+        pub_path = self.config.format_path(relpath)
         expected_hash = validate_sha256(expected_sha256)
         has_drop = drop_path is not None
         has_content = content is not None
@@ -1543,7 +1606,7 @@ class CuratorService:
                         raise CuratorError(
                             "sha256_mismatch",
                             "Target file SHA-256 does not match expected_sha256.",
-                            {"relpath": relpath, "actual_sha256": actual_sha},
+                            {"path": pub_path, "actual_sha256": actual_sha},
                         )
 
                     tmp_name = _stage_into_curated(dst_parent_fd, tmp_path=tmp_path, raw_bytes=raw_bytes)
@@ -1557,7 +1620,7 @@ class CuratorService:
                     _replace_with_retry(dst_parent_fd, tmp_name, dst_parent_fd, dst_parts[-1])
                     tmp_name = None
                     _fsync_dir(dst_parent_fd)
-                    trash_rel = f".trash/{stamp}/{relpath}"
+                    trash_path = self.config.format_path(f".trash/{stamp}/{relpath}")
                 except Exception:
                     if tmp_name is not None and dst_parent_fd is not None:
                         try:
@@ -1581,7 +1644,7 @@ class CuratorService:
                 "size": new_size,
                 "sha256": new_sha,
                 "previous_sha256": actual_sha,
-                "trash_path": trash_rel,
+                "trash_path": trash_path,
             }
             if has_drop and drop_parent_fd is not None and drop_leaf is not None:
                 unlinked = _unlink_verified_drop(
@@ -1613,8 +1676,9 @@ class CuratorService:
 
     def tool_archive(self, src: str, expected_sha256: str | None = None) -> dict:
         self._require_reorg()
-        src_parts = validate_relpath(src, field="src")
+        src_parts = self.config.resolve_library_path(src, field="src")
         relpath = "/".join(src_parts)
+        pub_path = self.config.format_path(relpath)
         expected_hash = validate_sha256(expected_sha256) if expected_sha256 is not None else None
 
         with self._lock:
@@ -1655,7 +1719,7 @@ class CuratorService:
                         raise CuratorError(
                             "sha256_mismatch",
                             "Source file SHA-256 does not match expected_sha256.",
-                            {"relpath": relpath, "actual_sha256": actual_sha},
+                            {"path": pub_path, "actual_sha256": actual_sha},
                         )
 
                 stamp_fd, stamp = _open_or_create_trash_stamp_dir(curated_fd)
@@ -1675,8 +1739,8 @@ class CuratorService:
                 return {
                     "status": "archived",
                     "kind": "directory" if is_dir else "file",
-                    "relpath": relpath,
-                    "trash_path": f".trash/{stamp}/{relpath}",
+                    "path": pub_path,
+                    "trash_path": self.config.format_path(f".trash/{stamp}/{relpath}"),
                 }
             finally:
                 if archive_parent_fd is not None:
@@ -1738,8 +1802,7 @@ class CuratorService:
             os.close(drop_fd)
 
         return {
-            "library_subpath": self.config.library_subpath,
-            "anymd_prefix": self.config.anymd_path(""),
+            "writable_root": self.config.library_prefix or None,
             "allow_reorg": self.config.allow_reorg,
             "max_file_mb": self.config.max_file_mb,
             "max_text_bytes": self.config.max_text_bytes,
@@ -1751,15 +1814,23 @@ class CuratorService:
 
 
 def _instructions(cfg: CuratorConfig) -> str:
-    prefix = cfg.anymd_path("")
-    path_hint = (
-        f" Saved and promoted files appear under {prefix}/<relpath> for anymd and bibliotheque."
-        if prefix
-        else ""
-    )
+    if cfg.library_prefix:
+        rel_example = (
+            f" or '{'/'.join(cfg.library_subpath_parts)}/...'"
+            if cfg.library_subpath_parts
+            else " or relative to /data/pdfs"
+        )
+        path_hint = (
+            f" Writable root is {cfg.library_prefix}. Use paths under {cfg.library_prefix}/..."
+            f" ({rel_example.lstrip()}); returned paths match bibliotheque and anymd directly."
+        )
+        trash_hint = f"{cfg.library_prefix}/.trash/"
+    else:
+        path_hint = " Use relative paths inside the standalone curated library."
+        trash_hint = ".trash/"
     reorg = (
         " Reorganization tools (curated_move, curated_replace, curated_archive) are enabled;"
-        " archived and replaced files move into .trash/."
+        f" archived and replaced files move into {trash_hint}."
         if cfg.allow_reorg
         else " Append-only mode is active (CURATOR_ALLOW_REORG=false)."
     )
@@ -1772,6 +1843,26 @@ def _instructions(cfg: CuratorConfig) -> str:
 
 def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, dict, list[str]]]:
     cfg = service.config
+    if cfg.library_prefix:
+        rel_hint = (
+            f" (or '{'/'.join(cfg.library_subpath_parts)}/...')"
+            if cfg.library_subpath_parts
+            else " (or relative to /data/pdfs)"
+        )
+        path_scope = f"under {cfg.library_prefix}{rel_hint}"
+        prefix_desc = f"optional folder prefix {path_scope}"
+        dst_desc = f"destination path {path_scope}"
+        text_dst_desc = f"destination path {path_scope} with an allowed text extension"
+        src_desc = f"source file or directory path {path_scope}"
+        replace_dst_desc = f"destination file path {path_scope}"
+        trash_loc = f"{cfg.library_prefix}/.trash/<utc-stamp>/..."
+    else:
+        prefix_desc = "optional relative folder prefix"
+        dst_desc = "relative destination path inside curated library"
+        text_dst_desc = "relative destination path with an allowed text extension"
+        src_desc = "relative source file or directory path"
+        replace_dst_desc = "relative destination file path"
+        trash_loc = ".trash/<utc-stamp>/..."
     tools = [
         (
             "curated_list",
@@ -1779,7 +1870,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             " set include_sha256=true only when hashes are needed).",
             service.tool_list,
             {
-                "path_prefix": {"type": "string", "description": "optional relative folder prefix"},
+                "path_prefix": {"type": "string", "description": prefix_desc},
                 "depth": {"type": "integer", "default": 1, "minimum": 1, "maximum": 6},
                 "limit": {"type": "integer", "default": 200, "minimum": 1, "maximum": 1000},
                 "offset": {"type": "integer", "default": 0, "minimum": 0},
@@ -1794,7 +1885,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             service.tool_fetch_url,
             {
                 "url": {"type": "string", "description": "public HTTP(S) URL to download"},
-                "dst": {"type": "string", "description": "relative destination path inside curated library"},
+                "dst": {"type": "string", "description": dst_desc},
             },
             ["url", "dst"],
         ),
@@ -1804,7 +1895,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             " (auto-creating missing parent directories; rejects conflicts without overwriting).",
             service.tool_save_text,
             {
-                "dst": {"type": "string", "description": "relative destination path with an allowed text extension"},
+                "dst": {"type": "string", "description": text_dst_desc},
                 "content": {"type": "string", "description": "UTF-8 text content"},
             },
             ["dst", "content"],
@@ -1817,7 +1908,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             service.tool_promote,
             {
                 "drop_path": {"type": "string", "description": "relative path inside /mnt/library-drop"},
-                "dst": {"type": "string", "description": "relative destination path inside curated library"},
+                "dst": {"type": "string", "description": dst_desc},
             },
             ["drop_path", "dst"],
         ),
@@ -1837,8 +1928,8 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
                 " (auto-creating missing destination parents; never overwrites an existing target).",
                 service.tool_move,
                 {
-                    "src": {"type": "string", "description": "relative source file or directory path"},
-                    "dst": {"type": "string", "description": "relative destination path"},
+                    "src": {"type": "string", "description": src_desc},
+                    "dst": {"type": "string", "description": dst_desc},
                     "expected_sha256": {
                         "type": "string",
                         "description": "optional 64-char hex SHA-256 guard for file moves only",
@@ -1849,10 +1940,10 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             (
                 "curated_replace",
                 "Compare-and-swap replace an existing file in the curated library using expected_sha256"
-                " and either drop_path or content, archiving the previous version to .trash/.",
+                f" and either drop_path or content, archiving the previous version to {trash_loc}.",
                 service.tool_replace,
                 {
-                    "dst": {"type": "string", "description": "relative destination file path"},
+                    "dst": {"type": "string", "description": replace_dst_desc},
                     "expected_sha256": {"type": "string", "description": "required 64-char hex SHA-256 of existing file"},
                     "drop_path": {"type": "string", "description": "relative source path in /mnt/library-drop"},
                     "content": {"type": "string", "description": "inline UTF-8 text replacement"},
@@ -1861,10 +1952,10 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             ),
             (
                 "curated_archive",
-                "Soft-delete a file or directory by moving it into .trash/<utc-stamp>/<relpath>.",
+                f"Soft-delete a file or directory by moving it into {trash_loc}.",
                 service.tool_archive,
                 {
-                    "src": {"type": "string", "description": "relative source file or directory path"},
+                    "src": {"type": "string", "description": src_desc},
                     "expected_sha256": {
                         "type": "string",
                         "description": "optional 64-char hex SHA-256 guard for file archives only",

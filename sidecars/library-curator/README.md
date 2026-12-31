@@ -1,17 +1,39 @@
 # `library-curator` sidecar
 
 Stdlib-only Streamable HTTP MCP server for agent document curation into a
-dedicated host subdirectory, listening on `<prefix>.84.3:8602`.
+configured host folder, listening on `<prefix>.84.3:8602`.
 
 `library-curator` lets Hermes agents fetch public documents over Tor, promote
 documents staged by the agent in its SSH executor into your curated folder, and
 reorganize curated subdirectories.
 
-In the standard layout, `CURATOR_DOCS_DIR` is a dedicated subdirectory inside
-`BIBLIOTHEQUE_DOCS_DIR` and `ANYMD_DOCS_DIR` (for example
-`/path/to/documents/curated`): `anymd` and `bibliotheque` keep read-only access
-to the whole library, while `library-curator` can write only inside that
-curated subdirectory.
+`CURATOR_DOCS_DIR` supports three host layouts:
+
+- **Dedicated subdirectory inside your library (recommended):** Set
+  `CURATOR_DOCS_DIR` to a subfolder inside `BIBLIOTHEQUE_DOCS_DIR` and
+  `ANYMD_DOCS_DIR` (for example `/path/to/documents/curated`). `anymd` and
+  `bibliotheque` keep read-only access to the whole library, while
+  `library-curator` can write only inside that subfolder.
+- **Whole library:** Set `CURATOR_DOCS_DIR` equal to `BIBLIOTHEQUE_DOCS_DIR`
+  and `ANYMD_DOCS_DIR` (for example `/path/to/documents`) to let the agent
+  curate the entire tree. Set `CURATOR_ALLOW_REORG=false` if you want the agent
+  to add files there without moving, replacing, or archiving existing ones.
+- **Standalone folder:** Point `CURATOR_DOCS_DIR` at a disjoint host folder
+  (neither inside nor a parent of `BIBLIOTHEQUE_DOCS_DIR` and
+  `ANYMD_DOCS_DIR`, or run without them); curated files use relative paths.
+  Standalone path formatting alone does not isolate overlapping host trees, so
+  keep the folder disjoint when you do not want `anymd` or `bibliotheque` to
+  see curated files.
+
+When `CURATOR_DOCS_DIR` matches or sits inside `BIBLIOTHEQUE_DOCS_DIR` and
+`ANYMD_DOCS_DIR`, `make up` and `./scripts/sidecars.py library-curator up`
+automatically derive the matching `/data/pdfs/...` writable root from the
+effective Compose bind mounts so `library-curator`, `bibliotheque`, and `anymd`
+share one consistent path view with no extra subpath configuration. When
+`ENABLED_SIDECARS` is non-empty, only enabled `anymd` and `bibliotheque`
+sidecars participate in path derivation; when `ENABLED_SIDECARS` is empty,
+whichever of `sidecars/anymd/.env` and `sidecars/bibliotheque/.env` exist are
+used.
 
 ## Quick start (recommended)
 
@@ -33,7 +55,7 @@ curated subdirectory.
    CURATOR_HTTP_TOKEN=<output of openssl rand -hex 32>
    ```
 
-   On Linux with private (`0600`/`0700`) directories or if you want your host
+   On Linux with private `0600` or `0700` directories or if you want your host
    user to edit agent-created files directly, run the one-time ACL command in
    [Linux and rootless Podman host permissions](#linux-and-rootless-podman-host-permissions).
 
@@ -78,26 +100,16 @@ curated subdirectory.
 ## Configuration reference (`sidecars/library-curator/.env`)
 
 - `CURATOR_DOCS_DIR` (required): Absolute host path to the folder the agent
-  may write into. Typically a dedicated subdirectory inside
+  may write into. Point it at a dedicated subdirectory inside
   `BIBLIOTHEQUE_DOCS_DIR` and `ANYMD_DOCS_DIR` (such as
-  `/path/to/documents/curated`) so `anymd` and `bibliotheque` can read and
-  index curated files without granting `library-curator` access to the rest of
-  your library. Avoid setting `CURATOR_DOCS_DIR` equal to
-  `BIBLIOTHEQUE_DOCS_DIR` unless you want the agent to reorganize or archive
-  your entire existing library, and keep it disjoint from executor-writable
-  host shares (`CODE_EXECUTOR_BIND_MOUNTS` and `./data/executor/`).
+  `/path/to/documents/curated`) to isolate writes from the rest of your
+  library, at `BIBLIOTHEQUE_DOCS_DIR` itself to curate the whole tree (pair
+  with `CURATOR_ALLOW_REORG=false` for append-only whole-library mode), or
+  outside the library for standalone curation. Keep it disjoint from
+  executor-writable host shares (`CODE_EXECUTOR_BIND_MOUNTS` and
+  `./data/executor/`).
 - `CURATOR_HTTP_TOKEN` (required): Bearer token for HTTP MCP access
   (`openssl rand -hex 32`).
-- `CURATOR_LIBRARY_SUBPATH`: The relative path of `CURATOR_DOCS_DIR` inside
-  `BIBLIOTHEQUE_DOCS_DIR` and `ANYMD_DOCS_DIR` (default `curated`). For
-  example, if `BIBLIOTHEQUE_DOCS_DIR=/path/to/documents` and
-  `CURATOR_DOCS_DIR=/path/to/documents/agent-notes`, set
-  `CURATOR_LIBRARY_SUBPATH=agent-notes`. Leave this empty only if
-  `CURATOR_DOCS_DIR` lives outside `BIBLIOTHEQUE_DOCS_DIR` and `ANYMD_DOCS_DIR`
-  (in which case `anymd` and `bibliotheque` will not see or index curated
-  files). Because `library-curator` cannot see its parent directory, it uses
-  this setting to return matching paths when the agent hands a curated file to
-  `anymd`.
 - `CURATOR_ALLOW_REORG`: Enables `curated_move`, `curated_replace`, and
   `curated_archive` (default `true`). Set `false` for strict append-only
   curation.
@@ -116,9 +128,15 @@ curated subdirectory.
   overriding the default document set (mutually exclusive with
   `CURATOR_ALLOW_MEDIA=true`).
 
-After editing `sidecars/library-curator/.env`, recreate the sidecar
-(`make down && make up`, or `./scripts/sidecars.py library-curator down &&
-./scripts/sidecars.py library-curator up`).
+After editing `sidecars/library-curator/.env` -- or after changing
+`BIBLIOTHEQUE_DOCS_DIR`, changing `ANYMD_DOCS_DIR`, or adding or removing
+`sidecars/anymd/.env` or `sidecars/bibliotheque/.env` -- recreate
+`library-curator` (`make down && make up`, or
+`./scripts/sidecars.py library-curator down` followed by
+`./scripts/sidecars.py library-curator up`) so the derived path prefix stays in
+sync. If you configured `sidecars/library-curator/.env` earlier with
+`CURATOR_LIBRARY_SUBPATH`, remove that line before restarting
+(`library-curator` rejects unrecognized `CURATOR_*` keys at startup).
 
 ## MCP tools
 
@@ -140,9 +158,10 @@ After editing `sidecars/library-curator/.env`, recreate the sidecar
   parents and refusing overwrites or self-descendant directory moves.
 - `curated_replace` (when `CURATOR_ALLOW_REORG=true`): Compare-and-swap file
   replacement requiring `expected_sha256`, archiving the prior version to
-  `.trash/<utc-stamp>/<relpath>` before atomic replacement.
+  `.trash/<utc-stamp>/...` under the writable root before atomic replacement.
 - `curated_archive` (when `CURATOR_ALLOW_REORG=true`): Soft-deletes a file or
-  directory into `.trash/<utc-stamp>/<relpath>` (never hard `rm`).
+  directory into `.trash/<utc-stamp>/...` under the writable root (never hard
+  `rm`).
 
 ## Linux and rootless Podman host permissions
 
