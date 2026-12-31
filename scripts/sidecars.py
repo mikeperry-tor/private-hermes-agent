@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Manage opt-in sidecars attached to sidecar-egress-net.
 
-Usage: ./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|link|logs|ps|config> [args...]
+Usage: ./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|ls|link|logs|ps|config> [args...]
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ _LIBRARY_PEER_DOCS = (
 )
 _LIBRARY_PEER_NAMES = frozenset(peer for peer, _ in _LIBRARY_PEER_DOCS)
 
-USAGE = """Usage: ./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|link|logs|ps|config> [args...]
+USAGE = """Usage: ./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|ls|link|logs|ps|config> [args...]
 
 Built-in sidecars (under sidecars/<name>/):
   gitlab           zereight050/gitlab-mcp (port 3002)
@@ -52,6 +52,7 @@ Commands:
   down         Stop and remove only this sidecar (make down also stops managed sidecars)
   build [...]  Build the sidecar image (for source-built overlays such as bibliotheque)
   reindex ...  Run bibliotheque scripts/reindex.py against mounted paths (bibliotheque only)
+  ls           List /data/library in a fresh bibliotheque container (bibliotheque only)
   link [...]   Link a Signal device interactively (signal only)
   logs [...]   Show sidecar logs (passes extra flags to compose logs)
   ps           Show sidecar container status
@@ -450,10 +451,10 @@ def derive_curator_library_prefix(
     enabled_peers: frozenset[str] | None = None,
     capture_fn=None,
 ) -> str:
-    """Derive library-curator's /data/pdfs prefix from effective Compose bind sources.
+    """Derive library-curator's /data/library prefix from effective Compose bind sources.
 
-    Returns '/data/pdfs' when library-curator's /data/curated bind matches
-    active anymd / bibliotheque /data/pdfs binds, '/data/pdfs/<rel>' when it is
+    Returns '/data/library' when library-curator's /data/curated bind matches
+    active anymd / bibliotheque /data/library binds, '/data/library/<rel>' when it is
     a valid subdirectory, or '' for standalone mode when unmapped, mismatched,
     or invalid.
     """
@@ -505,7 +506,7 @@ def derive_curator_library_prefix(
             raw = _compose_bind_source(
                 root,
                 peer,
-                '/data/pdfs',
+                '/data/library',
                 compose_file=peer_compose,
                 env_file=peer_env,
                 config=config,
@@ -538,7 +539,7 @@ def derive_curator_library_prefix(
     except ValueError:
         return ''
     if rel == Path('.'):
-        return '/data/pdfs'
+        return '/data/library'
     parts = rel.parts
     if not _valid_curator_subpath_parts(parts):
         print(
@@ -547,7 +548,7 @@ def derive_curator_library_prefix(
             file=sys.stderr,
         )
         return ''
-    return f"/data/pdfs/{'/'.join(parts)}"
+    return f"/data/library/{'/'.join(parts)}"
 
 
 def sidecar_runtime_env(
@@ -682,17 +683,23 @@ def launch_sidecar(
     prepare: bool = False,
     enabled_peers: frozenset[str] | None = None,
 ) -> None:
-    """Shared launch path for automatic startup and manual up, reindex, and link."""
+    """Shared launch path for automatic startup and manual up, reindex, ls, and link."""
     runner = run_fn or (lambda c: _default_run(c, root))
     cap = capture_fn or (lambda c: _default_capture(c, root))
     if action == 'up':
         launch_args = ['up', '-d', '--no-deps', *sidecar.services]
         bind_args = ['up', '--no-deps', *sidecar.services]
     elif action == 'reindex':
-        paths = list(extra) if extra else ['/data/pdfs']
+        paths = list(extra) if extra else ['/data/library']
         launch_args = [
             'run', '--rm', '--no-deps', '--entrypoint', 'python3',
             sidecar.services[0], 'scripts/reindex.py', *paths,
+        ]
+        bind_args = launch_args
+    elif action == 'ls':
+        launch_args = [
+            'run', '--rm', '--no-deps', '--entrypoint', 'ls',
+            sidecar.services[0], '-la', '/data/library',
         ]
         bind_args = launch_args
     elif action == 'link':
@@ -826,13 +833,16 @@ def cli(argv: list[str] | None = None) -> int:
     if subcmd in ('-h', '--help', 'help'):
         print(USAGE, end='')
         return 0
-    if subcmd not in ('up', 'down', 'build', 'reindex', 'link', 'logs', 'ps', 'config'):
+    if subcmd not in ('up', 'down', 'build', 'reindex', 'ls', 'link', 'logs', 'ps', 'config'):
         print(f'Unknown command: {subcmd}', file=sys.stderr)
         print(USAGE, end='', file=sys.stderr)
         return 2
 
-    if subcmd == 'reindex' and spec != 'bibliotheque':
-        print('reindex is only supported for the bibliotheque sidecar.', file=sys.stderr)
+    if subcmd in ('reindex', 'ls') and spec != 'bibliotheque':
+        print(f'{subcmd} is only supported for the bibliotheque sidecar.', file=sys.stderr)
+        return 2
+    if subcmd == 'ls' and extra:
+        print('ls takes no extra arguments.', file=sys.stderr)
         return 2
     if subcmd == 'link' and spec != 'signal':
         print('link is only supported for the signal sidecar.', file=sys.stderr)
@@ -859,7 +869,7 @@ def cli(argv: list[str] | None = None) -> int:
         ROOT,
         spec,
         core=core,
-        require_env_file=(subcmd in ('up', 'reindex', 'build')),
+        require_env_file=(subcmd in ('up', 'reindex', 'ls', 'build')),
     )
     if subcmd in ('config', 'build'):
         extra_env = sidecar_runtime_env(ROOT, sidecar, config=config, prefix=prefix) if subcmd == 'config' else None

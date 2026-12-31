@@ -43,8 +43,8 @@ above. The shared lifecycle across all sidecars is:
    required for `signal`). Sidecar-specific environment variables belong in
    `sidecars/<name>/.env`, never in root `.env`. Recreate the sidecar (`down`
    then `up`) after editing its `.env`.
-3. **Run any one-time initialization** (such as `bibliotheque build` and
-   `reindex`, or `signal link`) and start the sidecar:
+3. **Run any one-time initialization** (such as `bibliotheque build` or
+   `signal link`) and start the sidecar:
 
    ```sh
    ./scripts/sidecars.py <name> up
@@ -65,7 +65,7 @@ above. The shared lifecycle across all sidecars is:
    ```
 
 Other commands supported by `./scripts/sidecars.py <name>`: `config`, `build`,
-`logs`, `ps`, `reindex` (`bibliotheque`), and `link` (`signal`).
+`logs`, `ps`, `ls` and `reindex` (`bibliotheque`), and `link` (`signal`).
 
 ## Custom user sidecars
 
@@ -159,7 +159,7 @@ listener addresses remain operator responsibilities.
 ## Linux document-directory permissions
 
 `anymd` (UID `10001`) and `bibliotheque` (UID `10006`) mount the host document
-tree read-only at `/data/pdfs`. On macOS (Docker Desktop) and on Linux trees
+tree read-only at `/data/library`. On macOS (Docker Desktop) and on Linux trees
 with standard `0644`/`0755` permissions, both sidecars read files without extra
 setup.
 

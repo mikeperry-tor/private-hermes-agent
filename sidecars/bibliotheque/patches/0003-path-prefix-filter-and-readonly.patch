@@ -1,7 +1,7 @@
-From 237620273b855f766e304cda2eb76f291cb0779f Mon Sep 17 00:00:00 2001
+From d8c01854defd2bdf39173c89a5ddd14277d00200 Mon Sep 17 00:00:00 2001
 From: Private Hermes <dev@private-hermes.local>
 Date: Sat, 19 Dec 2026 17:48:38 +0000
-Subject: [PATCH 3/5] feat(search): add exact-boundary path_prefix filter and
+Subject: [PATCH] feat(search): add exact-boundary path_prefix filter and
  read-only MCP mode
 
 ---
@@ -49,7 +49,7 @@ index 1d92ec9..5af06e3 100644
              # semantic-only corpora (no fts rows, e.g. legacy stores) fall back cleanly
              return blended if blended else semantic
 diff --git a/core/store.py b/core/store.py
-index 0e4e88a..d63ff22 100644
+index 0e4e88a..681f58b 100644
 --- a/core/store.py
 +++ b/core/store.py
 @@ -11,6 +11,7 @@ from __future__ import annotations
@@ -74,7 +74,7 @@ index 0e4e88a..d63ff22 100644
 +def _default_browse_root(c: sqlite3.Connection) -> str | None:
 +    """Resolve the default filesystem root for browsing and relative path_prefix.
 +
-+    Prefers configured BIBLIOTHEQUE_REINDEX_PATH (for example `/data/pdfs`) so
++    Prefers configured BIBLIOTHEQUE_REINDEX_PATH (for example `/data/library`) so
 +    relative paths stay aligned with companion readers like anymd even when only
 +    one subdirectory is indexed; falls back to the common parent of indexed
 +    POSIX paths when unconfigured.

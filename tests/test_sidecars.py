@@ -23,10 +23,10 @@ import sidecars as sidecars_mod  # noqa: E402
 class SidecarOverlayTests(unittest.TestCase):
     def test_anymd_and_bibliotheque_share_document_root_for_relative_paths(self):
         anymd_compose = (ROOT / 'sidecars' / 'anymd' / 'compose.yaml').read_text()
-        self.assertIn('working_dir: /data/pdfs', anymd_compose)
-        self.assertIn('--allow-dir=/data/pdfs', anymd_compose)
+        self.assertIn('working_dir: /data/library', anymd_compose)
+        self.assertIn('--allow-dir=/data/library', anymd_compose)
         bib_compose = (ROOT / 'sidecars' / 'bibliotheque' / 'compose.yaml').read_text()
-        self.assertIn('BIBLIOTHEQUE_REINDEX_PATH: "/data/pdfs"', bib_compose)
+        self.assertIn('BIBLIOTHEQUE_REINDEX_PATH: "/data/library"', bib_compose)
         self.assertIn('init: true', bib_compose)
 
     def test_anymd_env_example_documents_x_api_key(self):
@@ -580,8 +580,8 @@ class SidecarOverlayTests(unittest.TestCase):
         ep = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ep)
 
-        self.assertEqual(ep.parse_interval_minutes(None), 0)
-        self.assertEqual(ep.parse_interval_minutes(''), 0)
+        self.assertEqual(ep.parse_interval_minutes(None), 60)
+        self.assertEqual(ep.parse_interval_minutes(''), 60)
         self.assertEqual(ep.parse_interval_minutes('0'), 0)
         self.assertEqual(ep.parse_interval_minutes('60'), 60)
         for bad in ('-1', 'abc', '1.5', 'secret-interval-token'):
@@ -600,8 +600,41 @@ class SidecarOverlayTests(unittest.TestCase):
                 sys.executable, [sys.executable, 'scripts/mcp_http_server.py', '--extra']
             )
 
-        # Transient OSError launching reindex must not kill the scheduler thread; verify retry
+        # Unset BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES defaults to 60m background scheduling.
         import threading
+        env_no_interval = {
+            k: v for k, v in os.environ.items()
+            if k not in ('BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES', 'BIBLIOTHEQUE_REINDEX_ON_START')
+        }
+        seen_default_waits = []
+        default_done = threading.Event()
+        default_server = mock.Mock()
+        default_server.wait.side_effect = lambda: (default_done.wait(timeout=2), 0)[1]
+        default_server.poll.return_value = None
+        default_reindex = mock.Mock()
+        default_reindex.wait.return_value = 0
+        default_reindex.poll.return_value = 0
+        default_calls = []
+        def _fake_default_popen(cmd, *a, **kw):
+            default_calls.append(cmd)
+            return default_server if len(default_calls) == 1 else default_reindex
+        orig_wait_default = threading.Event.wait
+        def _capture_default_wait(self_ev, timeout=None):
+            if timeout == 3600:
+                seen_default_waits.append(timeout)
+                default_done.set()
+                return True
+            return orig_wait_default(self_ev, timeout)
+        with mock.patch.dict(os.environ, env_no_interval, clear=True), \
+             mock.patch.object(subprocess, 'Popen', side_effect=_fake_default_popen), \
+             mock.patch.object(threading.Event, 'wait', _capture_default_wait), \
+             mock.patch.object(ep.signal, 'signal'):
+            self.assertEqual(ep.main([]), 0)
+        self.assertEqual(seen_default_waits, [3600])
+        self.assertEqual(len(default_calls), 2)
+        self.assertEqual(default_calls[1][-1], '/data/library')
+
+        # Transient OSError launching reindex must not kill the scheduler thread; verify retry
         server_proc = mock.Mock()
         retried = threading.Event()
         def _wait_server():
@@ -638,6 +671,67 @@ class SidecarOverlayTests(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertIn('--summary-only', calls[1])
         self.assertIn('--summary-only', calls[2])
+        self.assertEqual(calls[1][-1], '/data/library')
+
+    def test_launch_sidecar_reindex_and_ls_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bib = sidecars_mod.SidecarSpec(
+                spec='bibliotheque',
+                directory=root / 'sidecars' / 'bibliotheque',
+                compose_file=root / 'sidecars' / 'bibliotheque' / 'compose.yaml',
+                env_file=root / 'sidecars' / 'bibliotheque' / '.env',
+                services=('bibliotheque',),
+                build_services=('bibliotheque',),
+                is_custom=False,
+            )
+            core = sidecars_mod.CoreModelInfo(
+                project_name='private-hermes',
+                services=frozenset(),
+                volumes=frozenset(),
+                images=frozenset(),
+            )
+            fake_merged = json.dumps({'services': {'bibliotheque': {}}})
+
+            def _capture_for(extra):
+                seen = []
+                with mock.patch.object(sidecars_mod, 'sidecar_compose_command', return_value=['compose']), \
+                     mock.patch.object(sidecars_mod.deployment, 'check_bind_sources', return_value=None), \
+                     mock.patch.object(sidecars_mod, 'validate_merged_sidecar_model'):
+                    sidecars_mod.launch_sidecar(
+                        root, {}, '10.203', bib, core,
+                        action='reindex',
+                        extra=extra,
+                        run_fn=seen.append,
+                        capture_fn=lambda _cmd: fake_merged,
+                    )
+                return seen[0]
+
+            default_cmd = _capture_for([])
+            self.assertEqual(
+                default_cmd,
+                ['compose', 'run', '--rm', '--no-deps', '--entrypoint', 'python3', 'bibliotheque', 'scripts/reindex.py', '/data/library'],
+            )
+
+            replace_cmd = _capture_for(['--replace', '/data/library'])
+            self.assertIn('--replace', replace_cmd)
+
+            ls_seen = []
+            with mock.patch.object(sidecars_mod, 'sidecar_compose_command', return_value=['compose']), \
+                 mock.patch.object(sidecars_mod.deployment, 'check_bind_sources', return_value=None), \
+                 mock.patch.object(sidecars_mod, 'validate_merged_sidecar_model'):
+                sidecars_mod.launch_sidecar(
+                    root, {}, '10.203', bib, core,
+                    action='ls',
+                    run_fn=ls_seen.append,
+                    capture_fn=lambda _cmd: fake_merged,
+                )
+            self.assertEqual(
+                ls_seen[0],
+                ['compose', 'run', '--rm', '--no-deps', '--entrypoint', 'ls', 'bibliotheque', '-la', '/data/library'],
+            )
+            self.assertEqual(sidecars_mod.cli(['signal', 'ls']), 2)
+            self.assertEqual(sidecars_mod.cli(['bibliotheque', 'ls', '/extra']), 2)
 
     def test_checksum_failure_warning_names_only_failed_namespace(self):
         tor_uplink = network.Addresses('10.203').tor_uplink
@@ -801,25 +895,25 @@ class SidecarOverlayTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {'ANYMD_DOCS_DIR': '', 'BIBLIOTHEQUE_DOCS_DIR': ''}):
                 self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '')
 
-            # 2. Whole library (CURATOR_DOCS_DIR == BIBLIOTHEQUE_DOCS_DIR) -> '/data/pdfs'.
+            # 2. Whole library (CURATOR_DOCS_DIR == BIBLIOTHEQUE_DOCS_DIR) -> '/data/library'.
             bib_env.write_text(f'BIBLIOTHEQUE_DOCS_DIR={docs}\n')
             cur_env.write_text(f'CURATOR_DOCS_DIR={docs}\n')
-            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/library')
 
             # 3. Single-level, nested, Compose-interpolated ${VAR}, literal $, and trailing-space subdirs.
             any_env.write_text(f'ANYMD_DOCS_DIR={docs}\n')
             cur_env.write_text(f'CURATOR_DOCS_DIR={curated}\n')
-            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/curated')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/library/curated')
             cur_env.write_text(f'SHELF=curated\nCURATOR_DOCS_DIR={docs}/${{SHELF}}\n')
-            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/curated')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/library/curated')
             cur_env.write_text(f"CURATOR_DOCS_DIR='{dollar}'\n")
-            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/$notes')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/library/$notes')
             cur_env.write_text(f'CURATOR_DOCS_DIR={nested}\n')
-            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/a/b')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/library/a/b')
             cur_env.write_text(f'CURATOR_DOCS_DIR="{spaced}"\n')
             self.assertEqual(
                 sidecars_mod.derive_curator_library_prefix(root, spec),
-                '/data/pdfs/docs /curated',
+                '/data/library/docs /curated',
             )
 
             # 4. Outside or parent of docs dir -> standalone ('').
@@ -842,7 +936,7 @@ class SidecarOverlayTests(unittest.TestCase):
             cur_env.write_text('CURATOR_HTTP_TOKEN=tok\n')
             bib_env.write_text('BIBLIOTHEQUE_HTTP_TOKEN=tok\n')
             any_env.write_text('MCP_API_KEY=tok\n')
-            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/curated')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/library/curated')
 
             # 7. Peer mismatch (ANYMD_DOCS_DIR != BIBLIOTHEQUE_DOCS_DIR) warns and falls back to ''.
             any_env.write_text(f'ANYMD_DOCS_DIR={docs}\n')
@@ -855,7 +949,7 @@ class SidecarOverlayTests(unittest.TestCase):
 
             # 7b. ENABLED_SIDECARS scopes derivation to enabled peers (disabled peers ignored).
             (root / '.env').write_text('ENABLED_SIDECARS=anymd,library-curator\n')
-            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/curated')
+            self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/library/curated')
 
             # Enabled curator-only ignores disabled readers even when their paths match.
             bib_env.write_text(f'BIBLIOTHEQUE_DOCS_DIR={docs}\n')
@@ -875,13 +969,13 @@ class SidecarOverlayTests(unittest.TestCase):
                 if 'sidecars/anymd/' in joined:
                     return json.dumps({
                         'services': {'anymd': {'volumes': [
-                            {'type': 'bind', 'source': str(docs), 'target': '/data/pdfs'}
+                            {'type': 'bind', 'source': str(docs), 'target': '/data/library'}
                         ]}}
                     })
                 if 'sidecars/bibliotheque/' in joined:
                     return json.dumps({
                         'services': {'bibliotheque': {'volumes': [
-                            {'type': 'bind', 'source': '~nonexistent_user_99999/docs', 'target': '/data/pdfs'}
+                            {'type': 'bind', 'source': '~nonexistent_user_99999/docs', 'target': '/data/library'}
                         ]}}
                     })
                 raise AssertionError(f'unexpected cmd: {cmd}')
@@ -895,7 +989,7 @@ class SidecarOverlayTests(unittest.TestCase):
                         enabled_peers=frozenset({'anymd', 'bibliotheque'}),
                         capture_fn=_fake_tilde_peer,
                     ),
-                    '/data/pdfs/curated',
+                    '/data/library/curated',
                 )
             self.assertIn('ignoring bibliotheque docs dir', err_buf.getvalue())
             self.assertEqual(
@@ -913,7 +1007,7 @@ class SidecarOverlayTests(unittest.TestCase):
             (root / '.env').unlink()
             self.assertEqual(
                 sidecars_mod.derive_curator_library_prefix(root, spec, config=pinned_cfg),
-                '/data/pdfs/10.203',
+                '/data/library/10.203',
             )
 
             # 8. Invalid segments (dot-prefixed, > 200 UTF-8 bytes, or > 16 depth) warn and fall back to ''.
@@ -946,7 +1040,7 @@ class SidecarOverlayTests(unittest.TestCase):
             cur_env.write_text(f'CURATOR_DOCS_DIR={curated}\n')
             err_buf = io.StringIO()
             with redirect_stderr(err_buf):
-                self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/pdfs/curated')
+                self.assertEqual(sidecars_mod.derive_curator_library_prefix(root, spec), '/data/library/curated')
             self.assertIn('ignoring anymd docs dir', err_buf.getvalue())
             self.assertNotIn('UNTERMINATED_SECRET_TOKEN_XYZ', err_buf.getvalue())
 
@@ -985,7 +1079,7 @@ class SidecarOverlayTests(unittest.TestCase):
             sdir.mkdir(parents=True)
             (root / 'base.yaml').write_text('services:\n  sidecar-egress-net:\n    image: scratch\n')
             (sdir / 'compose.yaml').write_text(compose_src)
-            (sdir / '.env').write_text('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/pdfs/stray\n')
+            (sdir / '.env').write_text('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/library/stray\n')
             spec = sidecars_mod.SidecarSpec(
                 spec='library-curator',
                 directory=sdir,
@@ -996,13 +1090,13 @@ class SidecarOverlayTests(unittest.TestCase):
                 is_custom=False,
             )
 
-            with mock.patch.object(sidecars_mod, 'derive_curator_library_prefix', return_value='/data/pdfs/$notes'), \
+            with mock.patch.object(sidecars_mod, 'derive_curator_library_prefix', return_value='/data/library/$notes'), \
                     mock.patch.object(sidecars_mod.deployment, 'compose', return_value=['docker', 'compose', '-f', 'c.yaml']), \
                     mock.patch.object(sidecars_mod.deployment, 'check_bind_sources', return_value={}):
                 sidecars_mod.launch_sidecar(
                     root, cfg, [], spec, core, action='up', run_fn=_fake_run, capture_fn=_fake_capture
                 )
-            self.assertTrue(any('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/pdfs/$notes' in c for c in seen_cmds))
+            self.assertTrue(any('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/library/$notes' in c for c in seen_cmds))
 
             base_cmd = [
                 *sidecars_mod.deployment.compose_base(),
@@ -1014,7 +1108,7 @@ class SidecarOverlayTests(unittest.TestCase):
             ]
             rendered = json.loads(
                 subprocess.check_output(
-                    ['env', 'PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/pdfs/$notes', 'notes=WRONG', *base_cmd],
+                    ['env', 'PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/library/$notes', 'notes=WRONG', *base_cmd],
                     cwd=root,
                     text=True,
                 )
@@ -1022,7 +1116,7 @@ class SidecarOverlayTests(unittest.TestCase):
             env_map = rendered['services']['library-curator']['environment']
             self.assertIn(
                 env_map['PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX'],
-                ('/data/pdfs/$notes', '/data/pdfs/$$notes'),
+                ('/data/library/$notes', '/data/library/$$notes'),
             )
             self.assertNotIn('WRONG', env_map['PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX'])
 
@@ -1043,13 +1137,13 @@ class SidecarOverlayTests(unittest.TestCase):
             with mock.patch.object(sidecars_mod.deployment, 'settings', return_value=(cfg, [])), \
                     mock.patch.object(sidecars_mod, '_load_core_info', return_value=core), \
                     mock.patch.object(sidecars_mod, 'discover_sidecar', return_value=spec), \
-                    mock.patch.object(sidecars_mod, 'derive_curator_library_prefix', return_value='/data/pdfs/curated') as m_drv, \
+                    mock.patch.object(sidecars_mod, 'derive_curator_library_prefix', return_value='/data/library/curated') as m_drv, \
                     mock.patch.object(sidecars_mod.deployment, 'compose', return_value=['docker', 'compose', '-f', 'c.yaml']), \
                     mock.patch.object(sidecars_mod, '_default_capture', side_effect=lambda c, _r: (cli_cmds.append(c), _fake_capture(c))[1]), \
                     mock.patch.object(sidecars_mod, '_default_run', side_effect=lambda c, _r: cli_cmds.append(c)):
                 self.assertEqual(sidecars_mod.cli(['library-curator', 'config']), 0)
                 self.assertEqual(m_drv.call_count, 1)
-                self.assertTrue(any('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/pdfs/curated' in c for c in cli_cmds))
+                self.assertTrue(any('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/library/curated' in c for c in cli_cmds))
                 cli_cmds.clear()
                 self.assertEqual(sidecars_mod.cli(['library-curator', 'build']), 0)
                 self.assertEqual(m_drv.call_count, 1)
@@ -1092,7 +1186,7 @@ class SidecarOverlayTests(unittest.TestCase):
                                 'network_mode': 'service:sidecar-egress-net',
                                 'cap_drop': ['ALL'],
                                 'volumes': [
-                                    {'type': 'bind', 'source': str(docs), 'target': '/data/pdfs'}
+                                    {'type': 'bind', 'source': str(docs), 'target': '/data/library'}
                                 ],
                             }
                         }
@@ -1112,7 +1206,7 @@ class SidecarOverlayTests(unittest.TestCase):
                 )
             curator_up = [c for c in ran_cmds if 'library-curator' in c]
             self.assertEqual(len(curator_up), 1)
-            self.assertIn('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/pdfs/$notes', curator_up[0])
+            self.assertIn('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/library/$notes', curator_up[0])
 
 
 if __name__ == '__main__':

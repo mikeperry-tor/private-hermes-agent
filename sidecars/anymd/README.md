@@ -3,11 +3,11 @@
 Multi-format document reader and Tor-routed remote URL reader using
 `ghcr.io/sylphxai/anymd:latest`, listening on `<prefix>.84.3:8080`.
 
-`anymd` mounts your host document tree read-only at `/data/pdfs` (which is also
-its working directory, so both `/data/pdfs/...` absolute paths and root-relative
-paths match `bibliotheque` when `ANYMD_DOCS_DIR` and `BIBLIOTHEQUE_DOCS_DIR`
-point to the same host directory). Remote URL fetches route through Tor via
-`sidecar-egress-net`.
+`anymd` mounts your host document tree read-only at `/data/library` (which is
+also its working directory, so both `/data/library/...` absolute paths and
+root-relative paths match `bibliotheque` when `ANYMD_DOCS_DIR` and
+`BIBLIOTHEQUE_DOCS_DIR` point to the same host directory). Remote URL fetches
+route through Tor via `sidecar-egress-net`.
 
 ## Quick start (recommended)
 
@@ -69,7 +69,7 @@ point to the same host directory). Remote URL fetches route through Tor via
 ## Configuration reference (`sidecars/anymd/.env`)
 
 - `ANYMD_DOCS_DIR` (required): Absolute host path to the read-only document
-  tree mounted at `/data/pdfs`.
+  tree mounted at `/data/library`.
 - `MCP_API_KEY` (required): `X-API-Key` secret for HTTP MCP access
   (`openssl rand -hex 32`).
 
@@ -78,9 +78,9 @@ up`, or `down` then `up` via `./scripts/sidecars.py`).
 
 ## MCP tools
 
-- `read`: Converts a file or directory listing under `/data/pdfs`, or a public
-  `http(s)` URL, into Markdown (PDF, DOCX, PPTX, XLSX/XLS/ODS, CSV, EPUB, HTML,
-  Markdown/text, images, audio/video, SRT/VTT) with page, slide, or sheet
+- `read`: Converts a file or directory listing under `/data/library`, or a
+  public `http(s)` URL, into Markdown (PDF, DOCX, PPTX, XLSX/XLS/ODS, CSV, EPUB,
+  HTML, Markdown/text, images, audio/video, SRT/VTT) with page, slide, or sheet
   markers and cursor pagination (`pages`, `node`, `max_tokens`, `cursor`,
   `ocr`, `images`, `revisions`, and optional `transcript`).
 - `outline`: Returns a document heading tree with stable node IDs, title paths,
@@ -97,8 +97,8 @@ up`, or `down` then `up` via `./scripts/sidecars.py`).
 
 ## Limitations and bundled agent skill
 
-- **Read-only `/data/pdfs` scope only:** `anymd` only mounts `ANYMD_DOCS_DIR`
-  read-only at `/data/pdfs` and cannot see files inside the SSH executor
+- **Read-only `/data/library` scope only:** `anymd` only mounts `ANYMD_DOCS_DIR`
+  read-only at `/data/library` and cannot see files inside the SSH executor
   (`/workspace`, `/home/runner`, or `CODE_EXECUTOR_BIND_MOUNTS`). Do not bind
   executor-writable directories into `anymd`: the executor runs untrusted code,
   whereas `anymd` holds `MCP_API_KEY`, mounts `ANYMD_DOCS_DIR`, and shares

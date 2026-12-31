@@ -1189,7 +1189,7 @@ Ready-to-use opt-in overlays live under [sidecars/](../sidecars/README.md)
 untracked user-defined overlays live under `sidecars/custom/<name>/` (see
 [Custom user sidecars](../sidecars/README.md#custom-user-sidecars) for the
 overlay template and step-by-step setup). Both are managed with
-`./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|link|logs|ps|config>`.
+`./scripts/sidecars.py <name|custom/<name>> <up|down|build|reindex|ls|link|logs|ps|config>`.
 Each sidecar keeps its own gitignored `.env` (`0600`) inside its directory
 (optional for `signal`), binds `${NETWORK_PREFIX:-10.203}.84.3`, and mounts
 `./config/network/sidecar-resolv.conf` at `/etc/resolv.conf:ro`. Set
@@ -1210,30 +1210,27 @@ namespace removal or stay bound to a dead namespace (see
 `0003-path-prefix-filter-and-readonly.patch`, `0004-sqlite-vec-option.patch`,
 `0005-mcp-reindex-trigger.patch`, and `0006-move-reuse.patch`) and copies the
 pinned `anymd` binary for PDF extraction. Runtime serving runs read-only
-(`BIBLIOTHEQUE_READ_ONLY=1`)
-with bearer authentication (`BIBLIOTHEQUE_HTTP_TOKEN`), a read-only document
-mount, and a named `bibliotheque-data` volume for SQLite WAL safety; bulk
-indexing runs explicitly via
-`./scripts/sidecars.py bibliotheque reindex /data/pdfs`, which stages updates
-incrementally when the embedder stamp matches (reusing existing content rows
-across moved files and renamed roots, matching pre-`0006` unhashed rows only
-for consistent exact root-relative path migrations with unchanged `(fp, mode)`,
-while re-embedding new or modified files, incompatible extraction-mode renames,
-changed label rows, and renamed media basenames, and reaping deleted ones) and
-publishes atomically via SQLite
-`backup()`. Pass `--full` to force a full rebuild (required if a provider
-changes embedding dimensions or swaps weights behind the same model name) or
-`--replace` if you intentionally want to clear a populated corpus or drop
-previously indexed roots. To run incremental reindexing automatically in
-the background on startup and N minutes after each run completes inside the
-sidecar container, set `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES` (default `0`,
-disabled) in `sidecars/bibliotheque/.env`. Set
+(`BIBLIOTHEQUE_READ_ONLY=1`) with bearer authentication
+(`BIBLIOTHEQUE_HTTP_TOKEN`), a read-only document mount, and a named
+`bibliotheque-data` volume for SQLite WAL safety. Bulk indexing runs
+automatically on startup and every `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES`
+minutes (default `60`; set `0` to disable scheduled reindexing), or explicitly
+via `./scripts/sidecars.py bibliotheque reindex /data/library`. Incremental
+runs stage updates when the embedder stamp matches and publish atomically via
+SQLite `backup()`. Moved files and renamed roots reuse existing content rows
+without re-embedding (matching pre-`0006` unhashed rows only when the full
+root-relative path layout and `(fp, mode)` match), while new or modified files,
+incompatible extraction-mode renames, changed label rows, and renamed media
+basenames are re-embedded and deleted files are reaped. Pass `--full` to force
+a full rebuild (required if a provider changes embedding dimensions or swaps
+weights behind the same model name) or `--replace` if you intentionally want to
+clear a populated corpus or drop previously indexed roots. Set
 `BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true` (default `false`) in
 `sidecars/bibliotheque/.env` to also expose a `bibliotheque_reindex` MCP
 trigger (accepting an optional validated `path_prefix` subdirectory inside
-`/data/pdfs`) that runs the same `.reindex.lock`-serialized staged incremental
-reindex in the background without unlocking arbitrary `path` or `root`
-arguments. Set `BIBLIOTHEQUE_SKIP_FAILED_FILES=true` (default `false`) in
+`/data/library`) that runs the same `.reindex.lock`-serialized staged
+incremental reindex in the background without unlocking arbitrary `path` or
+`root` arguments. Set `BIBLIOTHEQUE_SKIP_FAILED_FILES=true` (default `false`) in
 `sidecars/bibliotheque/.env` (or pass `--skip-failed-files` to `reindex.py`) to
 publish updates when per-file `read_error` or `timeout` skips occur (preserving
 previously indexed rows on incremental runs; `--full`, `--replace`, and

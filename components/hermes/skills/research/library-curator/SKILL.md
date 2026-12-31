@@ -1,6 +1,6 @@
 ---
 name: library-curator
-description: "Curate /data/pdfs via library-curator, drop, and reindex."
+description: "Curate /data/library via library-curator, drop, and reindex."
 version: 1.0.0
 author: Private Hermes
 license: MIT
@@ -20,15 +20,16 @@ Hermes. This skill overrides upstream MCP instructions on conflict.
 ## Adding documents and notes
 
 - When configured inside `bibliotheque` and `anymd`'s document library, all
-  `library-curator` tools use the same `/data/pdfs/...` path namespace as
+  `library-curator` tools use the same `/data/library/...` path namespace as
   `bibliotheque_browse`, `bibliotheque_search`, and `anymd`. Call
   `curated_status` if you need to check `writable_root` (for example
-  `/data/pdfs` for whole-library curation or `/data/pdfs/hermes_curated` for a
-  dedicated subdirectory). Every path argument (`dst`, `src`, `path_prefix`)
-  must start with `writable_root` (or the matching subpath relative to
-  `/data/pdfs`, such as `/data/pdfs/hermes_curated/notes/a.md` or
-  `hermes_curated/notes/a.md`); bare paths like `notes/a.md` or
-  `/data/pdfs/notes/a.md` are rejected when `writable_root` is a subdirectory.
+  `/data/library` for whole-library curation or `/data/library/hermes_curated`
+  for a dedicated subdirectory). Every path argument (`dst`, `src`,
+  `path_prefix`) must start with `writable_root` (or the matching subpath
+  relative to `/data/library`, such as `/data/library/hermes_curated/notes/a.md`
+  or `hermes_curated/notes/a.md`); bare paths like `notes/a.md` or
+  `/data/library/notes/a.md` are rejected when `writable_root` is a
+  subdirectory.
 - **Public HTTP(S) URLs:** Use `curated_fetch_url(url, dst)` to capture public
   PDFs and documents into the library (use `anymd` `read` instead for small
   ephemeral reads that complete within 30 seconds). `curated_fetch_url` routes
@@ -69,7 +70,7 @@ Hermes. This skill overrides upstream MCP instructions on conflict.
 
 ## Reading and searching curated files
 
-- Tool responses return `path` in the shared `/data/pdfs/...` namespace (when
+- Tool responses return `path` in the shared `/data/library/...` namespace (when
   mapped into the library), matching `bibliotheque` and `anymd` directly. Pass
   that `path` straight to `anymd` to read newly promoted or fetched files
   immediately without waiting for `bibliotheque_reindex`. If
@@ -82,9 +83,9 @@ Hermes. This skill overrides upstream MCP instructions on conflict.
   cloud-backed corpora and can hit unrelated library errors), call
   `curated_status` to read `writable_root` and pass that path as `path_prefix`
   to `bibliotheque_reindex` whenever `writable_root` is a subdirectory under
-  `/data/pdfs` (for example `path_prefix="/data/pdfs/hermes_curated"`). Subtree
-  reindexing requires an existing index built with the same embedder; if it
-  fails with a message requesting a full reindex, retry once without
+  `/data/library` (for example `path_prefix="/data/library/hermes_curated"`).
+  Subtree reindexing requires an existing index built with the same embedder;
+  if it fails with a message requesting a full reindex, retry once without
   `path_prefix`. For adding or updating files in one folder, you may pass the
   parent directory of the returned `path`; after a cross-directory
   `curated_move` or removing a folder, pass `writable_root` (or omit

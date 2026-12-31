@@ -193,7 +193,7 @@ def _parse_extensions(raw: str) -> frozenset[str]:
     return frozenset(exts)
 
 
-_LIBRARY_BASE_PREFIX = "/data/pdfs"
+_LIBRARY_BASE_PREFIX = "/data/library"
 _LIBRARY_PREFIX_ENV = "PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX"
 
 
@@ -404,7 +404,7 @@ class CuratorConfig:
                 raise CuratorError("invalid_path", f"{field} exceeds maximum depth of {_MAX_PATH_DEPTH}.")
             return parts
 
-        expected = ("data", "pdfs", *self.library_subpath_parts) if is_abs else self.library_subpath_parts
+        expected = ("data", "library", *self.library_subpath_parts) if is_abs else self.library_subpath_parts
         if len(parts) < len(expected) or parts[: len(expected)] != expected:
             if self.library_subpath_parts:
                 sub = "/".join(self.library_subpath_parts)
@@ -424,7 +424,7 @@ class CuratorConfig:
             else:
                 msg = (
                     f"{field} must be inside writable root {self.library_prefix}"
-                    f" (use '{self.library_prefix}/...' or a path relative to /data/pdfs)."
+                    f" (use '{self.library_prefix}/...' or a path relative to /data/library)."
                 )
             raise CuratorError(
                 "outside_writable_root",
@@ -1841,13 +1841,13 @@ def _instructions(cfg: CuratorConfig) -> str:
                 f" (dst, src, and path_prefix; not drop_path) must start with"
                 f" '{cfg.library_prefix}/' or '{sub}/' (for example"
                 f" '{cfg.library_prefix}/{sample_dir}/a.md'; bare paths like 'a.md' or"
-                f" '/data/pdfs/a.md' are rejected); returned paths match bibliotheque"
+                f" '/data/library/a.md' are rejected); returned paths match bibliotheque"
                 " and anymd directly."
             )
         else:
             path_hint = (
                 f" Writable root is {cfg.library_prefix}. Use paths under {cfg.library_prefix}/..."
-                " (or relative to /data/pdfs); returned paths match bibliotheque and anymd"
+                " (or relative to /data/library); returned paths match bibliotheque and anymd"
                 " directly."
             )
         trash_hint = f"{cfg.library_prefix}/.trash/"
@@ -1889,7 +1889,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             src_desc = f"source file or directory path {path_scope} (do not omit '{sub}/')"
             replace_dst_desc = f"destination file path {path_scope} (do not omit '{sub}/')"
         else:
-            path_scope = f"under {cfg.library_prefix} (or relative to /data/pdfs)"
+            path_scope = f"under {cfg.library_prefix} (or relative to /data/library)"
             prefix_desc = f"optional folder prefix {path_scope}"
             dst_desc = f"destination path {path_scope}"
             text_dst_desc = f"destination path {path_scope} with an allowed text extension"
