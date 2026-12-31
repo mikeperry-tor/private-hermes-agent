@@ -192,9 +192,11 @@ subdirectories that vanish mid-walk (`ENOENT`) are skipped rather than aborting
 the run.
 
 - **Incremental by default:** When the stored embedder stamp matches your
-  current model and prefixes, unchanged files are skipped, new or modified
-  files are embedded, and deleted, truncated, or symlink-replaced files are
-  removed.
+  current model and prefixes, unchanged files are skipped, moved files and
+  renamed roots reuse existing content rows without re-embedding (re-embedding
+  only changed label rows, or media files whose basename changed), new or
+  modified files are embedded, and deleted, truncated, or symlink-replaced
+  files are removed.
 - **Full rebuild (`--full`):** Pass `--full` to force re-embedding every file
   (required after extraction-logic updates, changing `BIBLIOTHEQUE_OCR_MODE`, or
   if a provider changes embedding dimensions or weights behind the same model
@@ -220,7 +222,7 @@ the run.
 ## Updating pinned `bibliotheque` and `anymd`
 
 [Dockerfile](Dockerfile) pins an exact 40-character upstream
-`BIBLIOTHEQUE_COMMIT` and a pinned `anymd` image digest because the five local
+`BIBLIOTHEQUE_COMMIT` and a pinned `anymd` image digest because the six local
 patches under `patches/` apply at build time and depend on `anymd`'s CLI flags.
 To bump `bibliotheque`:
 
@@ -244,7 +246,7 @@ To bump `bibliotheque`:
    docker run --rm --entrypoint python3 private-hermes-bibliotheque:local \
      -m unittest tests/test_remote_reindex.py tests/test_anymd_pdf_extractor.py \
      tests/test_browse_and_readonly.py tests/test_sqlite_vec.py \
-     tests/test_mcp_reindex.py
+     tests/test_mcp_reindex.py tests/test_move_reuse.py
    ./scripts/sidecars.py bibliotheque down
    ./scripts/sidecars.py bibliotheque up
    ```

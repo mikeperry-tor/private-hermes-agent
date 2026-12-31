@@ -1016,6 +1016,9 @@ containing:
 
 Keep archives outside `config/`, `sidecars/custom/`, executor directories, and
 any host paths shared with the executor. Backup validates the archive before publishing it.
+A backup taken right after an unrecovered `bibliotheque` crash during
+extraction can include an in-flight document copy under `.ingest-tmp` inside
+`bibliotheque-data` (swept on the next reindex start); archives remain `0600`.
 Backup preserves symlinks to system interpreters in executor directories and
 Hermes plugin environments. Unsupported entries such as named pipes stop backup.
 
@@ -1202,17 +1205,22 @@ namespace removal or stay bound to a dead namespace (see
 [failure behavior and shared-namespace restarts](architecture.md#failure-behavior-and-shared-namespace-restarts)).
 
 `sidecars/bibliotheque/` builds pinned `dyiapanis/bibliotheque` commit
-`c181e05ea8a18f6642355c5ffcc779161108aad5` with five narrow, opt-in build-time
-patches (`0001-remote-embeddings.patch`, `0002-anymd-pdf-extractor.patch`,
+`c181e05ea8a18f6642355c5ffcc779161108aad5` with six narrow build-time patches
+(`0001-remote-embeddings.patch`, `0002-anymd-pdf-extractor.patch`,
 `0003-path-prefix-filter-and-readonly.patch`, `0004-sqlite-vec-option.patch`,
-and `0005-mcp-reindex-trigger.patch`) and copies the pinned `anymd` binary for
-PDF extraction. Runtime serving runs read-only (`BIBLIOTHEQUE_READ_ONLY=1`)
+`0005-mcp-reindex-trigger.patch`, and `0006-move-reuse.patch`) and copies the
+pinned `anymd` binary for PDF extraction. Runtime serving runs read-only
+(`BIBLIOTHEQUE_READ_ONLY=1`)
 with bearer authentication (`BIBLIOTHEQUE_HTTP_TOKEN`), a read-only document
 mount, and a named `bibliotheque-data` volume for SQLite WAL safety; bulk
 indexing runs explicitly via
 `./scripts/sidecars.py bibliotheque reindex /data/pdfs`, which stages updates
-incrementally when the embedder stamp matches (re-embedding only new or
-modified files and reaping deleted ones) and publishes atomically via SQLite
+incrementally when the embedder stamp matches (reusing existing content rows
+across moved files and renamed roots, matching pre-`0006` unhashed rows only
+for consistent exact root-relative path migrations with unchanged `(fp, extract_mode)`,
+while re-embedding new or modified files, incompatible extraction-mode renames,
+changed label rows, and renamed media basenames, and reaping deleted ones) and
+publishes atomically via SQLite
 `backup()`. Pass `--full` to force a full rebuild (required if a provider
 changes embedding dimensions or swaps weights behind the same model name) or
 `--replace` if you intentionally want to clear a populated corpus or drop
@@ -1233,7 +1241,7 @@ stamp-change rebuilds omit skipped files and drop their prior rows; systemic
 errors still abort publication). Note that the configured
 embedding endpoint receives extracted document text, filenames, parent
 directory names, and search queries. Drop each patch as upstream `bibliotheque`
-adds equivalent support; once all five land upstream, operators can either keep
+adds equivalent support; once all six land upstream, operators can either keep
 the unpatched HTTP sidecar for stronger credential isolation or converge on the
 upstream in-gateway Hermes plugin (using
 `HERMES_INTEGRATIONS_ALLOWED_HOST_PORTS` or the internal `inference` Teep

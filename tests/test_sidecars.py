@@ -75,6 +75,7 @@ class SidecarOverlayTests(unittest.TestCase):
             '0003-path-prefix-filter-and-readonly.patch',
             '0004-sqlite-vec-option.patch',
             '0005-mcp-reindex-trigger.patch',
+            '0006-move-reuse.patch',
         ):
             self.assertIn(name, dockerfile)
             self.assertTrue((ROOT / 'sidecars' / 'bibliotheque' / 'patches' / name).is_file())
