@@ -16,6 +16,21 @@ metadata:
 
 Use this guidance whenever calling the `anymd` MCP server in Private Hermes.
 
+## Search, citation, and tool routing
+
+- Use `bibliotheque_search` for semantic discovery across the indexed library,
+  `anymd` for exact search, full reads, and page or node locators under
+  `/data/pdfs`, and executor tools for code or `/workspace` files.
+- `bibliotheque` snippets come from extracted or OCR text and may contain
+  artifacts; pass a distinctive snippet phrase to `anymd` search on the
+  returned URI for exact page and node locators, and read the page before
+  quoting verbatim.
+- `anymd` `inspect` `cite_check` requires an `anymd Pro` license (not
+  configured in Private Hermes by default); without Pro, verify verbatim quotes
+  directly against the page returned by `anymd` `read` after locating it with
+  `anymd` `search`. When `anymd` `read` reports `title: Unknown`, fall back to
+  metadata in the filename (such as `title -- author -- year -- publisher`).
+
 ## Filesystem scope (`/data/pdfs` only)
 
 - `anymd` runs in a separate sidecar container with read-only access only to the

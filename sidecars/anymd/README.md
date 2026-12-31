@@ -9,67 +9,91 @@ paths match `bibliotheque` when `ANYMD_DOCS_DIR` and `BIBLIOTHEQUE_DOCS_DIR`
 point to the same host directory). Remote URL fetches route through Tor via
 `sidecar-egress-net`.
 
-## 1. Allowlist the MCP port
+## Quick start (recommended)
 
-Add an entry to `config/network/mcp-allowlist.json` (adjusting `10.203` if you
-changed `NETWORK_PREFIX` in root `.env`):
+1. **Create `sidecars/anymd/.env`** (`chmod 600`) and set the two required
+   keys:
 
-```json
-[
-  {"ip": "10.203.84.3", "port": 8080}
-]
-```
+   ```sh
+   cp sidecars/anymd/.env.example sidecars/anymd/.env
+   chmod 600 sidecars/anymd/.env
+   ```
 
-If the stack is already running, recreate it (`make down && make up`) so the
-firewall picks up the new allowlist entry.
+   ```env
+   ANYMD_DOCS_DIR=/path/to/documents
+   MCP_API_KEY=<output of openssl rand -hex 32>
+   ```
 
-## 2. Configure `sidecars/anymd/.env`
+   On Linux hosts with private (`0600`/`0700`) document trees, see
+   [Linux document-directory permissions](../README.md#linux-document-directory-permissions)
+   (`anymd` runs as UID `10001`).
 
-```sh
-cp sidecars/anymd/.env.example sidecars/anymd/.env
-chmod 600 sidecars/anymd/.env
-```
+2. **Allowlist port `8080`** in `config/network/mcp-allowlist.json` (adjusting
+   `10.203` for `NETWORK_PREFIX`):
 
-Edit `sidecars/anymd/.env`:
+   ```json
+   [
+     {"ip": "10.203.84.3", "port": 8080}
+   ]
+   ```
 
-- `ANYMD_DOCS_DIR`: Absolute host path to the read-only document tree mounted
-  at `/data/pdfs`.
-- `MCP_API_KEY`: Required `X-API-Key` secret for HTTP MCP access. Generate one
-  with `openssl rand -hex 32`.
+3. **Enable the sidecar in root `.env` and start the stack:**
 
-On Linux hosts with private (`0600`/`0700`) document trees, see
-[Linux document-directory permissions](../README.md#linux-document-directory-permissions)
-(`anymd` runs as UID `10001`).
+   ```env
+   ENABLED_SIDECARS=anymd
+   ```
 
-After editing `sidecars/anymd/.env`, recreate the sidecar (`down` then `up`).
+   ```sh
+   make down && make up
+   ```
 
-## 3. Start the sidecar
+   `make up` starts every sidecar listed in `ENABLED_SIDECARS` and applies the
+   updated allowlist. `make down` stops and removes managed sidecar containers
+   while preserving persistent data.
 
-Start manually:
+4. **Register the MCP endpoint in Hermes** (via `hermes-config` or the WebApp
+   MCP settings):
 
-```sh
-./scripts/sidecars.py anymd up
-```
+   - **Server name:** `anymd` (for example, `mcp_servers.anymd`). Keeping the
+     exact name `anymd` registers toolset `mcp-anymd` and automatically
+     activates the bundled `anymd-sidecar` conditional skill when
+     `tools.tool_search.enabled` is `"off"` (Private Hermes's default profile
+     template; when Tool Search is `"auto"` or `"on"`, Hermes defers MCP tools
+     behind `tool_call` and omits `mcp-anymd` from the skill index). A
+     different server name still serves tools, but does not activate the skill.
+   - **URL:** `http://10.203.84.3:8080/mcp` (adjusting `10.203` for
+     `NETWORK_PREFIX`)
+   - **Header:** `X-API-Key: <MCP_API_KEY>` (the packaged `anymd` binary
+     requires `X-API-Key`, not `Authorization: Bearer`)
 
-Or add `anymd` to `ENABLED_SIDECARS` in root `.env` so `make up` starts it
-automatically.
+## Configuration reference (`sidecars/anymd/.env`)
 
-## 4. Register the MCP endpoint in Hermes
+- `ANYMD_DOCS_DIR` (required): Absolute host path to the read-only document
+  tree mounted at `/data/pdfs`.
+- `MCP_API_KEY` (required): `X-API-Key` secret for HTTP MCP access
+  (`openssl rand -hex 32`).
 
-In `hermes-config` or the WebApp MCP settings, add an HTTP MCP server named
-`anymd`:
+After editing `sidecars/anymd/.env`, recreate the sidecar (`make down && make
+up`, or `down` then `up` via `./scripts/sidecars.py`).
 
-- **Server name:** `anymd` (for example, `mcp_servers.anymd`). Keeping the
-  exact name `anymd` registers toolset `mcp-anymd` and automatically activates
-  the bundled `anymd-sidecar` conditional skill when `tools.tool_search.enabled`
-  is `"off"` (Private Hermes's default profile template; when Tool Search is
-  `"auto"` or `"on"`, Hermes defers MCP tools behind `tool_call` and omits
-  `mcp-anymd` from the skill index). A different server name still serves
-  tools, but does not activate the skill.
-- **URL:** `http://10.203.84.3:8080/mcp` (adjusting `10.203` for
-  `NETWORK_PREFIX`)
-- **Header:** `X-API-Key: <MCP_API_KEY>` (the packaged `anymd` binary requires
-  `X-API-Key`, not `Authorization: Bearer`)
+## MCP tools
+
+- `read`: Converts a file or directory listing under `/data/pdfs`, or a public
+  `http(s)` URL, into Markdown (PDF, DOCX, PPTX, XLSX/XLS/ODS, CSV, EPUB, HTML,
+  Markdown/text, images, audio/video, SRT/VTT) with page, slide, or sheet
+  markers and cursor pagination (`pages`, `node`, `max_tokens`, `cursor`,
+  `ocr`, `images`, `revisions`, and optional `transcript`).
+- `outline`: Returns a document heading tree with stable node IDs, title paths,
+  and page, slide, or chapter ranges (`format` `json` or `tree`) for passing
+  to `read`.
+- `search`: Searches one file, multiple files, directories (recursive and
+  `.gitignore`-aware), or URLs with `mode` (`auto`, `literal`, or `ranked`
+  BM25) and optional `glob` filtering, returning file, page, slide, or sheet
+  locator, and matched snippets.
+- `inspect`: Document evidence operations for PDFs (`inspect`, `render_page`,
+  `extract_regions`, `ocr_pages`, `analyze_regions`, `structure`, and
+  `compare`). `cite_check`, `video_timeline`, and `render_frame` require an
+  `anymd Pro` license (not configured by default).
 
 ## Limitations and bundled agent skill
 
@@ -95,20 +119,22 @@ In `hermes-config` or the WebApp MCP settings, add an HTTP MCP server named
   [Inspect and reset bundled skills](../../docs/updates-and-plugins.md#inspect-and-reset-bundled-skills));
   profiles created with `--no-skills` sync essential skills only.
 
-## Storage, updating, and stopping
+## Manual management, updating, and backups
 
-- `anymd-cache` is a named volume (`/home/anymd`, UID `10001`) preserved across
-  `down` and `up` and included automatically in `make backup` and `make restore`.
-- `compose.yaml` tracks `:latest`. To update:
+If you prefer not to list `anymd` in `ENABLED_SIDECARS`, manage it individually
+after `make up`:
+
+```sh
+./scripts/sidecars.py anymd up
+./scripts/sidecars.py anymd down
+```
+
+`compose.yaml` tracks `:latest`. To update the upstream image:
 
 ```sh
 docker pull ghcr.io/sylphxai/anymd:latest   # or podman pull
 ./scripts/sidecars.py anymd down && ./scripts/sidecars.py anymd up
 ```
 
-`make down` stops and removes this container automatically. To stop only
-`anymd`:
-
-```sh
-./scripts/sidecars.py anymd down
-```
+`anymd-cache` is a named volume (`/home/anymd`, UID `10001`) preserved across
+`down` and `up` and included automatically in `make backup` and `make restore`.

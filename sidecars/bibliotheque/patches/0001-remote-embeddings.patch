@@ -1,22 +1,22 @@
-From 518699e036915f43075fec8c705cc5456e9c47f6 Mon Sep 17 00:00:00 2001
+From 6be0cacce23315ceeff813d458165af1011a0070 Mon Sep 17 00:00:00 2001
 From: Private Hermes <dev@private-hermes.local>
 Date: Sat, 19 Dec 2026 17:47:39 +0000
-Subject: [PATCH] feat(engine): add optional OpenAI-compatible remote text
+Subject: [PATCH 1/5] feat(engine): add optional OpenAI-compatible remote text
  embeddings
 
 ---
- core/engine.py               | 203 +++++++++++-
- core/ingest.py               | 174 +++++++++--
+ core/engine.py               | 209 +++++++-
+ core/ingest.py               | 236 ++++++++-
  core/search.py               |  20 +-
- core/store.py                |  40 ++-
+ core/store.py                |  40 +-
  core/tools.py                |  11 +-
- scripts/reindex.py           | 287 ++++++++++++++++--
- tests/test_remote_reindex.py | 587 +++++++++++++++++++++++++++++++++++
- 7 files changed, 1253 insertions(+), 69 deletions(-)
+ scripts/reindex.py           | 490 ++++++++++++++++++-
+ tests/test_remote_reindex.py | 898 +++++++++++++++++++++++++++++++++++
+ 7 files changed, 1831 insertions(+), 73 deletions(-)
  create mode 100644 tests/test_remote_reindex.py
 
 diff --git a/core/engine.py b/core/engine.py
-index a8fe0b4..fccba7e 100644
+index a8fe0b4..2e076b3 100644
 --- a/core/engine.py
 +++ b/core/engine.py
 @@ -9,9 +9,15 @@ enable_mem_pattern=False (12 GB + 27 GB swap observed without it).
@@ -46,7 +46,7 @@ index a8fe0b4..fccba7e 100644
  
  QUERY_PREFIX = "task: search result | query: "
  DOC_PREFIX = "title: none | text: "
-@@ -35,6 +37,144 @@ MODEL_FILES = {
+@@ -35,6 +37,150 @@ MODEL_FILES = {
  }
  
  
@@ -57,11 +57,15 @@ index a8fe0b4..fccba7e 100644
 +def _remote_config() -> tuple[str, str, str, str, str, int, float]:
 +    base = os.environ.get("BIBLIOTHEQUE_EMBEDDING_BASE_URL", "").strip().rstrip("/")
 +    if not base:
-+        raise RuntimeError("BIBLIOTHEQUE_EMBEDDING_BASE_URL is not set")
++        raise EmbeddingProviderError("BIBLIOTHEQUE_EMBEDDING_BASE_URL is not set")
 +    url = base if base.endswith("/embeddings") else f"{base}/embeddings"
++    if _url_origin(url) is None:
++        raise EmbeddingProviderError("BIBLIOTHEQUE_EMBEDDING_BASE_URL must be a valid http(s) URL")
 +    model = os.environ.get("BIBLIOTHEQUE_EMBEDDING_MODEL", "").strip()
 +    if not model:
-+        raise RuntimeError("BIBLIOTHEQUE_EMBEDDING_MODEL is required when BIBLIOTHEQUE_EMBEDDING_BASE_URL is set")
++        raise EmbeddingProviderError(
++            "BIBLIOTHEQUE_EMBEDDING_MODEL is required when BIBLIOTHEQUE_EMBEDDING_BASE_URL is set"
++        )
 +    api_key = os.environ.get("BIBLIOTHEQUE_EMBEDDING_API_KEY", "").strip()
 +    if any(ch in api_key for ch in ("\r", "\n", "\x00")):
 +        raise EmbeddingProviderError("BIBLIOTHEQUE_EMBEDDING_API_KEY contains invalid control characters")
@@ -70,9 +74,11 @@ index a8fe0b4..fccba7e 100644
 +    import math
 +    raw_batch = os.environ.get("BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE", "32").strip() or "32"
 +    try:
-+        batch_size = max(1, int(raw_batch))
++        batch_size = int(raw_batch)
 +    except ValueError:
-+        raise ValueError("BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE must be an integer") from None
++        raise ValueError("BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE must be an integer >= 1") from None
++    if batch_size <= 0:
++        raise ValueError("BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE must be an integer >= 1")
 +    raw_timeout = os.environ.get("BIBLIOTHEQUE_EMBEDDING_TIMEOUT", "60").strip() or "60"
 +    try:
 +        timeout = float(raw_timeout)
@@ -191,7 +197,7 @@ index a8fe0b4..fccba7e 100644
  _REAL = os.path.expanduser("~/.cache/bibliotheque/onnx-real")
  
  
-@@ -205,7 +345,8 @@ def snap_dir() -> str:
+@@ -205,7 +351,8 @@ def snap_dir() -> str:
      return _materialize(src) if _external_escapes(src) else src
  
  
@@ -201,7 +207,7 @@ index a8fe0b4..fccba7e 100644
      so = ort.SessionOptions()
      so.enable_mem_pattern = False  # memory law
      so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-@@ -219,21 +360,22 @@ def _processor():
+@@ -219,21 +366,22 @@ def _processor():
      # from_pretrained(repo_id, local_files_only=True) fails on a cold bootstrap
      # ("Can't load feature extractor ... preprocessor_config.json") with every file
      # sitting on disk. The snapshot dir is the same one snap_dir() uses (~480MB).
@@ -227,7 +233,7 @@ index a8fe0b4..fccba7e 100644
      return _sess(os.path.join(snap_dir(), MODEL_FILES["audio"]))
  
  
-@@ -259,6 +401,13 @@ def _finish(feeds: dict) -> np.ndarray:
+@@ -259,6 +407,13 @@ def _finish(feeds: dict) -> np.ndarray:
  
  
  def embed_query(q: str) -> np.ndarray:
@@ -241,7 +247,7 @@ index a8fe0b4..fccba7e 100644
      q = (QUERY_PREFIX + q.strip()).strip()
      p = _processor()(text=[q], return_tensors="np")
      return _finish(_cap_tokens({"input_ids": p["input_ids"].astype(np.int64),
-@@ -266,7 +415,24 @@ def embed_query(q: str) -> np.ndarray:
+@@ -266,7 +421,24 @@ def embed_query(q: str) -> np.ndarray:
                      "image_features": Z, "video_features": Z, "audio_features": Z}))
  
  
@@ -266,7 +272,7 @@ index a8fe0b4..fccba7e 100644
      raw = (DOC_PREFIX + raw.strip()).strip()
      if raw == DOC_PREFIX.strip():
          raise ValueError("empty text chunk")
-@@ -281,6 +447,8 @@ def embed_plain(raw: str) -> np.ndarray:
+@@ -281,6 +453,8 @@ def embed_plain(raw: str) -> np.ndarray:
      raw = raw.strip()
      if not raw:
          raise ValueError("empty text chunk")
@@ -275,7 +281,7 @@ index a8fe0b4..fccba7e 100644
      p = _processor()(text=[raw], return_tensors="np")
      return _finish(_cap_tokens({"input_ids": p["input_ids"].astype(np.int64),
                      "attention_mask": p["attention_mask"].astype(np.int64),
-@@ -288,6 +456,9 @@ def embed_plain(raw: str) -> np.ndarray:
+@@ -288,6 +462,9 @@ def embed_plain(raw: str) -> np.ndarray:
  
  
  def embed_image(path: str) -> np.ndarray:
@@ -285,7 +291,7 @@ index a8fe0b4..fccba7e 100644
      img = Image.open(path).convert("RGB")
      # ponytail: oversized images blow up the soft-token patch grid → onnxruntime
      # arena abort (observed: 14 TB single-buffer request kills the process).
-@@ -307,6 +478,8 @@ def embed_image(path: str) -> np.ndarray:
+@@ -307,6 +484,8 @@ def embed_image(path: str) -> np.ndarray:
  
  
  def embed_audio(path: str) -> np.ndarray:
@@ -294,7 +300,7 @@ index a8fe0b4..fccba7e 100644
      with wave.open(path, "rb") as w:
          a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
      p = _processor()(audio=[a], sampling_rate=16000, return_tensors="np")
-@@ -321,14 +494,20 @@ def embed_audio(path: str) -> np.ndarray:
+@@ -321,14 +500,20 @@ def embed_audio(path: str) -> np.ndarray:
  
  
  def embedder_stamp() -> str:
@@ -320,7 +326,7 @@ index a8fe0b4..fccba7e 100644
          from .model_pin import REVISION
          trunk = os.path.join(snap_dir(), MODEL_FILES["trunk"])
 diff --git a/core/ingest.py b/core/ingest.py
-index 2fbc90b..fc31620 100644
+index 2fbc90b..a911939 100644
 --- a/core/ingest.py
 +++ b/core/ingest.py
 @@ -12,6 +12,7 @@ import io
@@ -373,7 +379,7 @@ index 2fbc90b..fc31620 100644
      except Exception:
          return None
  
-@@ -670,6 +688,28 @@ def cache_dir() -> str:
+@@ -670,17 +688,44 @@ def cache_dir() -> str:
      return d
  
  
@@ -399,17 +405,37 @@ index 2fbc90b..fc31620 100644
 +        return False
 +
 +
++def _fingerprint_from_stat(st: os.stat_result) -> str:
++    """mtime+size signature for incremental skip (no content reads)."""
++    return f"{int(st.st_mtime_ns)}:{st.st_size}"
++
++
  def _fingerprint(path: str) -> str:
      """mtime+size signature for incremental skip (no content reads)."""
      try:
-@@ -689,14 +729,17 @@ def index_file(c, path: str, incremental: bool = True,
+-        st = os.stat(path)
+-        return f"{int(st.st_mtime_ns)}:{st.st_size}"
++        return _fingerprint_from_stat(os.stat(path))
+     except OSError:
+         return ""
+ 
+ 
+ def index_file(c, path: str, incremental: bool = True,
+-               ext: str | None = None) -> tuple[int, list[dict]]:
++               ext: str | None = None,
++               fp_before: str | None = None) -> tuple[int, list[dict]]:
+     """Index one file into the corpus. Returns (rows_added, skipped[entries]);
+     rows_added == -1 means unchanged-since-last-ingest (incremental skip).
+     ext override exists for Maildir messages — cur/new children are
+@@ -689,14 +734,18 @@ def index_file(c, path: str, incremental: bool = True,
      kind = "text" if ext else kind_of(path)
      if kind is None:
          return 0, [{"uri": path, "code": "unsupported_ext"}]
 +    if is_remote() and kind in ("image", "audio", "video"):
 +        return 0, [{"uri": path, "code": "unsupported_remote_media"}]
      uri = os.path.abspath(path)
-+    fp_before = _fingerprint(path)
++    if fp_before is None:
++        fp_before = _fingerprint(path)
      if incremental:
 -        fp = _fingerprint(path)
          row = c.execute("SELECT fp FROM fingerprints WHERE uri = ?", (uri,)).fetchone()
@@ -422,7 +448,7 @@ index 2fbc90b..fc31620 100644
      try:
          if e in SUBS_EXT or e in TEXT_EXT or e in EMAIL_MSG_EXT or e in EMAIL_MBOX_EXT:
              size = os.path.getsize(path)
-@@ -707,9 +750,12 @@ def index_file(c, path: str, incremental: bool = True,
+@@ -707,9 +756,12 @@ def index_file(c, path: str, incremental: bool = True,
                  chunks = subs_chunks(f.read())
              if not chunks:
                  return 0, [{"uri": path, "code": "empty"}]
@@ -437,7 +463,7 @@ index 2fbc90b..fc31620 100644
          elif e in TEXT_EXT or e in DOC_ANYDOC_EXT or e in DOC_HTML_EXT or e in DOC_RST_EXT \
                  or e in DOC_PDF_EXT or e in EMAIL_MSG_EXT or e in EMAIL_MBOX_EXT:
              if e in EMAIL_MSG_EXT or e in EMAIL_MBOX_EXT:
-@@ -724,15 +770,24 @@ def index_file(c, path: str, incremental: bool = True,
+@@ -724,15 +776,24 @@ def index_file(c, path: str, incremental: bool = True,
              chunks = text_chunks(raw)
              if not chunks:
                  return 0, [{"uri": path, "code": "empty"}]
@@ -465,7 +491,7 @@ index 2fbc90b..fc31620 100644
                           "thumb": thumb})
          elif kind == "audio":
              try:
-@@ -748,7 +803,17 @@ def index_file(c, path: str, incremental: bool = True,
+@@ -748,7 +809,17 @@ def index_file(c, path: str, incremental: bool = True,
                  pass  # no/undecodable audio stream in the container — frames cover the file
                  # (embedder/model failures are RuntimeError/TimeoutExpired: they propagate
                  # so the whole file fails loudly and re-ingests after the infra heals)
@@ -483,7 +509,7 @@ index 2fbc90b..fc31620 100644
          return 0, [{"uri": path, "code": ex.code, "detail": str(ex)[:200]}]
      except ImportError as ex:
          # Engine deps gone (no torch/torchvision, stale model cache): every file
-@@ -763,11 +828,24 @@ def index_file(c, path: str, incremental: bool = True,
+@@ -763,11 +834,24 @@ def index_file(c, path: str, incremental: bool = True,
      # Label row: filename + parent dir as its own embedded text row, so exact
      # producer-label lookups ("C6", "narration_take3") resolve in BOTH lanes
      # (dogfood structural miss). span_start=-1 avoids collision w/ content spans.
@@ -513,7 +539,7 @@ index 2fbc90b..fc31620 100644
      return len(rows), extra_skips
  
  
-@@ -786,7 +864,7 @@ def reap_missing(c, d: str) -> list[str]:
+@@ -786,7 +870,7 @@ def reap_missing(c, d: str) -> list[str]:
              continue
          if uri != base and not uri.startswith(base + os.sep):
              continue
@@ -522,20 +548,30 @@ index 2fbc90b..fc31620 100644
              gone.append(uri)
      for uri in gone:
          c.execute("DELETE FROM assets WHERE uri = ?", (uri,))
-@@ -797,30 +875,85 @@ def reap_missing(c, d: str) -> list[str]:
+@@ -797,30 +881,132 @@ def reap_missing(c, d: str) -> list[str]:
      return gone
  
  
 -def index_dir(c, d: str, incremental: bool = True) -> dict:
-+def index_dir(c, d: str, incremental: bool = True, kept_uris: set[str] | None = None) -> dict:
++_TRANSIENT_SKIP_CODES = ("read_error", "timeout")
++_SYSTEMIC_SKIP_CODES = ("engine_unavailable", "converter_unavailable")
++_PRESERVED_SKIP_CODES = _TRANSIENT_SKIP_CODES + _SYSTEMIC_SKIP_CODES
++
++
++def index_dir(c, d: str, incremental: bool = True,
++              kept_uris: set[str] | None = None,
++              exclude_root: str | None = None) -> dict:
      """Walk d, index every supported file. Per-file errors collected, never fatal."""
      processed = skipped = added = unchanged = warned = 0
      converter_unavailable = 0
 +    fatal_skips = 0
++    systemic_skips = 0
      skip_entries: list[dict] = []
 -    for dirpath, dirnames, filenames in os.walk(d, followlinks=False):  # explicit: no symlink loops
 +    real_root = os.path.realpath(d)
 +    abs_root = os.path.abspath(d)
++    ex_root = exclude_root if exclude_root is not None else d
++    real_ex_root = os.path.realpath(ex_root)
 +
 +    def _on_walk_error(ex: OSError) -> None:
 +        if isinstance(ex, FileNotFoundError):
@@ -554,52 +590,90 @@ index 2fbc90b..fc31620 100644
 +
 +    for dirpath, dirnames, filenames in os.walk(d, followlinks=False, onerror=_on_walk_error):  # explicit: no symlink loops
          dirnames[:] = sorted(x for x in dirnames if not x.startswith("."))
++        real_dirpath = os.path.realpath(dirpath)
++        try:
++            dir_confined = os.path.commonpath([real_root, real_dirpath]) == real_root
++        except ValueError:
++            dir_confined = False
++        if not dir_confined:
++            dirnames[:] = []
++            skipped += 1
++            skip_entries.append({"uri": dirpath, "code": "symlink_outside_root"})
++            continue
          for fn in sorted(filenames):
              p = os.path.join(dirpath, fn)
-+            if excluded(p, d):
++            if excluded(p, ex_root):
 +                continue
              mchild = maildir_child(dirpath) and not fn.startswith(".")
 -            if kind_of(p) is None and not mchild:
-+            if kind_of(p) is None and not mchild and not os.path.islink(p):
-                 continue
--            if excluded(p, d):
-+            real_p = os.path.realpath(p)
++            supported_name = (kind_of(p) is not None) or mchild
 +            try:
-+                confined = os.path.commonpath([real_root, real_p]) == real_root
-+            except ValueError:
-+                confined = False
-+            if not confined:
-+                skipped += 1
-+                skip_entries.append({"uri": p, "code": "symlink_outside_root"})
-                 continue
--            n, skip = index_file(c, p, incremental=incremental,
-+            if excluded(real_p, real_root):
-+                continue
-+            try:
-+                st = os.stat(real_p)
++                lst = os.lstat(p)
 +            except FileNotFoundError:
++                if not supported_name:
++                    continue
 +                skipped += 1
 +                skip_entries.append({"uri": p, "code": "vanished"})
 +                continue
 +            except OSError:
++                if not supported_name:
++                    continue
 +                skipped += 1
 +                fatal_skips += 1
++                if kept_uris is not None:
++                    kept_uris.add(os.path.abspath(os.path.join(real_dirpath, fn)))
 +                skip_entries.append({"uri": p, "code": "read_error"})
 +                continue
++            is_link = stat.S_ISLNK(lst.st_mode)
++            if not supported_name and not is_link:
++                continue
++            if is_link:
++                real_p = os.path.realpath(p)
++                try:
++                    confined = os.path.commonpath([real_root, real_p]) == real_root
++                except ValueError:
++                    confined = False
++                if not confined:
++                    skipped += 1
++                    skip_entries.append({"uri": p, "code": "symlink_outside_root"})
++                    continue
++                if excluded(real_p, real_ex_root):
++                    continue
++                try:
++                    st = os.stat(real_p)
++                except FileNotFoundError:
++                    skipped += 1
++                    skip_entries.append({"uri": p, "code": "vanished"})
++                    continue
++                except OSError:
++                    skipped += 1
++                    fatal_skips += 1
++                    if kept_uris is not None:
++                        kept_uris.add(os.path.abspath(real_p))
++                    skip_entries.append({"uri": p, "code": "read_error"})
++                    continue
++            else:
++                real_p = os.path.join(real_dirpath, fn)
++                st = lst
 +            if not stat.S_ISREG(st.st_mode):
 +                skipped += 1
 +                skip_entries.append({"uri": p, "code": "non_regular_file"})
-+                continue
+                 continue
+-            if excluded(p, d):
 +            if kind_of(real_p) is None and not mchild:
-+                continue
+                 continue
+-            n, skip = index_file(c, p, incremental=incremental,
+-                                 ext="eml" if mchild else None)
 +            n, skip = index_file(c, real_p, incremental=incremental,
-                                  ext="eml" if mchild else None)
++                                 ext="eml" if mchild else None,
++                                 fp_before=_fingerprint_from_stat(st))
              converter_unavailable += sum(
                  entry.get("code") == "converter_unavailable" for entry in skip)
-+            fatal_skips += sum(
-+                entry.get("code") in ("read_error", "engine_unavailable", "converter_unavailable", "timeout")
-+                for entry in skip
-+            )
++            has_preserved = any(entry.get("code") in _PRESERVED_SKIP_CODES for entry in skip)
++            systemic_skips += sum(entry.get("code") in _SYSTEMIC_SKIP_CODES for entry in skip)
++            fatal_skips += sum(entry.get("code") in _PRESERVED_SKIP_CODES for entry in skip)
++            if has_preserved and kept_uris is not None:
++                kept_uris.add(os.path.abspath(real_p))
              if n == -1:
                  unchanged += 1
 +                if kept_uris is not None:
@@ -613,11 +687,12 @@ index 2fbc90b..fc31620 100644
                      if skip:
                          warned += 1
                  elif skip:
-@@ -837,4 +970,5 @@ def index_dir(c, d: str, incremental: bool = True) -> dict:
+@@ -837,4 +1023,6 @@ def index_dir(c, d: str, incremental: bool = True) -> dict:
              "skips_total": skipped + warned, "warnings": warned,
              "skips_truncated": skipped + warned > 20,
              "converter_unavailable": converter_unavailable,
 +            "fatal_skips": fatal_skips,
++            "systemic_skips": systemic_skips,
              "reaped": len(reaped), "reaped_uris": reaped[:20]}
 \ No newline at end of file
 diff --git a/core/search.py b/core/search.py
@@ -753,10 +828,10 @@ index b359c01..e39ba32 100644
          c.close()
      s["root"] = root
 diff --git a/scripts/reindex.py b/scripts/reindex.py
-index e5b5d5a..e354fd3 100644
+index e5b5d5a..dcc9f18 100644
 --- a/scripts/reindex.py
 +++ b/scripts/reindex.py
-@@ -17,18 +17,36 @@ would be a lie — status stays stale until the remaining roots are re-walked.
+@@ -17,18 +17,102 @@ would be a lie — status stays stale until the remaining roots are re-walked.
  Direct-run: python3 scripts/reindex.py [--root ROOT] PATH [PATH ...]
  """
  import argparse
@@ -778,7 +853,13 @@ index e5b5d5a..e354fd3 100644
  from core import ingest as ing  # noqa: E402
  from core import store  # noqa: E402
 -from core.engine import embedder_stamp  # noqa: E402
-+from core.engine import EmbeddingDimensionMismatchError, EmbeddingProviderError, embedder_stamp  # noqa: E402
++from core.engine import (  # noqa: E402
++    EmbeddingDimensionMismatchError,
++    EmbeddingProviderError,
++    _remote_config,
++    embedder_stamp,
++    is_remote,
++)
  from core.tools import DEFAULT_ROOT  # noqa: E402
  
  
@@ -791,23 +872,98 @@ index e5b5d5a..e354fd3 100644
 +    os.replace(tmp, path)
 +
 +
++def _parse_bool_env(name: str, default: bool = False) -> bool:
++    raw = os.environ.get(name)
++    if raw is None or not raw.strip():
++        return default
++    val = raw.strip().lower()
++    if val in ("1", "true", "yes", "on"):
++        return True
++    if val in ("0", "false", "no", "off"):
++        return False
++    raise ValueError(f"{name} must be true or false.")
++
++
++def _validate_extractor_env() -> None:
++    extractor = os.environ.get("BIBLIOTHEQUE_PDF_EXTRACTOR", "pypdf").strip().lower()
++    if extractor not in ("", "pypdf", "anymd"):
++        raise ValueError("BIBLIOTHEQUE_PDF_EXTRACTOR must be 'pypdf' or 'anymd'.")
++    if extractor == "anymd":
++        for fn_name in ("_anymd_ocr_mode", "_pdf_timeout"):
++            fn = getattr(ing, fn_name, None)
++            if callable(fn):
++                fn()
++
++
++def _validate_subtree_no_symlinks(root_real: str, subtree_raw: str) -> str:
++    """Validate subtree is an existing non-symlink directory under root_real
++    with no symlink or dot-prefixed intermediate segments."""
++    norm = os.path.abspath(os.path.expanduser(subtree_raw))
++    try:
++        rel = os.path.relpath(norm, root_real)
++    except ValueError:
++        raise ValueError("subtree must be inside the source root.") from None
++    if rel == ".":
++        return root_real
++    if rel.startswith("..") or os.path.isabs(rel):
++        raise ValueError("subtree must be inside the source root.")
++    parts = rel.split(os.sep)
++    cur = root_real
++    for seg in parts:
++        if not seg or seg in (".", "..") or seg.startswith("."):
++            raise ValueError("subtree path contains a disallowed segment.")
++        cur = os.path.join(cur, seg)
++        try:
++            st = os.lstat(cur)
++        except OSError:
++            raise ValueError("subtree path is not accessible.") from None
++        import stat
++        if not stat.S_ISDIR(st.st_mode):
++            raise ValueError("subtree path must be a non-symlink directory.")
++    real_sub = os.path.realpath(cur)
++    try:
++        confined = os.path.commonpath([root_real, real_sub]) == root_real
++    except ValueError:
++        confined = False
++    if not confined or real_sub != cur:
++        raise ValueError("subtree path must resolve inside the source root without symlinks.")
++    if ing.excluded(real_sub, root_real) or ing.excluded(os.path.join(real_sub, "_"), root_real):
++        raise ValueError("subtree path is excluded by corpus rules.")
++    return real_sub
++
++
  def main() -> int:
      ap = argparse.ArgumentParser(description="Re-embed the given source roots "
                                               "with the currently-loaded embedder.")
-@@ -36,41 +54,260 @@ def main() -> int:
+@@ -36,41 +120,397 @@ def main() -> int:
                                               "store does not remember them)")
      ap.add_argument("--root", default=None, help="corpus root (default: config/env)"
                      )
++    ap.add_argument("--subtree", default=None,
++                    help="incremental walk of a single non-symlink subdirectory inside the sole source root")
 +    ap.add_argument("--replace", action="store_true",
 +                    help="allow replacing existing URIs outside the supplied source roots")
 +    ap.add_argument("--full", action="store_true",
 +                    help="force a full rebuild instead of reusing unchanged fingerprints when the embedder stamp matches")
++    ap.add_argument("--skip-failed-files", action="store_true",
++                    help="publish updates even when per-file read_error or timeout skips occur "
++                         "(preserves previously indexed rows on incremental runs; omits skipped "
++                         "files on --full, --replace, or stamp-change rebuilds)")
 +    ap.add_argument("--summary-only", action="store_true",
 +                    help="print aggregate counts only without per-file skip or removal paths")
      a = ap.parse_args()
 +    def _on_term(_signum, _frame):
 +        raise SystemExit(143)
 +    signal.signal(signal.SIGTERM, _on_term)
++    try:
++        env_skip_failed = _parse_bool_env("BIBLIOTHEQUE_SKIP_FAILED_FILES", False)
++        skip_failed_files = bool(a.skip_failed_files) or env_skip_failed
++        _validate_extractor_env()
++        if is_remote():
++            _remote_config()
++    except (ValueError, ing.ConverterError, EmbeddingProviderError) as ex:
++        print(f"reindex failed: {ex}; live store left unchanged.", file=sys.stderr)
++        return 1
      root = a.root or DEFAULT_ROOT
      roots = [os.path.expanduser(p) for p in a.paths]
 -    bad = [p for p in roots if not os.path.exists(p)]
@@ -815,13 +971,21 @@ index e5b5d5a..e354fd3 100644
      if bad:
 -        print("no such path:", ", ".join(bad), file=sys.stderr)
 +        print("expected non-symlink directory path(s):", ", ".join(bad), file=sys.stderr)
++        return 1
++    real_roots = [os.path.realpath(p) for p in roots]
++    if a.subtree is not None and (len(real_roots) != 1 or a.full or a.replace):
++        print(
++            "reindex refused: --subtree requires exactly one root and cannot be combined with --full or --replace.",
++            file=sys.stderr,
++        )
          return 1
 -    c = store.connect(root)
-+    real_roots = [os.path.realpath(p) for p in roots]
 +    corpus_dir = os.path.join(root, ".corpus")
 +    os.makedirs(corpus_dir, exist_ok=True)
 +    lock_fd = open(os.path.join(corpus_dir, ".reindex.lock"), "a+")
-+    stage_root = os.path.join(corpus_dir, ".reindex-stage")
++    subtree_real = None
++    is_subtree = False
++    stage_root = None
 +    stage_c = None
 +    cleanup_stage = False
      try:
@@ -831,6 +995,17 @@ index e5b5d5a..e354fd3 100644
 -        c.commit()
 +        if fcntl is not None:
 +            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
++        if a.subtree is not None:
++            try:
++                cand_sub = _validate_subtree_no_symlinks(real_roots[0], a.subtree)
++            except ValueError as ex:
++                print(f"reindex refused: {ex}", file=sys.stderr)
++                return 1
++            if cand_sub != real_roots[0]:
++                subtree_real = cand_sub
++        is_subtree = subtree_real is not None
++        stage_root = os.path.join(corpus_dir, ".reindex-subtree-stage" if is_subtree else ".reindex-stage")
++        cleanup_stage = is_subtree
 +        # Reclaim legacy random staging directories from older versions.
 +        for entry in os.listdir(corpus_dir):
 +            if entry.startswith(".reindex-stage-"):
@@ -852,6 +1027,12 @@ index e5b5d5a..e354fd3 100644
 +            live_db_exists = True
 +        except FileNotFoundError:
 +            live_db_exists = False
++        if is_subtree and not live_db_exists:
++            print(
++                "reindex refused: --subtree requires an existing live index; run a full reindex first.",
++                file=sys.stderr,
++            )
++            return 1
 +        if live_db_exists:
 +            existing_c = store.connect(root)
 +            try:
@@ -874,11 +1055,23 @@ index e5b5d5a..e354fd3 100644
 +                            file=sys.stderr,
 +                        )
 +                        return 1
++                if is_subtree and existing_stamp != stamp:
++                    print(
++                        "reindex refused: --subtree requires a matching embedder stamp; "
++                        "run a full reindex first.",
++                        file=sys.stderr,
++                    )
++                    return 1
 +            finally:
 +                existing_c.close()
 +
-+        # Resume a matching prior staging store unless --full was requested.
-+        if (not a.full) and os.path.exists(stage_meta_path) and os.path.exists(store.db_path(stage_root)):
++        # Resume a matching prior full-root staging store unless --full or --subtree was requested.
++        if (
++            (not is_subtree)
++            and (not a.full)
++            and os.path.exists(stage_meta_path)
++            and os.path.exists(store.db_path(stage_root))
++        ):
 +            stage_meta = None
 +            try:
 +                with open(stage_meta_path, encoding="utf-8") as fh:
@@ -927,7 +1120,10 @@ index e5b5d5a..e354fd3 100644
 +                    f"embedder stamp changed ({existing_stamp!r} -> {stamp!r}); performing full rebuild",
 +                    file=sys.stderr,
 +                )
-+            _write_stage_meta(stage_meta_path, expected_stage_meta)
++            if not is_subtree:
++                _write_stage_meta(stage_meta_path, expected_stage_meta)
++        walk_roots = [subtree_real] if is_subtree else real_roots
++        ex_root = real_roots[0] if is_subtree else None
          total_added = 0
 -        for p in roots:
 -            res = ing.index_dir(c, p)
@@ -935,10 +1131,17 @@ index e5b5d5a..e354fd3 100644
 +        total_unchanged = 0
 +        total_skipped = 0
 +        total_fatal_skips = 0
++        total_systemic_skips = 0
 +        total_reaped = 0
 +        kept_uris: set[str] = set()
-+        for p in real_roots:
-+            res = ing.index_dir(stage_c, p, incremental=incremental_mode, kept_uris=kept_uris)
++        for p in walk_roots:
++            res = ing.index_dir(
++                stage_c,
++                p,
++                incremental=incremental_mode,
++                kept_uris=kept_uris,
++                exclude_root=ex_root,
++            )
              total_added += res["added"]
 -            print(f"[{p}]", res)
 -        # The one-fact check per URI: fingerprints were wiped at the start, so a
@@ -955,10 +1158,11 @@ index e5b5d5a..e354fd3 100644
 +            total_unchanged += res.get("unchanged", 0)
 +            total_skipped += res["skipped"]
 +            total_fatal_skips += res.get("fatal_skips", 0)
++            total_systemic_skips += res.get("systemic_skips", 0)
 +            total_reaped += res.get("reaped", 0)
 +            if a.summary_only:
 +                print(
-+                    f"[{p}] processed={res['processed']} added={res['added']} "
++                    f"[corpus] processed={res['processed']} added={res['added']} "
 +                    f"unchanged={res.get('unchanged', 0)} skipped={res['skipped']} "
 +                    f"fatal_skips={res.get('fatal_skips', 0)} reaped={res.get('reaped', 0)}"
 +                )
@@ -966,14 +1170,14 @@ index e5b5d5a..e354fd3 100644
 +                print(f"[{p}]", res)
 +        if incremental_mode:
 +            # Reconcile staged URIs under walked roots against files confirmed
-+            # unchanged or freshly indexed (catches truncated, corrupt, excluded,
-+            # or symlinked-parent files that still exist on disk).
++            # unchanged, freshly indexed, or transiently skipped (catches truncated,
++            # corrupt, excluded, or symlinked-parent files that still exist on disk).
 +            stale = [
 +                row[0]
 +                for row in stage_c.execute("SELECT DISTINCT uri FROM assets").fetchall()
 +                if isinstance(row[0], str)
 +                and os.path.isabs(row[0])
-+                and any(row[0] == r or row[0].startswith(r + os.sep) for r in real_roots)
++                and any(row[0] == r or row[0].startswith(r + os.sep) for r in walk_roots)
 +                and row[0] not in kept_uris
 +            ]
 +            for uri in stale:
@@ -983,14 +1187,79 @@ index e5b5d5a..e354fd3 100644
 +            if stale:
 +                stage_c.commit()
 +                total_reaped += len(stale)
-+        if total_fatal_skips > 0:
++        if total_systemic_skips > 0:
++            print(
++                f"reindex failed: {total_systemic_skips} systemic extractor error(s); "
++                "live store left unchanged.",
++                file=sys.stderr,
++            )
++            return 1
++        if total_fatal_skips > 0 and not skip_failed_files:
 +            print(
 +                f"reindex failed: {total_fatal_skips} file(s) failed to read or extract; "
 +                "live store left unchanged.",
 +                file=sys.stderr,
 +            )
 +            return 1
-+        if total_processed == 0 and total_unchanged == 0 and total_skipped > 0:
++        if (
++            resumed_stage
++            and live_db_exists
++            and existing_stamp == stamp
++            and total_fatal_skips > 0
++            and kept_uris
++        ):
++            staged_uris = {
++                row[0]
++                for row in stage_c.execute("SELECT DISTINCT uri FROM assets").fetchall()
++            }
++            missing_kept = sorted(kept_uris - staged_uris)
++            if missing_kept:
++                live_ro = store.connect(root)
++                try:
++                    live_dim = store.get_meta(live_ro, "vec_dim")
++                    stage_dim = store.get_meta(stage_c, "vec_dim")
++                    if live_dim is None or stage_dim is None or live_dim == stage_dim:
++                        restored = 0
++                        for uri in missing_kept:
++                            a_rows = live_ro.execute(
++                                "SELECT uri, kind, span_start, span_end, snippet, thumb, vec "
++                                "FROM assets WHERE uri = ?",
++                                (uri,),
++                            ).fetchall()
++                            if not a_rows:
++                                continue
++                            f_rows = live_ro.execute(
++                                "SELECT uri, span_start, kind, text FROM kw_fts WHERE uri = ?",
++                                (uri,),
++                            ).fetchall()
++                            fp_row = live_ro.execute(
++                                "SELECT uri, fp FROM fingerprints WHERE uri = ?",
++                                (uri,),
++                            ).fetchone()
++                            stage_c.executemany(
++                                "INSERT OR REPLACE INTO assets(uri, kind, span_start, span_end, snippet, thumb, vec) "
++                                "VALUES(?,?,?,?,?,?,?)",
++                                a_rows,
++                            )
++                            stage_c.execute("DELETE FROM kw_fts WHERE uri = ?", (uri,))
++                            if f_rows:
++                                stage_c.executemany(
++                                    "INSERT INTO kw_fts(uri, span_start, kind, text) VALUES(?,?,?,?)",
++                                    f_rows,
++                                )
++                            if fp_row is not None:
++                                stage_c.execute(
++                                    "INSERT OR REPLACE INTO fingerprints(uri, fp) VALUES(?,?)",
++                                    fp_row,
++                                )
++                            else:
++                                stage_c.execute("DELETE FROM fingerprints WHERE uri = ?", (uri,))
++                            restored += 1
++                        if restored:
++                            stage_c.commit()
++                finally:
++                    live_ro.close()
++        if total_processed == 0 and total_unchanged == 0 and total_skipped > 0 and total_reaped == 0:
 +            print(
 +                f"reindex failed: 0 files indexed and {total_skipped} skipped; "
 +                "live store left unchanged.",
@@ -1018,7 +1287,7 @@ index e5b5d5a..e354fd3 100644
 +                file=sys.stderr,
 +            )
 +            return 1
-+        for p in real_roots:
++        for p in real_roots + ([subtree_real] if is_subtree else []):
 +            if not os.path.isdir(p) or os.path.realpath(p) != p:
 +                print(
 +                    "reindex failed: source root became unavailable during indexing; "
@@ -1027,6 +1296,12 @@ index e5b5d5a..e354fd3 100644
 +                )
 +                return 1
 +        expected_dim = str(widths[0] // 4) if widths else None
++        partial_label = "preserved if previously indexed" if incremental_mode else "omitted"
++        partial_note = (
++            f" ({total_fatal_skips} file skip(s) {partial_label})"
++            if total_fatal_skips > 0
++            else ""
++        )
 +        if (
 +            incremental_mode
 +            and not resumed_stage
@@ -1035,7 +1310,10 @@ index e5b5d5a..e354fd3 100644
 +            and store.get_meta(stage_c, "vec_dim") == expected_dim
 +        ):
 +            cleanup_stage = True
-+            print(f"reindex complete: no changes ({total_unchanged} unchanged); embedder stamp -> {stamp}")
++            print(
++                f"reindex complete: no changes ({total_unchanged} unchanged){partial_note}; "
++                f"embedder stamp -> {stamp}"
++            )
              return 0
 -        stamp = embedder_stamp()
 -        store.set_meta(c, "embedder", stamp)
@@ -1056,7 +1334,7 @@ index e5b5d5a..e354fd3 100644
 +        cleanup_stage = True
 +        print(
 +            f"reindex complete: {total_added} rows added, {total_unchanged} unchanged, "
-+            f"{total_reaped} removed; embedder stamp -> {stamp}"
++            f"{total_reaped} removed{partial_note}; embedder stamp -> {stamp}"
 +        )
          return 0
 +    except EmbeddingDimensionMismatchError as ex:
@@ -1081,10 +1359,10 @@ index e5b5d5a..e354fd3 100644
  if __name__ == "__main__":
 diff --git a/tests/test_remote_reindex.py b/tests/test_remote_reindex.py
 new file mode 100644
-index 0000000..3ea5a33
+index 0000000..2f87bed
 --- /dev/null
 +++ b/tests/test_remote_reindex.py
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,898 @@
 +#!/usr/bin/env python3
 +"""Unit tests for remote text embeddings, resumable staged reindex, and ENOENT handling."""
 +from __future__ import annotations
@@ -1670,8 +1948,316 @@ index 0000000..3ea5a33
 +                    engine.embed_docs(inputs)
 +
 +
++class PartialSubtreeAndWalkTests(unittest.TestCase):
++    def setUp(self) -> None:
++        self._td = tempfile.TemporaryDirectory(prefix="bib-partial-")
++        self.tmp = Path(self._td.name)
++        self.docs = self.tmp / "docs"
++        self.main_dir = self.docs / "main"
++        self.curated = self.docs / "curated"
++        self.main_dir.mkdir(parents=True)
++        self.curated.mkdir(parents=True)
++        (self.main_dir / "keep.txt").write_text(
++            "main library file long enough to exceed min_content_chars threshold"
++        )
++        (self.curated / "note.txt").write_text(
++            "curated library file long enough to exceed min_content_chars threshold"
++        )
++        self._env_patch = mock.patch.dict(
++            os.environ,
++            {
++                "BIBLIOTHEQUE_EMBEDDING_BASE_URL": "http://127.0.0.1:9",
++                "BIBLIOTHEQUE_EMBEDDING_MODEL": "test-model",
++            },
++        )
++        self._env_patch.start()
++
++    def tearDown(self) -> None:
++        self._env_patch.stop()
++        self._td.cleanup()
++
++    def _run(self, root: Path, *extra_args: str, doc_text_fn=None) -> int:
++        fake_embed = lambda texts: [_unit_vec(4) for _ in texts]
++        ctx = (
++            mock.patch.object(ingest, "doc_text", side_effect=doc_text_fn)
++            if doc_text_fn is not None
++            else mock.patch.object(ingest, "doc_text", return_value="extracted pdf text long enough to exceed min_content_chars threshold")
++        )
++        with ctx, \
++             mock.patch.object(ingest, "embed_docs", side_effect=fake_embed), \
++             mock.patch.object(ingest, "embed_doc", return_value=_unit_vec(4)), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(root), *extra_args]):
++            return reindex.main()
++
++    def test_skip_failed_files_publishes_on_timeout_preserves_existing_and_blocks_systemic(self) -> None:
++        import io
++        from contextlib import redirect_stdout
++
++        root = self.tmp / "store"
++        slow_pdf = self.main_dir / "slow.pdf"
++        slow_pdf.write_bytes(b"%PDF-1.4\ninitial\n")
++        self.assertEqual(self._run(root, str(self.docs)), 0)
++
++        # Modify slow.pdf so it re-extracts and times out; add curated/new.txt.
++        slow_pdf.write_bytes(b"%PDF-1.4\nmodified\n")
++        os.utime(slow_pdf, None)
++        (self.curated / "new.txt").write_text(
++            "newly added curated document long enough for min_content_chars threshold"
++        )
++
++        def timeout_slow(path: str) -> str:
++            if os.path.basename(path) == "slow.pdf":
++                raise ingest.ConverterError("timeout", "pdf extraction exceeded 120s")
++            return "extracted pdf text long enough to exceed min_content_chars threshold"
++
++        # Default strict mode aborts and preserves live store without deleting slow.pdf.
++        self.assertEqual(self._run(root, str(self.docs), doc_text_fn=timeout_slow), 1)
++        # Skip failed files via env publishes new.txt while keeping previously indexed slow.pdf.
++        out = io.StringIO()
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_SKIP_FAILED_FILES": "true"}), redirect_stdout(out):
++            rc = self._run(root, str(self.docs), doc_text_fn=timeout_slow)
++        self.assertEqual(rc, 0)
++        self.assertIn("1 file skip(s) preserved", out.getvalue())
++
++        c = store.connect(str(root))
++        try:
++            uris = sorted(os.path.basename(r[0]) for r in c.execute("SELECT DISTINCT uri FROM assets").fetchall())
++        finally:
++            c.close()
++        self.assertEqual(uris, ["keep.txt", "new.txt", "note.txt", "slow.pdf"])
++
++        # Re-run with no new files and same timeout -> no changes line still notes skipped file.
++        out2 = io.StringIO()
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_SKIP_FAILED_FILES": "true"}), redirect_stdout(out2):
++            rc2 = self._run(root, str(self.docs), doc_text_fn=timeout_slow)
++        self.assertEqual(rc2, 0)
++        self.assertIn("reindex complete: no changes", out2.getvalue())
++        self.assertIn("1 file skip(s) preserved", out2.getvalue())
++
++        # Non-incremental --full --skip-failed-files omits skipped files instead of preserving prior rows.
++        out3 = io.StringIO()
++        with redirect_stdout(out3):
++            rc3 = self._run(root, "--full", "--skip-failed-files", str(self.docs), doc_text_fn=timeout_slow)
++        self.assertEqual(rc3, 0)
++        self.assertIn("1 file skip(s) omitted", out3.getvalue())
++        c_full = store.connect(str(root))
++        try:
++            uris_full = sorted(
++                os.path.basename(r[0]) for r in c_full.execute("SELECT DISTINCT uri FROM assets").fetchall()
++            )
++        finally:
++            c_full.close()
++        self.assertEqual(uris_full, ["keep.txt", "new.txt", "note.txt"])
++
++        # Systemic converter_unavailable still aborts even with --skip-failed-files.
++        def broken_conv(path: str) -> str:
++            if os.path.basename(path) == "slow.pdf":
++                raise ingest.ConverterError("converter_unavailable", "anymd missing")
++            return "ok"
++
++        self.assertEqual(self._run(root, "--skip-failed-files", str(self.docs), doc_text_fn=broken_conv), 1)
++
++        # Invalid env booleans (including alongside --skip-failed-files) and extractor config fail closed.
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_SKIP_FAILED_FILES": "SecretSkipFailed"}):
++            self.assertEqual(self._run(root, "--skip-failed-files", str(self.docs)), 1)
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_PDF_EXTRACTOR": "SecretExtractor"}):
++            self.assertEqual(self._run(root, "--skip-failed-files", str(self.docs)), 1)
++
++    def test_subtree_reindex_scopes_walk_reap_symlinks_and_preserves_full_stage(self) -> None:
++        root = self.tmp / "store-sub"
++        # Subtree refused before an initial full index exists.
++        self.assertEqual(self._run(root, "--subtree", str(self.curated), str(self.docs)), 1)
++        self.assertEqual(self._run(root, str(self.docs)), 0)
++
++        # Place a fake interrupted full-root stage that must survive a subtree reindex.
++        full_stage = root / ".corpus" / ".reindex-stage"
++        full_stage.mkdir(parents=True)
++        (full_stage / "keep-marker").write_text("interrupted-full")
++
++        # Add curated file and delete main/keep.txt (only curated should be walked/reaped).
++        (self.curated / "added.txt").write_text(
++            "added curated document long enough to exceed min_content_chars threshold"
++        )
++        (self.main_dir / "keep.txt").unlink()
++        self.assertEqual(self._run(root, "--subtree", str(self.curated), str(self.docs)), 0)
++        self.assertTrue((full_stage / "keep-marker").is_file())
++        self.assertFalse((root / ".corpus" / ".reindex-subtree-stage").exists())
++
++        c = store.connect(str(root))
++        try:
++            uris = sorted(os.path.basename(r[0]) for r in c.execute("SELECT DISTINCT uri FROM assets").fetchall())
++        finally:
++            c.close()
++        self.assertEqual(uris, ["added.txt", "keep.txt", "note.txt"])
++
++        # Reject intermediate symlink, dot-dir, and excluded cache subtree.
++        sym = self.docs / "link_to_curated"
++        sym.symlink_to(self.curated, target_is_directory=True)
++        self.assertEqual(self._run(root, "--subtree", str(sym), str(self.docs)), 1)
++        dot_dir = self.docs / ".trash"
++        dot_dir.mkdir()
++        self.assertEqual(self._run(root, "--subtree", str(dot_dir), str(self.docs)), 1)
++        cache_dir = self.docs / "cache"
++        cache_dir.mkdir()
++        self.assertEqual(self._run(root, "--subtree", str(cache_dir), str(self.docs)), 1)
++
++        # Failed subtree run still cleans up .reindex-subtree-stage so stale snapshots cannot roll back live_c.
++        bad_pdf = self.curated / "bad.pdf"
++        bad_pdf.write_bytes(b"%PDF-1.4\nbad\n")
++        def fail_bad(_p: str) -> str:
++            raise ingest.ConverterError("timeout", "exceeded 120s")
++        self.assertEqual(self._run(root, "--subtree", str(self.curated), str(self.docs), doc_text_fn=fail_bad), 1)
++        self.assertFalse((root / ".corpus" / ".reindex-subtree-stage").exists())
++
++    def test_resumed_stage_restores_newer_subtree_doc_on_timeout(self) -> None:
++        root = self.tmp / "store-resume-restore"
++        slow_main = self.main_dir / "slow.pdf"
++        slow_main.write_bytes(b"%PDF-1.4\nmain\n")
++
++        # 1) Full-root incremental scan succeeds initially so subtree can run later.
++        self.assertEqual(self._run(root, str(self.docs)), 0)
++
++        # 2) Start a full-root incremental scan that embeds note.txt / keep.txt, then fails on slow.pdf.
++        slow_main.write_bytes(b"%PDF-1.4\nmain-v2\n")
++        os.utime(slow_main, None)
++        def fail_main_pdf(path: str) -> str:
++            if os.path.basename(path) == "slow.pdf":
++                raise ingest.ConverterError("timeout", "exceeded 120s")
++            return "extracted pdf text long enough to exceed min_content_chars threshold"
++        self.assertEqual(self._run(root, str(self.docs), doc_text_fn=fail_main_pdf), 1)
++        self.assertTrue((root / ".corpus" / ".reindex-stage" / "stage-meta.json").is_file())
++
++        # 3) An intervening subtree scan successfully indexes curated/new_curated.pdf.
++        new_curated = self.curated / "new_curated.pdf"
++        new_curated.write_bytes(b"%PDF-1.4\ncurated\n")
++        self.assertEqual(self._run(root, "--subtree", str(self.curated), str(self.docs)), 0)
++
++        # 4) Resuming the old full-root stage with --skip-failed-files times out on new_curated.pdf;
++        #    it must be restored from the compatible live index instead of disappearing.
++        def timeout_new_curated(path: str) -> str:
++            if os.path.basename(path) == "new_curated.pdf":
++                raise ingest.ConverterError("timeout", "exceeded 120s")
++            return "extracted pdf text long enough to exceed min_content_chars threshold"
++        self.assertEqual(
++            self._run(root, "--skip-failed-files", str(self.docs), doc_text_fn=timeout_new_curated),
++            0,
++        )
++        c = store.connect(str(root))
++        try:
++            uris = sorted(os.path.basename(r[0]) for r in c.execute("SELECT DISTINCT uri FROM assets").fetchall())
++            fts_uris = sorted({os.path.basename(r[0]) for r in c.execute("SELECT uri FROM kw_fts").fetchall()})
++            fp_uris = sorted({os.path.basename(r[0]) for r in c.execute("SELECT uri FROM fingerprints").fetchall()})
++        finally:
++            c.close()
++        self.assertIn("new_curated.pdf", uris)
++        self.assertIn("new_curated.pdf", fts_uris)
++        self.assertIn("new_curated.pdf", fp_uris)
++
++    def test_waiting_subtree_sigterm_preserves_active_stage(self) -> None:
++        import fcntl
++        import signal
++        import subprocess
++        import time
++
++        root = self.tmp / "store-waiter"
++        self.assertEqual(self._run(root, str(self.docs)), 0)
++        corpus = root / ".corpus"
++        active_stage = corpus / ".reindex-subtree-stage"
++        active_stage.mkdir(parents=True)
++        marker = active_stage / "active-marker"
++        marker.write_text("in-flight")
++
++        lock_path = corpus / ".reindex.lock"
++        with open(lock_path, "a+") as lock_fh:
++            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
++            try:
++                proc = subprocess.Popen(
++                    [
++                        sys.executable,
++                        os.path.join(SCRIPTS, "reindex.py"),
++                        "--root",
++                        str(root),
++                        "--subtree",
++                        str(self.curated),
++                        str(self.docs),
++                    ],
++                    stdout=subprocess.DEVNULL,
++                    stderr=subprocess.DEVNULL,
++                )
++                time.sleep(0.3)
++                proc.send_signal(signal.SIGTERM)
++                proc.wait(timeout=5)
++            finally:
++                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
++        self.assertTrue(marker.is_file())
++
++    def test_invalid_remote_config_fails_before_skip_failed_files(self) -> None:
++        root = self.tmp / "store-bad-remote"
++        for bad_env in (
++            {"BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE": "not-an-int"},
++            {"BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE": "0"},
++            {"BIBLIOTHEQUE_EMBEDDING_BATCH_SIZE": "-1"},
++            {"BIBLIOTHEQUE_EMBEDDING_MODEL": ""},
++            {"BIBLIOTHEQUE_EMBEDDING_BASE_URL": "file:///etc/passwd"},
++        ):
++            with mock.patch.dict(os.environ, bad_env):
++                self.assertEqual(self._run(root, "--skip-failed-files", str(self.docs)), 1, msg=f"accepted {bad_env!r}")
++        self.assertFalse((root / ".corpus" / "store.db").exists())
++
++    def test_summary_only_emits_fixed_corpus_label(self) -> None:
++        import io
++        from contextlib import redirect_stdout
++
++        root = self.tmp / "store-summary"
++        out = io.StringIO()
++        with redirect_stdout(out):
++            self.assertEqual(self._run(root, "--summary-only", str(self.docs)), 0)
++        text = out.getvalue()
++        self.assertIn("[corpus] processed=", text)
++        self.assertNotIn(str(self.docs), text)
++
++    def test_subtree_truncation_removal_only_succeeds(self) -> None:
++        root = self.tmp / "store-trunc"
++        self.assertEqual(self._run(root, str(self.docs)), 0)
++        # Shorten the only indexed note in curated/ below min_content_chars (50).
++        (self.curated / "note.txt").write_text("tiny")
++        self.assertEqual(self._run(root, "--subtree", str(self.curated), str(self.docs)), 0)
++        c = store.connect(str(root))
++        try:
++            uris = sorted(os.path.basename(r[0]) for r in c.execute("SELECT DISTINCT uri FROM assets").fetchall())
++        finally:
++            c.close()
++        self.assertEqual(uris, ["keep.txt"])
++
++    def test_walk_avoids_duplicate_stat_realpath_and_handles_unsupported_files(self) -> None:
++        root = self.tmp / "store-walk"
++        self.assertEqual(self._run(root, str(self.docs)), 0)
++        (self.docs / "ignored.bin").write_bytes(b"bin")
++        c = store.connect(str(root))
++        try:
++            rp_calls = []
++            orig_rp = os.path.realpath
++            orig_lstat = os.lstat
++
++            def spy_rp(p):
++                rp_calls.append(str(p))
++                return orig_rp(p)
++
++            def deny_bin_lstat(p, *a, **kw):
++                if str(p).endswith("ignored.bin"):
++                    raise PermissionError(errno.EACCES, "denied")
++                return orig_lstat(p, *a, **kw)
++
++            with mock.patch.object(os.path, "realpath", side_effect=spy_rp), \
++                 mock.patch.object(os, "lstat", side_effect=deny_bin_lstat), \
++                 mock.patch.object(ingest, "_fingerprint", side_effect=AssertionError("duplicate stat on unchanged file")):
++                res = ingest.index_dir(c, str(self.docs), incremental=True)
++            self.assertEqual(res["unchanged"], 2)
++            self.assertEqual(res["fatal_skips"], 0)
++            self.assertFalse(any(p.endswith(".txt") for p in rp_calls), rp_calls)
++        finally:
++            c.close()
++
++
 +if __name__ == "__main__":
 +    unittest.main()
--- 
-2.54.0 (Apple Git-157)
-

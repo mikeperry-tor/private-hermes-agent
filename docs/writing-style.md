@@ -1,7 +1,8 @@
 # Documentation maintenance and writing style
 
 These rules govern all maintained documentation, plans, commit messages, PR and
-issue drafts, code comments, user-visible CLI and WebApp messages, and handoff
+issue drafts, code comments, MCP server instructions, tool descriptions,
+bundled `SKILL.md` files, user-visible CLI and WebApp messages, and handoff
 notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
 [the independent review workflow](workflows/review.md).
 
@@ -107,11 +108,13 @@ notes. Use this guide alongside [AGENTS.md](../AGENTS.md) and
   implementation details in commit bodies, code comments, and maintainer docs
   where they clarify the change, without turning prose into pseudocode.
 - State what a feature does rather than piling up defensive negative
-  disclaimers about what it does not do or does not prove. State a shared scope
-  limit or qualification boundary once at the top of a document or section
-  rather than repeating the same boilerplate caveat after every subsection or
-  list item. Only add inline caveats that prevent a concrete misunderstanding
-  or safety mistake.
+  disclaimers, hedges, or provisos about what it might not do or might differ
+  from (including in MCP server instructions, tool descriptions, and bundled
+  `SKILL.md` files). State a shared scope limit or qualification boundary once
+  at the top of a document or section rather than repeating the same boilerplate
+  caveat after every subsection or list item. Only add inline caveats that
+  prevent a concrete misunderstanding or safety mistake, and pair every limit
+  with what the reader should do next.
 - Keep internal process chronology terms (such as review rounds, cleanup
   passes, replay branches, or plan phases) out of all maintained documentation
   (both internal and human-facing), code comments, commit messages, and

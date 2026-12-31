@@ -5,23 +5,39 @@ Hybrid semantic and BM25 document search over SQLite using pinned
 extraction, `path_prefix` filtering, and optional `sqlite-vec` scoring,
 listening on `<prefix>.84.3:8601`.
 
-The serving container runs in read-only MCP mode (`BIBLIOTHEQUE_READ_ONLY=1`),
-exposing `bibliotheque_search`, `bibliotheque_browse`, and
-`bibliotheque_status` (plus an optional zero-argument `bibliotheque_reindex`
-trigger when `BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true`). `bibliotheque_browse`
-lists indexed directories (with recursive file counts) and files up to a
-requested depth (with `limit` and `offset` pagination), returning absolute
-paths under `/data/pdfs` that match `bibliotheque_search` and `anymd` when
-`BIBLIOTHEQUE_DOCS_DIR` and `ANYMD_DOCS_DIR` point to the same host tree (these
-tools also accept paths relative to `/data/pdfs`). Do not install or enable the
-in-gateway `bibliotheque` Hermes plugin at the same time; both expose the same
-tool names, and the plugin would maintain a separate local index inside
-`hermes`.
+The serving container runs in read-only MCP mode (`BIBLIOTHEQUE_READ_ONLY=1`).
+Do not install or enable the in-gateway `bibliotheque` Hermes plugin at the
+same time; both expose the same tool names, and the plugin would maintain a
+separate local index inside `hermes`.
 
-## 1. Allowlist the MCP port and embedding endpoint
+## Quick start (recommended)
 
-1. Add port `8601` to `config/network/mcp-allowlist.json` (adjusting `10.203`
-   for `NETWORK_PREFIX`):
+1. **Create `sidecars/bibliotheque/.env`** (`chmod 600`) and set your document
+   directory, token, and embedding settings (`.env.example` includes presets
+   for a local host embedding server, Teep embeddings on Docker Desktop, and
+   built-in local EmbeddingGemma-2):
+
+   ```sh
+   cp sidecars/bibliotheque/.env.example sidecars/bibliotheque/.env
+   chmod 600 sidecars/bibliotheque/.env
+   ```
+
+   ```env
+   BIBLIOTHEQUE_DOCS_DIR=/path/to/documents
+   BIBLIOTHEQUE_HTTP_TOKEN=<output of openssl rand -hex 32>
+   BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES=60
+   ```
+
+   Setting `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES` to a non-zero value runs an
+   initial incremental index automatically on startup and repeats N minutes
+   after each run finishes, so no manual indexing command is required.
+
+   On Linux hosts with private (`0600`/`0700`) document trees, see
+   [Linux document-directory permissions](../README.md#linux-document-directory-permissions)
+   (`bibliotheque` runs as UID `10006`).
+
+2. **Allowlist port `8601`** in `config/network/mcp-allowlist.json` (adjusting
+   `10.203` for `NETWORK_PREFIX`):
 
    ```json
    [
@@ -29,29 +45,42 @@ tool names, and the plugin would maintain a separate local index inside
    ]
    ```
 
-2. If using a remote embedding server, grant its TCP port in root `.env` so
-   `sidecar-egress-net` can reach it (skip this step when using built-in local
-   EmbeddingGemma-2):
+3. **Grant the embedding endpoint in root `.env`** (skip when using built-in
+   local EmbeddingGemma-2):
+
    - Host embedding server (for example, port `8081`):
      `SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=8081`
    - Teep embeddings on Docker Desktop (default `TEEP_HOST_PORT=8337`):
      `SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS=8337`
    - LAN embedding server: use `SIDECAR_INTEGRATIONS_LAN_ENDPOINTS`.
-3. Recreate the stack (`make down && make up`) so the firewall applies the
-   updated allowlist and grants.
 
-## 2. Configure `sidecars/bibliotheque/.env`
+4. **Enable the sidecar in root `.env` and start the stack:**
 
-```sh
-cp sidecars/bibliotheque/.env.example sidecars/bibliotheque/.env
-chmod 600 sidecars/bibliotheque/.env
-```
+   ```env
+   ENABLED_SIDECARS=bibliotheque
+   ```
 
-Key settings in `sidecars/bibliotheque/.env`:
+   ```sh
+   make down && make up
+   ```
 
-- `BIBLIOTHEQUE_DOCS_DIR`: Absolute host path to the read-only document tree
-  mounted at `/data/pdfs`. It can share the same directory as `anymd`.
-- `BIBLIOTHEQUE_HTTP_TOKEN`: Required bearer token for HTTP MCP access
+   `make up` builds and starts every sidecar in `ENABLED_SIDECARS` and applies
+   the updated allowlist and port grants. `make down` stops and removes managed
+   sidecar containers while preserving persistent data.
+
+5. **Register the MCP endpoint in Hermes** (via `hermes-config` or the WebApp
+   MCP settings):
+
+   - **URL:** `http://10.203.84.3:8601/mcp` (adjusting `10.203` for
+     `NETWORK_PREFIX`)
+   - **Header:** `Authorization: Bearer <BIBLIOTHEQUE_HTTP_TOKEN>`
+
+## Configuration reference (`sidecars/bibliotheque/.env`)
+
+- `BIBLIOTHEQUE_DOCS_DIR` (required): Absolute host path to the read-only
+  document tree mounted at `/data/pdfs`. It can share the same directory as
+  `anymd`.
+- `BIBLIOTHEQUE_HTTP_TOKEN` (required): Bearer token for HTTP MCP access
   (`openssl rand -hex 32`).
 - `BIBLIOTHEQUE_EMBEDDING_BASE_URL`, `BIBLIOTHEQUE_EMBEDDING_MODEL`, and
   `BIBLIOTHEQUE_EMBEDDING_API_KEY`: OpenAI-compatible embedding endpoint
@@ -59,22 +88,19 @@ Key settings in `sidecars/bibliotheque/.env`:
   `.env.example`). Note that the embedding endpoint receives extracted document
   text, filenames, parent directory names, and search queries. To use
   `bibliotheque`'s built-in local EmbeddingGemma-2 (EG2) engine instead, leave
-  `BIBLIOTHEQUE_EMBEDDING_BASE_URL` empty (or commented out) and rebuild the
-  image (`./scripts/sidecars.py bibliotheque build`, or `make up` when enabled).
-  Rebuilding with an empty URL installs upstream's CPU ONNX and PyTorch
-  dependencies and bakes the pinned ~480 MB EG2 Q4 model into the image,
-  enabling multimodal indexing (text, images, audio, and video) without an
-  external embedding server. Local EG2 runs on CPU inside the container (slower
-  than a host GPU server, especially in Docker VMs without GPU access). When
-  switching from remote embeddings to local EG2, remove any unused
+  `BIBLIOTHEQUE_EMBEDDING_BASE_URL` empty (or commented out) and rebuild (`make
+  up` when enabled, or `./scripts/sidecars.py bibliotheque build`). Rebuilding
+  with an empty URL installs upstream's CPU ONNX and PyTorch dependencies and
+  bakes the pinned ~480 MB EG2 Q4 model into the image, enabling multimodal
+  indexing (text, images, audio, and video) without an external embedding
+  server. Local EG2 runs on CPU inside the container (slower than a host GPU
+  server, especially in Docker VMs without GPU access). When switching from
+  remote embeddings to local EG2, remove any unused
   `BIBLIOTHEQUE_EMBEDDING_API_KEY` from `sidecars/bibliotheque/.env` and any
-  unused embedding-port grants from `SIDECAR_INTEGRATIONS_ALLOWED_HOST_PORTS` or
-  `SIDECAR_INTEGRATIONS_LAN_ENDPOINTS` in root `.env`. After switching between
-  remote and local EG2 embeddings, run ordinary
-  `./scripts/sidecars.py bibliotheque reindex /data/pdfs`: `reindex` detects the
-  embedder stamp change and performs a full rebuild automatically while keeping
-  progress resumable if interrupted (searches using the new embedder remain
-  unavailable until the rebuild publishes).
+  unused embedding-port grants from root `.env`. Reindexing detects the
+  embedder stamp change and rebuilds automatically while keeping progress
+  resumable if interrupted (searches using the new embedder remain unavailable
+  until the rebuild publishes).
 - `BIBLIOTHEQUE_QUERY_PREFIX` and `BIBLIOTHEQUE_DOC_PREFIX`: Optional asymmetric
   query and document prefixes (double-quote values containing `\n` so Compose
   preserves the newline).
@@ -88,9 +114,9 @@ Key settings in `sidecars/bibliotheque/.env`:
   or `tesseract` (bundled CPU `tesseract-ocr` inside the container, which
   processes sparse pages with fewer than 24 visible alphanumeric characters).
   Raise `BIBLIOTHEQUE_PDF_TIMEOUT` (default `120` seconds) if indexing long
-  scanned PDFs. After changing `BIBLIOTHEQUE_OCR_MODE`, run
-  [`reindex --full`](#reindexing-behavior-and-flags) to refresh previously
-  indexed, unchanged PDFs. EPUB, DOCX, ODT, CSV, and RTF documents use upstream
+  scanned PDFs. After changing `BIBLIOTHEQUE_OCR_MODE`, run a
+  [full rebuild](#reindexing-behavior-and-flags) to refresh previously indexed,
+  unchanged PDFs. EPUB, DOCX, ODT, CSV, and RTF documents use upstream
   `firecrawl-anydoc` (their extracted text also goes to the embedding endpoint).
 - `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES`: Optional automatic background
   incremental reindexing inside the sidecar (`0` disables it; set for example
@@ -98,31 +124,57 @@ Key settings in `sidecars/bibliotheque/.env`:
   each run finishes). Set `BIBLIOTHEQUE_REINDEX_ON_START=false` to skip the
   startup run.
 - `BIBLIOTHEQUE_ALLOW_MCP_REINDEX`: Optional boolean (`false` by default). Set
-  `true` to expose a zero-argument `bibliotheque_reindex` MCP tool alongside
-  `BIBLIOTHEQUE_READ_ONLY=1` so an agent (for example, after curating documents
-  with `library-curator`) can trigger a single-flight background incremental
-  reindex of `/data/pdfs` using the same `.reindex.lock`-serialized staged
-  pipeline. When enabled, `bibliotheque_status` also reports `last_reindex`.
+  `true` to expose `bibliotheque_reindex` alongside `BIBLIOTHEQUE_READ_ONLY=1`
+  so an agent (for example, after curating documents with `library-curator`)
+  can trigger a single-flight background incremental reindex of `/data/pdfs` or
+  a validated `path_prefix` subdirectory. Subtree reindexing requires an
+  existing index built with the same embedder, skips walking the rest of the
+  library, and never discards an interrupted full-root stage. When enabled,
+  `bibliotheque_status` reports `last_reindex` (including `scope`,
+  `finished_utc`, `state`, and `summary`), and start, completion, and failure
+  summaries log to container stderr.
+- `BIBLIOTHEQUE_SKIP_FAILED_FILES`: Optional boolean (`false` by default). Set
+  `true` to skip individual files that fail to read or time out during
+  reindexing instead of aborting the whole index update. Incremental runs keep
+  old entries for skipped files, while `--full`, `--replace`, and
+  embedder-stamp-change rebuilds omit skipped files and drop their prior rows. Systemic errors (embedding failures,
+  dimension mismatches, missing `anymd`, `anydoc`, or OCR dependency,
+  disappearing roots, or empty output) still abort publication.
 
-On Linux hosts with private (`0600`/`0700`) document trees, see
-[Linux document-directory permissions](../README.md#linux-document-directory-permissions)
-(`bibliotheque` runs as UID `10006`).
+After editing `sidecars/bibliotheque/.env`, recreate the sidecar (`make down &&
+make up`, or `down` then `up` via `./scripts/sidecars.py`).
 
-After editing `sidecars/bibliotheque/.env`, recreate the sidecar (`down` then
-`up`).
+## MCP tools
 
-## 3. Build, index, and start
+- `bibliotheque_search`: Hybrid semantic and BM25 search over indexed documents
+  (and images, audio, and video when using local EG2), with optional
+  `path_prefix` filtering. Returns matching URIs under `/data/pdfs` (matching
+  `anymd` when both mount the same host tree), snippets, scores, spans
+  (character offsets into extracted text; seconds for `.srt`/`.vtt` subtitles,
+  and for audio and video under local EG2; `-1` for filename or folder label
+  matches), and image thumbnails under local EG2.
+- `bibliotheque_browse`: Lists indexed directories (with recursive file counts)
+  and files up to a requested depth with `limit` and `offset` pagination,
+  returning `/data/pdfs` paths (also accepts paths relative to `/data/pdfs`).
+- `bibliotheque_status`: Reports indexed row counts by kind, active embedder,
+  and indexed documents root (plus `last_reindex` when
+  `BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true`).
+- `bibliotheque_reindex` (when `BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true`): Starts a
+  single-flight background incremental reindex of `/data/pdfs` or an optional
+  validated `path_prefix` subdirectory using `.reindex.lock`-serialized
+  staging.
+
+## Manual management and reindexing
+
+If you prefer not to list `bibliotheque` in `ENABLED_SIDECARS`, manage it
+individually after `make up`:
 
 ```sh
 ./scripts/sidecars.py bibliotheque build
 ./scripts/sidecars.py bibliotheque reindex /data/pdfs
 ./scripts/sidecars.py bibliotheque up
+./scripts/sidecars.py bibliotheque down
 ```
-
-Or add `bibliotheque` to `ENABLED_SIDECARS` in root `.env` so `make up` builds
-and starts it automatically (if `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES` is
-non-zero, the container also runs an initial incremental reindex in the
-background on startup while serving MCP immediately).
 
 ### Reindexing behavior and flags
 
@@ -142,8 +194,9 @@ the run.
   files are embedded, and deleted, truncated, or symlink-replaced files are
   removed.
 - **Full rebuild (`--full`):** Pass `--full` to force re-embedding every file
-  (required after extraction-logic updates or if a provider changes embedding
-  dimensions or weights behind the same model name):
+  (required after extraction-logic updates, changing `BIBLIOTHEQUE_OCR_MODE`, or
+  if a provider changes embedding dimensions or weights behind the same model
+  name):
 
   ```sh
   ./scripts/sidecars.py bibliotheque reindex --full /data/pdfs
@@ -152,14 +205,15 @@ the run.
 - **Clearing or changing roots (`--replace`):** Pass `--replace` if you
   intentionally want to clear a populated index or drop previously indexed
   roots.
-
-## 4. Register the MCP endpoint in Hermes
-
-In `hermes-config` or the WebApp MCP settings, add an HTTP MCP server:
-
-- **URL:** `http://10.203.84.3:8601/mcp` (adjusting `10.203` for
-  `NETWORK_PREFIX`)
-- **Header:** `Authorization: Bearer <BIBLIOTHEQUE_HTTP_TOKEN>`
+- **Skipping per-file failures (`--skip-failed-files`):** Pass
+  `--skip-failed-files` (or set `BIBLIOTHEQUE_SKIP_FAILED_FILES=true`) to
+  publish updates when per-file `read_error` or `timeout` skips occur
+  (preserving previously indexed rows on incremental runs, and omitting skipped
+  files on `--full`, `--replace`, or stamp-change rebuilds).
+- **Single-directory incremental refresh (`--subtree`):** Pass
+  `--subtree /data/pdfs/<subdir> /data/pdfs` on an existing index with a
+  matching embedder stamp to walk and reap only that subdirectory without
+  touching the rest of the library or an interrupted full-root stage.
 
 ## Updating pinned `bibliotheque` and `anymd`
 
@@ -195,10 +249,3 @@ To bump `bibliotheque`:
 
 The `bibliotheque-data` named volume (`store.db`) is preserved across `down`
 and `up` and included automatically in `make backup` and `make restore`.
-
-`make down` stops and removes this container automatically. To stop only
-`bibliotheque`:
-
-```sh
-./scripts/sidecars.py bibliotheque down
-```

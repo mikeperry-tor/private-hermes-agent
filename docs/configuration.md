@@ -1220,10 +1220,17 @@ previously indexed roots. To run incremental reindexing automatically in
 the background on startup and N minutes after each run completes inside the
 sidecar container, set `BIBLIOTHEQUE_REINDEX_INTERVAL_MINUTES` (default `0`,
 disabled) in `sidecars/bibliotheque/.env`. Set
-`BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true` (default `false`) to also expose a
-zero-argument `bibliotheque_reindex` MCP trigger that runs the same
-`.reindex.lock`-serialized staged incremental reindex in the background without
-unlocking arbitrary `path` or `root` arguments. Note that the configured
+`BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true` (default `false`) in
+`sidecars/bibliotheque/.env` to also expose a `bibliotheque_reindex` MCP
+trigger (accepting an optional validated `path_prefix` subdirectory inside
+`/data/pdfs`) that runs the same `.reindex.lock`-serialized staged incremental
+reindex in the background without unlocking arbitrary `path` or `root`
+arguments. Set `BIBLIOTHEQUE_SKIP_FAILED_FILES=true` (default `false`) in
+`sidecars/bibliotheque/.env` (or pass `--skip-failed-files` to `reindex.py`) to
+publish updates when per-file `read_error` or `timeout` skips occur (preserving
+previously indexed rows on incremental runs; `--full`, `--replace`, and
+stamp-change rebuilds omit skipped files and drop their prior rows; systemic
+errors still abort publication). Note that the configured
 embedding endpoint receives extracted document text, filenames, parent
 directory names, and search queries. Drop each patch as upstream `bibliotheque`
 adds equivalent support; once all five land upstream, operators can either keep

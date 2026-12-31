@@ -1,14 +1,14 @@
-From f0430a730a1bd6181824ddd8d012d6d9792db899 Mon Sep 17 00:00:00 2001
+From 21f7b4682948defa5f494976543cbc0321838312 Mon Sep 17 00:00:00 2001
 From: Private Hermes <dev@private-hermes.local>
 Date: Wed, 30 Dec 2026 07:51:46 +0000
-Subject: [PATCH] feat(mcp): add opt-in single-flight bibliotheque_reindex
+Subject: [PATCH 5/5] feat(mcp): add opt-in single-flight bibliotheque_reindex
  trigger
 
 ---
- scripts/mcp_http_server.py |  47 ++++-
- scripts/mcp_server.py      | 287 ++++++++++++++++++++++++++--
- tests/test_mcp_reindex.py  | 376 +++++++++++++++++++++++++++++++++++++
- 3 files changed, 695 insertions(+), 15 deletions(-)
+ scripts/mcp_http_server.py |  47 +++-
+ scripts/mcp_server.py      | 394 ++++++++++++++++++++++++++++++-
+ tests/test_mcp_reindex.py  | 470 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 896 insertions(+), 15 deletions(-)
  create mode 100644 tests/test_mcp_reindex.py
 
 diff --git a/scripts/mcp_http_server.py b/scripts/mcp_http_server.py
@@ -88,7 +88,7 @@ index 3ae4b9a..86d5be4 100644
  
  
 diff --git a/scripts/mcp_server.py b/scripts/mcp_server.py
-index 6cb086e..ac136ed 100644
+index 274f879..8372bd5 100644
 --- a/scripts/mcp_server.py
 +++ b/scripts/mcp_server.py
 @@ -11,9 +11,18 @@ revision (server/discover, -32022 version rejection, resultType on results);
@@ -110,7 +110,7 @@ index 6cb086e..ac136ed 100644
  
  _server_dir = os.path.dirname(os.path.abspath(__file__))
  _repo_root = os.path.dirname(_server_dir)
-@@ -45,6 +54,234 @@ def _is_read_only() -> bool:
+@@ -45,6 +54,320 @@ def _is_read_only() -> bool:
      return os.environ.get("BIBLIOTHEQUE_READ_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
  
  
@@ -136,10 +136,67 @@ index 6cb086e..ac136ed 100644
 +    return stripped
 +
 +
++def _resolve_reindex_subtree(reindex_path: str, path_prefix: object) -> str | None:
++    """Validate optional path_prefix under reindex_path with segment-level lstat checks.
++
++    Returns None when full-root reindex should run (empty or equal to reindex_path),
++    or the validated non-symlink absolute subdirectory path.
++    """
++    if path_prefix is None or path_prefix == "":
++        return None
++    if not isinstance(path_prefix, str):
++        raise ValueError("path_prefix must be a string.")
++    if "\x00" in path_prefix or "\\" in path_prefix or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path_prefix):
++        raise ValueError("path_prefix contains forbidden characters.")
++    root_real = os.path.realpath(reindex_path)
++    if path_prefix == "/":
++        raise ValueError("path_prefix must be inside the configured documents root.")
++    is_abs = path_prefix.startswith("/")
++    if is_abs:
++        if path_prefix == reindex_path or path_prefix == f"{reindex_path}/":
++            return None
++        root_prefix = "/" if reindex_path == "/" else f"{reindex_path}/"
++        if not path_prefix.startswith(root_prefix):
++            raise ValueError("path_prefix must be inside the configured documents root.")
++        rel_raw = path_prefix[len(root_prefix):]
++    else:
++        rel_raw = path_prefix
++    if rel_raw.endswith("/"):
++        rel_raw = rel_raw[:-1]
++    if not rel_raw:
++        return None
++    parts = rel_raw.split("/")
++    cur = root_real
++    import stat
++    for seg in parts:
++        if not seg or seg in (".", "..") or seg.startswith("."):
++            raise ValueError("path_prefix contains a disallowed segment.")
++        cur = os.path.join(cur, seg)
++        try:
++            st = os.lstat(cur)
++        except OSError:
++            raise ValueError("path_prefix directory is not accessible.") from None
++        if not stat.S_ISDIR(st.st_mode):
++            raise ValueError("path_prefix must name an existing non-symlink directory.")
++    real_sub = os.path.realpath(cur)
++    try:
++        confined = os.path.commonpath([root_real, real_sub]) == root_real
++    except ValueError:
++        confined = False
++    if not confined or real_sub != cur:
++        raise ValueError("path_prefix must resolve inside the configured documents root without symlinks.")
++    return None if real_sub == root_real else real_sub
++
++
 +_SAFE_SUMMARY_RE = re.compile(
-+    r"^(?:reindex (?:complete|failed|refused):|\[[^\]]+\] processed=\d+|resuming staged reindex)"
++    r"^(?:reindex (?:complete|failed|refused):|\[corpus\] processed=\d+|resuming staged reindex)"
 +)
++_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 +_MAX_CAPTURE_BYTES = 4096
++
++
++def _sanitize_summary_line(text: str) -> str:
++    return _CTRL_RE.sub(" ", text).strip()[:400]
 +
 +
 +class _ReindexManager:
@@ -178,16 +235,16 @@ index 6cb086e..ac136ed 100644
 +            if fd is not None:
 +                os.close(fd)
 +
-+    def _wait_worker(self, proc: subprocess.Popen) -> None:
++    def _wait_worker(self, proc: subprocess.Popen, scope: str) -> None:
 +        safe_lines: list[str] = []
 +        partial = bytearray()
 +        overflowed = False
 +        rc: int | None = None
 +
 +        def _consume_line(raw_line: bytes) -> None:
-+            text = raw_line.decode("utf-8", errors="replace").strip()
++            text = _CTRL_RE.sub(" ", raw_line.decode("utf-8", errors="replace")).strip()
 +            if _SAFE_SUMMARY_RE.match(text):
-+                safe_lines.append(text[:400])
++                safe_lines.append(_sanitize_summary_line(text))
 +                if len(safe_lines) > 3:
 +                    del safe_lines[0]
 +
@@ -236,24 +293,42 @@ index 6cb086e..ac136ed 100644
 +        finally:
 +            finished = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 +            summary = " | ".join(safe_lines)[-400:] if safe_lines else ""
++            final_state = None
++            final_exit = None
++            final_summary = ""
 +            with self._lock:
 +                if self._proc is proc:
 +                    self._proc = None
 +                    self._thread = None
 +                    exit_code = -1 if rc is None else rc
 +                    state = "succeeded" if exit_code == 0 else "failed"
++                    final_state = state
++                    final_exit = exit_code
++                    final_summary = summary or (f"reindex exited with status {exit_code}" if exit_code != 0 else "reindex complete")
 +                    prev = dict(self._last or {})
 +                    prev.update({
 +                        "state": state,
++                        "scope": scope,
 +                        "finished_utc": finished,
 +                        "exit_code": exit_code,
-+                        "summary": summary or (f"reindex exited with status {exit_code}" if exit_code != 0 else "reindex complete"),
++                        "summary": final_summary,
 +                    })
 +                    self._last = prev
++            if final_state is not None:
++                try:
++                    print(
++                        f"[bibliotheque-mcp] reindex {final_state} (scope={scope}, exit={final_exit}): {final_summary}",
++                        file=sys.stderr,
++                        flush=True,
++                    )
++                except OSError:
++                    pass
 +
-+    def trigger(self) -> dict:
++    def trigger(self, path_prefix: str | None = None) -> dict:
 +        from core import tools as T
 +        reindex_path = _validated_reindex_path()
++        subtree = _resolve_reindex_subtree(reindex_path, path_prefix)
++        scope = "subtree" if subtree is not None else "full"
 +        corpus_root = T._root(None)
 +        with self._lock:
 +            if self._shutting_down:
@@ -276,8 +351,10 @@ index 6cb086e..ac136ed 100644
 +                "--root",
 +                corpus_root,
 +                "--summary-only",
-+                reindex_path,
 +            ]
++            if subtree is not None:
++                cmd.extend(["--subtree", subtree])
++            cmd.append(reindex_path)
 +            proc = subprocess.Popen(
 +                cmd,
 +                stdin=subprocess.DEVNULL,
@@ -289,12 +366,13 @@ index 6cb086e..ac136ed 100644
 +            self._proc = proc
 +            self._last = {
 +                "state": "running",
++                "scope": scope,
 +                "started_utc": started,
 +                "finished_utc": None,
 +                "exit_code": None,
 +                "summary": "",
 +            }
-+            thread = threading.Thread(target=self._wait_worker, args=(proc,), daemon=True)
++            thread = threading.Thread(target=self._wait_worker, args=(proc, scope), daemon=True)
 +            self._thread = thread
 +            try:
 +                thread.start()
@@ -317,7 +395,15 @@ index 6cb086e..ac136ed 100644
 +                    except (OSError, subprocess.TimeoutExpired):
 +                        pass
 +                raise
-+            return {"status": "started", "last_reindex": dict(self._last)}
++            try:
++                print(
++                    f"[bibliotheque-mcp] started reindex (scope={scope})",
++                    file=sys.stderr,
++                    flush=True,
++                )
++            except OSError:
++                pass
++            return {"status": "started", "scope": scope, "last_reindex": dict(self._last)}
 +
 +    def shutdown(self, timeout: float = 10.0) -> None:
 +        with self._lock:
@@ -345,7 +431,7 @@ index 6cb086e..ac136ed 100644
  def _is_remote_text_only() -> bool:
      try:
          from core import engine
-@@ -57,12 +294,17 @@ def _is_remote_text_only() -> bool:
+@@ -57,12 +380,22 @@ def _is_remote_text_only() -> bool:
  def _server_instructions() -> str:
      if _is_read_only():
          remote = _is_remote_text_only()
@@ -353,7 +439,12 @@ index 6cb086e..ac136ed 100644
 -            "Read-only text document corpus: search and browse indexed files "
 +        allow_reindex = _allow_mcp_reindex()
 +        reindex_hint = (
-+            "(call bibliotheque_reindex after adding, moving, or archiving files in the corpus)."
++            "(call bibliotheque_reindex after adding, moving, or archiving files; "
++            "pass path_prefix to reindex only a curated subdirectory without "
++            "walking the rest of the library, poll bibliotheque_status until "
++            "last_reindex.finished_utc is set, then check last_reindex.state and "
++            "last_reindex.summary, and note anymd reads new files immediately "
++            "without waiting)."
 +            if allow_reindex else
              "(indexing is managed externally)."
 +        )
@@ -367,7 +458,7 @@ index 6cb086e..ac136ed 100644
          )
          docs_root = os.environ.get("BIBLIOTHEQUE_REINDEX_PATH", "").strip()
          root_hint = f" under {docs_root}" if docs_root else ""
-@@ -87,6 +329,7 @@ def _table():
+@@ -88,6 +421,7 @@ def _table():
      """The tool table: (name, description, handler, params, required)."""
      from core import tools as T
      read_only = _is_read_only()
@@ -375,7 +466,7 @@ index 6cb086e..ac136ed 100644
      remote = _is_remote_text_only()
      kinds = ["text"] if remote else ["text", "image", "audio", "video"]
      search_desc = (
-@@ -127,8 +370,13 @@ def _table():
+@@ -122,8 +456,13 @@ def _table():
          docs_root = os.environ.get("BIBLIOTHEQUE_REINDEX_PATH", "").strip()
          if docs_root:
              s["documents_root"] = docs_root
@@ -383,22 +474,38 @@ index 6cb086e..ac136ed 100644
 +            s["last_reindex"] = _REINDEX_MANAGER.status()
          return s
  
-+    def _trigger_reindex():
-+        return _REINDEX_MANAGER.trigger()
++    def _trigger_reindex(path_prefix: str | None = None):
++        return _REINDEX_MANAGER.trigger(path_prefix=path_prefix)
 +
      all_tools = [
          ("bibliotheque_search",
           search_desc,
-@@ -169,7 +417,19 @@ def _table():
+@@ -163,7 +502,35 @@ def _table():
           "Bibliothèque corpus status: row counts by kind, corpus root, adapters.",
           _read_only_status if read_only else T.tool_status, {}, []),
      ]
 +    if read_only and allow_reindex:
 +        all_tools.append((
 +            "bibliotheque_reindex",
-+            "Trigger a single-flight background incremental reindex of the configured document corpus.",
++            "Trigger a single-flight background incremental reindex. Pass "
++            "path_prefix (for example a curated subdirectory) to index only "
++            "that subtree without walking the rest of the library or hitting "
++            "unrelated library errors; omit path_prefix for a full corpus "
++            "walk. Poll bibliotheque_status until last_reindex.finished_utc "
++            "is set, then check last_reindex.state and last_reindex.summary "
++            "(anymd reads new files immediately without waiting for "
++            "indexing). Subtree reindexing requires an existing index built "
++            "with the same embedder.",
 +            _trigger_reindex,
-+            {},
++            {
++                "path_prefix": {
++                    "type": "string",
++                    "description": (
++                        "optional absolute or root-relative subdirectory inside "
++                        "the configured documents root (omit for a full walk)"
++                    ),
++                },
++            },
 +            [],
 +        ))
      if read_only:
@@ -409,7 +516,7 @@ index 6cb086e..ac136ed 100644
          def _restrict(fn, allowed_keys):
              def _wrapped(**kwargs):
                  extra = sorted(set(kwargs) - allowed_keys)
-@@ -192,7 +452,7 @@ def _table():
+@@ -186,7 +553,7 @@ def _table():
                  req,
              )
              for (name, desc, fn, params, req) in all_tools
@@ -418,7 +525,7 @@ index 6cb086e..ac136ed 100644
          ]
      return all_tools
  
-@@ -299,13 +559,16 @@ def main():
+@@ -293,13 +660,16 @@ def main():
                 for n, d, _, p, r in table]
      handlers = {n: h for n, _, h, _, _ in table}
  
@@ -444,10 +551,10 @@ index 6cb086e..ac136ed 100644
  if __name__ == "__main__":
 diff --git a/tests/test_mcp_reindex.py b/tests/test_mcp_reindex.py
 new file mode 100644
-index 0000000..5b79cc8
+index 0000000..8470228
 --- /dev/null
 +++ b/tests/test_mcp_reindex.py
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,470 @@
 +#!/usr/bin/env python3
 +"""Unit tests for opt-in bibliotheque_reindex MCP trigger (patch 0005)."""
 +from __future__ import annotations
@@ -571,7 +678,7 @@ index 0000000..5b79cc8
 +    def test_enabled_tool_rejects_args_single_flight_and_updates_status(self) -> None:
 +        release = threading.Event()
 +        fake = _FakePopen(
-+            payload=b"[/data/pdfs] processed=1 added=2 unchanged=0 skipped=0 fatal_skips=0 reaped=0\n"
++            payload=b"[corpus] processed=1 added=2 unchanged=0 skipped=0 fatal_skips=0 reaped=0\n"
 +                    b"reindex complete: 2 rows added, 0 unchanged, 0 removed; embedder stamp -> remote:m:abc\n",
 +            rc=0,
 +            release=release,
@@ -598,29 +705,41 @@ index 0000000..5b79cc8
 +                table["bibliotheque_reindex"][2](root="/tmp/other")
 +
 +            with mock.patch.object(subprocess, "Popen", return_value=fake) as m_popen:
-+                r1 = table["bibliotheque_reindex"][2]()
-+                self.assertEqual(r1["status"], "started")
-+                cmd = m_popen.call_args.args[0]
-+                self.assertIn("--summary-only", cmd)
-+                self.assertIn("--root", cmd)
-+                self.assertIn(self.root, cmd)
-+                self.assertEqual(cmd[-1], self.docs)
++                import io
++                from contextlib import redirect_stderr
++                stderr_buf = io.StringIO()
++                with redirect_stderr(stderr_buf):
++                    r1 = table["bibliotheque_reindex"][2]()
++                    self.assertEqual(r1["status"], "started")
++                    self.assertEqual(r1["scope"], "full")
++                    cmd = m_popen.call_args.args[0]
++                    self.assertIn("--summary-only", cmd)
++                    self.assertNotIn("--subtree", cmd)
++                    self.assertIn("--root", cmd)
++                    self.assertIn(self.root, cmd)
++                    self.assertEqual(cmd[-1], self.docs)
 +
-+                # Second call while active returns already_running without spawning another process.
-+                r2 = table["bibliotheque_reindex"][2]()
-+                self.assertEqual(r2["status"], "already_running")
-+                self.assertEqual(r2["source"], "mcp")
-+                self.assertEqual(m_popen.call_count, 1)
++                    # Second call while active returns already_running without spawning another process.
++                    r2 = table["bibliotheque_reindex"][2]()
++                    self.assertEqual(r2["status"], "already_running")
++                    self.assertEqual(r2["source"], "mcp")
++                    self.assertEqual(m_popen.call_count, 1)
 +
-+                release.set()
-+                for _ in range(100):
-+                    st = table["bibliotheque_status"][2]()
-+                    if st.get("last_reindex", {}).get("state") == "succeeded":
-+                        break
-+                    time.sleep(0.01)
++                    release.set()
++                    for _ in range(100):
++                        st = table["bibliotheque_status"][2]()
++                        if st.get("last_reindex", {}).get("state") == "succeeded":
++                            break
++                        time.sleep(0.01)
 +                self.assertEqual(st["last_reindex"]["state"], "succeeded")
++                self.assertEqual(st["last_reindex"]["scope"], "full")
 +                self.assertEqual(st["last_reindex"]["exit_code"], 0)
 +                self.assertIn("reindex complete:", st["last_reindex"]["summary"])
++                self.assertIn("[corpus] processed=1", st["last_reindex"]["summary"])
++                self.assertNotIn("[/data/pdfs]", st["last_reindex"]["summary"])
++                err_log = stderr_buf.getvalue()
++                self.assertIn("started reindex (scope=full)", err_log)
++                self.assertIn("reindex succeeded (scope=full, exit=0)", err_log)
 +
 +                # Immediate follow-up reindex works with no artificial cooldown debounce.
 +                fake2 = _FakePopen(payload=b"reindex complete: no changes\n", rc=0)
@@ -628,6 +747,83 @@ index 0000000..5b79cc8
 +                r3 = table["bibliotheque_reindex"][2]()
 +                self.assertEqual(r3["status"], "started")
 +                self.assertEqual(m_popen.call_count, 2)
++
++    def test_reindex_path_prefix_validation_and_subtree_dispatch(self) -> None:
++        curated = os.path.join(self.docs, "curated")
++        spaced = os.path.join(self.docs, "docs ")
++        dotdir = os.path.join(self.docs, ".trash")
++        outside = os.path.join(self._td.name, "outside")
++        os.makedirs(curated)
++        os.makedirs(spaced)
++        os.makedirs(dotdir)
++        os.makedirs(outside)
++        sym = os.path.join(self.docs, "sym")
++        os.symlink(curated, sym)
++        sym_mid = os.path.join(self.docs, "sym_mid")
++        os.symlink(self._td.name, sym_mid)
++
++        with mock.patch.dict(
++            os.environ,
++            {
++                "BIBLIOTHEQUE_READ_ONLY": "1",
++                "BIBLIOTHEQUE_REINDEX_PATH": self.docs,
++                "BIBLIOTHEQUE_ALLOW_MCP_REINDEX": "true",
++                "BIBLIOTHEQUE_ROOT": self.root,
++            },
++        ), mock.patch.object(subprocess, "Popen") as m_popen:
++            table = {t[0]: t for t in mcp_server._table()}
++            fn = table["bibliotheque_reindex"][2]
++
++            # Absolute, relative, and trailing-space directory prefixes pass --subtree.
++            for idx, (pref, expected) in enumerate((
++                (f"{self.docs}/curated", os.path.realpath(curated)),
++                ("curated/", os.path.realpath(curated)),
++                (f"{self.docs}/docs ", os.path.realpath(spaced)),
++            ), start=1):
++                fake = _FakePopen(payload=b"reindex complete: no changes\n", rc=0)
++                m_popen.return_value = fake
++                res = fn(path_prefix=pref)
++                self.assertEqual(res["status"], "started")
++                self.assertEqual(res["scope"], "subtree")
++                cmd = m_popen.call_args.args[0]
++                self.assertIn("--subtree", cmd)
++                self.assertEqual(cmd[cmd.index("--subtree") + 1], expected)
++                self.assertEqual(cmd[-1], self.docs)
++                for _ in range(100):
++                    if table["bibliotheque_status"][2]()["last_reindex"]["state"] == "succeeded":
++                        break
++                    time.sleep(0.01)
++                self.assertEqual(m_popen.call_count, idx)
++
++            # Equal to root runs full reindex without --subtree.
++            m_popen.return_value = _FakePopen(payload=b"reindex complete: no changes\n", rc=0)
++            r_full = fn(path_prefix=self.docs)
++            self.assertEqual(r_full["scope"], "full")
++            self.assertNotIn("--subtree", m_popen.call_args.args[0])
++            for _ in range(100):
++                if table["bibliotheque_status"][2]()["last_reindex"]["state"] == "succeeded":
++                    break
++                time.sleep(0.01)
++
++            # Forbidden prefixes rejected without echoing raw values.
++            for bad in (
++                123,
++                "/",
++                outside,
++                "../outside",
++                "curated/../outside",
++                "curated//sub",
++                ".trash",
++                "sym",
++                "sym_mid/outside",
++                "curated\\sub",
++                "curated\x00sub",
++                "missing-secret-dir",
++            ):
++                with self.assertRaises(ValueError, msg=f"accepted {bad!r}") as ctx:
++                    fn(path_prefix=bad)
++                if isinstance(bad, str) and "secret" in bad:
++                    self.assertNotIn(bad, str(ctx.exception))
 +
 +    def test_external_reindex_lock_detected_and_shutdown_terminates_child(self) -> None:
 +        if fcntl is None:
@@ -702,8 +898,12 @@ index 0000000..5b79cc8
 +                time.sleep(0.01)
 +            self.assertEqual(st["last_reindex"]["state"], "succeeded")
 +
-+            # Non-zero exit records failed state with fallback summary.
-+            fake_fail = _FakePopen(payload=b"unmatched noise\n", rc=1)
++            # Non-zero exit records failed state with fallback summary (and ignores bracketed path lines).
++            fake_fail = _FakePopen(
++                payload=b"[dir]secret] processed=1 added=0 unchanged=0 skipped=0 fatal_skips=0 reaped=0\n"
++                        b"unmatched noise\n",
++                rc=1,
++            )
 +            m_popen.return_value = fake_fail
 +            self.assertEqual(table["bibliotheque_reindex"][2]()["status"], "started")
 +            for _ in range(100):
@@ -714,6 +914,7 @@ index 0000000..5b79cc8
 +            self.assertEqual(st["last_reindex"]["state"], "failed")
 +            self.assertEqual(st["last_reindex"]["exit_code"], 1)
 +            self.assertEqual(st["last_reindex"]["summary"], "reindex exited with status 1")
++            self.assertNotIn("secret", st["last_reindex"]["summary"])
 +
 +    def test_invalid_reindex_path_rejected_and_output_sanitized(self) -> None:
 +        sym = os.path.join(self._td.name, "sym-docs")

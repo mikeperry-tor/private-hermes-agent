@@ -1,17 +1,17 @@
-From c94a9b98a37b055f1076897ddb635a2cbf3c7cdd Mon Sep 17 00:00:00 2001
+From 8e0da59ab1c0755e66925e08919d0a414c0082bd Mon Sep 17 00:00:00 2001
 From: Private Hermes <dev@private-hermes.local>
 Date: Sat, 19 Dec 2026 17:49:12 +0000
-Subject: [PATCH 4/4] feat(store): add optional sqlite-vec scalar cosine
+Subject: [PATCH 4/5] feat(store): add optional sqlite-vec scalar cosine
  scoring backend
 
 ---
- core/store.py            | 45 +++++++++++++++++------
+ core/store.py            | 45 ++++++++++++++++------
  tests/test_sqlite_vec.py | 80 ++++++++++++++++++++++++++++++++++++++++
  2 files changed, 114 insertions(+), 11 deletions(-)
  create mode 100644 tests/test_sqlite_vec.py
 
 diff --git a/core/store.py b/core/store.py
-index d63ff22..2c40439 100644
+index d63ff22..3e02ddc 100644
 --- a/core/store.py
 +++ b/core/store.py
 @@ -89,9 +89,23 @@ def db_path(root: str) -> str:
@@ -87,7 +87,7 @@ index d63ff22..2c40439 100644
      out.sort(key=lambda h: -h["score"])
 diff --git a/tests/test_sqlite_vec.py b/tests/test_sqlite_vec.py
 new file mode 100644
-index 0000000..93c9c6e
+index 0000000..2251d9e
 --- /dev/null
 +++ b/tests/test_sqlite_vec.py
 @@ -0,0 +1,80 @@

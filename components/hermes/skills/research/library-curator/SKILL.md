@@ -57,16 +57,31 @@ Hermes.
 - Tool responses return `path` in the shared `/data/pdfs/...` namespace (when
   mapped into the library), matching `bibliotheque` and `anymd` directly. Pass
   that `path` straight to `anymd` to read newly promoted or fetched files
-  immediately.
+  immediately without waiting for `bibliotheque_reindex`.
 - If `bibliotheque_reindex` is available on the `bibliotheque` MCP server, call
-  it after curating or archiving files so `bibliotheque_search` and
+  it after curating, moving, or archiving files so `bibliotheque_search` and
   `bibliotheque_browse` reflect the updated library.
+- To avoid walking the entire library (which can take many minutes on large or
+  cloud-backed corpora and can hit unrelated library errors), call
+  `curated_status` to read `writable_root` and pass that path as `path_prefix`
+  to `bibliotheque_reindex` whenever `writable_root` is a subdirectory under
+  `/data/pdfs` (for example `path_prefix="/data/pdfs/curated"`). Subtree
+  reindexing requires an existing index built with the same embedder; if it
+  fails with a message requesting a full reindex, retry once without
+  `path_prefix`. For adding or updating files in one folder, you may pass the
+  parent directory of the returned `path`; after a cross-directory
+  `curated_move` or removing a folder, pass `writable_root` (or omit
+  `path_prefix`) so old paths are reaped.
+- While a reindex runs, poll `bibliotheque_status` until
+  `last_reindex.finished_utc` is set (index row counts update only when the run
+  publishes), then check `last_reindex.state` (`"succeeded"` or `"failed"`) and
+  `last_reindex.summary`.
 - If `bibliotheque_reindex` returns `already_running`, it does not queue a
   follow-up scan. When `source` is `"mcp"`, poll `bibliotheque_status` until
-  `last_reindex` finishes, then call `bibliotheque_reindex` once more. When
-  `source` is `"external"`, retry `bibliotheque_reindex` after a short delay
-  until it returns `"started"` (`bibliotheque_status` tracks only MCP-triggered
-  jobs).
+  `last_reindex.finished_utc` is set, then call `bibliotheque_reindex` once
+  more. When `source` is `"external"`, retry `bibliotheque_reindex` after a
+  short delay until it returns `"started"` (`bibliotheque_status` tracks only
+  MCP-triggered jobs).
 - `bibliotheque` skips notes with fewer than 50 characters of extracted text
   and refuses to clear the index automatically when the last indexed document
   is removed (ask the operator to run a manual `reindex --replace` if clearing
