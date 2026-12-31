@@ -1,6 +1,6 @@
 ---
 name: anymd-sidecar
-description: "anymd: /data/pdfs only, no executor files, 30s Tor timeout."
+description: "Read, search, OCR /data/pdfs & URLs to Markdown (anymd)."
 version: 1.0.0
 author: Private Hermes
 license: MIT
@@ -18,6 +18,9 @@ Use this guidance whenever calling the `anymd` MCP server in Private Hermes.
 
 ## Search, citation, and tool routing
 
+- Use the `pdf` skill for programmatic PDF creation, merging, form filling, or
+  editing; use `anymd` to read, convert to Markdown, search, OCR, or inspect
+  documents under `/data/pdfs` and quick public URLs.
 - Use `bibliotheque_search` for semantic discovery across the indexed library,
   `anymd` for exact search, full reads, and page or node locators under
   `/data/pdfs`, and executor tools for code or `/workspace` files.
@@ -25,11 +28,27 @@ Use this guidance whenever calling the `anymd` MCP server in Private Hermes.
   artifacts; pass a distinctive snippet phrase to `anymd` search on the
   returned URI for exact page and node locators, and read the page before
   quoting verbatim.
-- `anymd` `inspect` `cite_check` requires an `anymd Pro` license (not
-  configured in Private Hermes by default); without Pro, verify verbatim quotes
+- Ignore `anymd Pro` pricing and Pro-only operations (`cite_check`,
+  `video_timeline`, `render_frame`) mentioned in upstream tool descriptions:
+  Private Hermes runs the open-source `anymd` build. Verify verbatim quotes
   directly against the page returned by `anymd` `read` after locating it with
   `anymd` `search`. When `anymd` `read` reports `title: Unknown`, fall back to
   metadata in the filename (such as `title -- author -- year -- publisher`).
+
+## Beyond `read` and `search` (`inspect`)
+
+For PDFs under `/data/pdfs` when Markdown is not enough, `anymd` `inspect`
+supports:
+
+- `inspect`: Page count, metadata, and per-page facts.
+- `render_page`: Render pages to PNG images.
+- `extract_regions`: Crop bounding boxes out of rendered pages.
+- `ocr_pages` / `analyze_regions`: Run configured OCR or vision extraction on
+  selected pages or regions.
+- `structure`: Structured JSON document map, elements, and geometry (`profile`
+  `quality` or `research` adds trust and accessibility reports).
+- `compare`: Page-level text diff between two PDFs (`sources[0]` vs
+  `sources[1]`).
 
 ## Filesystem scope (`/data/pdfs` only)
 
@@ -47,6 +66,9 @@ Use this guidance whenever calling the `anymd` MCP server in Private Hermes.
   and downloading the full response body.
 - Small, fast public documents may succeed over Tor, but larger or slower remote
   PDFs frequently time out.
+- For ephemeral reads of small public URLs, use `anymd` `read`; to save a URL
+  into the library (or for larger, slower downloads that exceed 30 seconds),
+  use `library-curator` `curated_fetch_url` when attached.
 - `anymd` rejects private and loopback IP addresses by default; do not use it to
   fetch local or LAN URLs.
 

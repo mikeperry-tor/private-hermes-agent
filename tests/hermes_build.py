@@ -703,7 +703,7 @@ shown_prompt = prompt_builder.build_skills_system_prompt(
     available_toolsets={'skills', 'terminal', 'mcp-anymd'},
     skills_dir_override=skills_dir,
 )
-assert 'anymd-sidecar: anymd: /data/pdfs only, no executor files, 30s Tor timeout.' in shown_prompt
+assert 'anymd-sidecar: Read, search, OCR /data/pdfs & URLs to Markdown (anymd).' in shown_prompt
 assert 'library-curator' not in shown_prompt
 curator_prompt = prompt_builder.build_skills_system_prompt(
     available_tools={'skill_view', 'terminal', 'mcp_library_curator_curated_list'},

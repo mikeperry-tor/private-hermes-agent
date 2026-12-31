@@ -26,9 +26,11 @@ Hermes.
   `curated_status` if you need to check `writable_root` (for example
   `/data/pdfs` for whole-library curation or `/data/pdfs/hermes_curated` for a
   dedicated subdirectory).
-- **Public HTTP(S) URLs:** Use `curated_fetch_url(url, dst)` for direct public
-  PDFs and documents. It routes through Tor without `anymd`'s 30-second timeout
-  and rejects private, loopback, or local addresses.
+- **Public HTTP(S) URLs:** Use `curated_fetch_url(url, dst)` to capture public
+  PDFs and documents into the library (use `anymd` `read` instead for quick
+  ephemeral reads). `curated_fetch_url` routes through Tor using a socket
+  inactivity timeout rather than `anymd`'s fixed 30-second total deadline and
+  rejects private, loopback, or local addresses.
 - **Notes and summaries:** Use `curated_save_text(dst, content)` for UTF-8
   Markdown or text notes. Prefer `.md` or `.txt` extensions so `bibliotheque`
   indexes them.
