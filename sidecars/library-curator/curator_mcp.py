@@ -56,13 +56,17 @@ _TRANSIENT_RENAME_ERRNOS = frozenset({
     if code is not None
 })
 
-# Matches pinned bibliotheque c181e05 core/ingest.py document and media sets.
+# Union of pinned bibliotheque c181e05 core/ingest.py document formats and
+# anymd searchable document formats (bibliotheque silently skips the anymd-only
+# extensions during indexing without failing).
 DEFAULT_DOC_EXTENSIONS = frozenset({
-    ".pdf", ".md", ".txt", ".rst", ".html", ".htm", ".docx", ".odt", ".epub",
-    ".csv", ".rtf", ".eml", ".mbox", ".mbx", ".srt", ".vtt",
+    ".pdf", ".md", ".markdown", ".txt", ".rst", ".html", ".htm", ".xhtml",
+    ".docx", ".odt", ".epub", ".pptx", ".xlsx", ".xls", ".xlsm", ".ods",
+    ".csv", ".tsv", ".rtf", ".eml", ".mbox", ".mbx", ".srt", ".vtt",
 })
 TEXT_EXTENSIONS = frozenset({
-    ".md", ".txt", ".rst", ".html", ".htm", ".csv", ".srt", ".vtt",
+    ".md", ".markdown", ".txt", ".rst", ".html", ".htm", ".xhtml",
+    ".csv", ".tsv", ".srt", ".vtt",
 })
 DEFAULT_MEDIA_EXTENSIONS = frozenset({
     ".jpg", ".jpeg", ".png", ".webp",

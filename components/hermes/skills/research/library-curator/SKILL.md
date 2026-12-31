@@ -40,13 +40,15 @@ Hermes.
   `/mnt/library-drop` is outside Hermes's SSH `write_file` roots), then call
   `curated_promote(drop_path, dst)`.
 - **Limits and extension scope:** Defaults are `250 MiB` per file and `10 MiB`
-  for inline `curated_save_text` (check `curated_status` for active values).
-  `allowed_extensions` matches `bibliotheque`'s indexable document set
-  (including PDF, EPUB, DOCX, ODT, CSV, and RTF; plus media when enabled),
-  while `text_extensions` is only the UTF-8 inline-text subset for
-  `curated_save_text`, not `bibliotheque`'s index limit. `anymd` also reads
-  additional formats beyond `bibliotheque` (such as `pptx`, `xlsx`, `xls`,
-  `ods`, and `tsv`).
+  for inline text (`curated_save_text` and `curated_replace` with `content`;
+  check `curated_status` for active values). By default, `allowed_extensions`
+  covers the union of `bibliotheque`'s indexable document set (including PDF,
+  EPUB, DOCX, ODT, CSV, and RTF; plus media when enabled) and `anymd`'s
+  searchable document formats (`.pptx`, `.xlsx`, `.xls`, `.xlsm`, `.ods`,
+  `.tsv`, `.xhtml`, and `.markdown`, which `anymd` reads and searches and
+  `bibliotheque` skips without error). `text_extensions` is only the UTF-8
+  inline-text subset for `curated_save_text` and `curated_replace`, not
+  `bibliotheque`'s index limit.
 - Missing parent subdirectories under `dst` are created automatically by
   `curated_fetch_url`, `curated_save_text`, `curated_promote`, and
   `curated_move`.

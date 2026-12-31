@@ -47,7 +47,8 @@ Use this guidance whenever calling the `anymd` MCP server in Private Hermes.
 - Use `pages` (for example `"1-5,8"`) to target specific pages, slides, sheets,
   or chapters.
 - `read` paginates long output at `max_tokens` (default `20000`, minimum `500`)
-  and returns a `cursor` to continue from the boundary.
+  and returns a `cursor` to continue from the boundary (repeat `node` when
+  continuing a section read).
 
 ## Beyond `read` and `search` (`inspect`)
 
@@ -81,9 +82,9 @@ supports:
 - Small, fast public documents may succeed over Tor, but larger or slower remote
   PDFs frequently time out.
 - For ephemeral reads of small public URLs that complete within 30 seconds,
-  use `anymd` `read` (handles simple static HTML pages; use browser or
-  web-research tools when attached for bot-walled or JS-rendered pages). To save
-  a URL persistently into the library, use `library-curator` `curated_fetch_url`
+  use `anymd` `read` (it handles static HTML pages; use browser or web-research
+  tools when attached for bot-walled or JS-rendered pages). To save a URL
+  persistently into the library, use `library-curator` `curated_fetch_url`
   when attached; for large ephemeral downloads that exceed 30 seconds, use the
   SSH executor fallback below.
 - `anymd` rejects private and loopback IP addresses by default; do not use it to

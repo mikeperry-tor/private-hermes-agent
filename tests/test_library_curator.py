@@ -119,8 +119,14 @@ class CuratorConfigTests(unittest.TestCase):
         self.assertEqual(cfg.max_file_mb, 250)
         self.assertEqual(cfg.max_text_bytes, 10 * 1024 * 1024)
         self.assertEqual(cfg.allowed_extensions, curator.DEFAULT_DOC_EXTENSIONS)
-        self.assertEqual(len(curator.DEFAULT_DOC_EXTENSIONS), 16)
+        self.assertEqual(len(curator.DEFAULT_DOC_EXTENSIONS), 24)
+        self.assertEqual(len(curator.TEXT_EXTENSIONS), 11)
         self.assertEqual(len(curator.DEFAULT_MEDIA_EXTENSIONS), 16)
+        anymd_extras = {".pptx", ".xlsx", ".xls", ".xlsm", ".ods", ".tsv", ".xhtml", ".markdown"}
+        self.assertTrue(anymd_extras.issubset(curator.DEFAULT_DOC_EXTENSIONS))
+        self.assertTrue({".tsv", ".xhtml", ".markdown"}.issubset(cfg.text_extensions))
+        for bin_ext in (".pptx", ".xlsx", ".xls", ".xlsm", ".ods"):
+            self.assertNotIn(bin_ext, cfg.text_extensions)
         self.assertEqual(cfg.library_prefix, "/data/pdfs/curated")
         self.assertEqual(cfg.library_subpath_parts, ("curated",))
         self.assertEqual(cfg.format_path("a/b.pdf"), "/data/pdfs/curated/a/b.pdf")
