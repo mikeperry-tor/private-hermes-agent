@@ -1,18 +1,18 @@
-From 6be0cacce23315ceeff813d458165af1011a0070 Mon Sep 17 00:00:00 2001
+From aaa3e00a5bf6f1a427ab82c331dbcef97c2bc373 Mon Sep 17 00:00:00 2001
 From: Private Hermes <dev@private-hermes.local>
 Date: Sat, 19 Dec 2026 17:47:39 +0000
-Subject: [PATCH 1/5] feat(engine): add optional OpenAI-compatible remote text
+Subject: [PATCH] feat(engine): add optional OpenAI-compatible remote text
  embeddings
 
 ---
- core/engine.py               | 209 +++++++-
- core/ingest.py               | 236 ++++++++-
- core/search.py               |  20 +-
- core/store.py                |  40 +-
- core/tools.py                |  11 +-
- scripts/reindex.py           | 490 ++++++++++++++++++-
- tests/test_remote_reindex.py | 898 +++++++++++++++++++++++++++++++++++
- 7 files changed, 1831 insertions(+), 73 deletions(-)
+ core/engine.py               |  209 +++++-
+ core/ingest.py               |  258 ++++++-
+ core/search.py               |   20 +-
+ core/store.py                |   40 +-
+ core/tools.py                |   11 +-
+ scripts/reindex.py           |  676 +++++++++++++++++-
+ tests/test_remote_reindex.py | 1248 ++++++++++++++++++++++++++++++++++
+ 7 files changed, 2388 insertions(+), 74 deletions(-)
  create mode 100644 tests/test_remote_reindex.py
 
 diff --git a/core/engine.py b/core/engine.py
@@ -326,7 +326,7 @@ index a8fe0b4..2e076b3 100644
          from .model_pin import REVISION
          trunk = os.path.join(snap_dir(), MODEL_FILES["trunk"])
 diff --git a/core/ingest.py b/core/ingest.py
-index 2fbc90b..a911939 100644
+index 2fbc90b..e208cc7 100644
 --- a/core/ingest.py
 +++ b/core/ingest.py
 @@ -12,6 +12,7 @@ import io
@@ -548,7 +548,7 @@ index 2fbc90b..a911939 100644
              gone.append(uri)
      for uri in gone:
          c.execute("DELETE FROM assets WHERE uri = ?", (uri,))
-@@ -797,30 +881,132 @@ def reap_missing(c, d: str) -> list[str]:
+@@ -797,30 +881,154 @@ def reap_missing(c, d: str) -> list[str]:
      return gone
  
  
@@ -560,7 +560,9 @@ index 2fbc90b..a911939 100644
 +
 +def index_dir(c, d: str, incremental: bool = True,
 +              kept_uris: set[str] | None = None,
-+              exclude_root: str | None = None) -> dict:
++              exclude_root: str | None = None,
++              skipped_kept_uris: set[str] | None = None,
++              seen_uris: set[str] | None = None) -> dict:
      """Walk d, index every supported file. Per-file errors collected, never fatal."""
      processed = skipped = added = unchanged = warned = 0
      converter_unavailable = 0
@@ -568,10 +570,15 @@ index 2fbc90b..a911939 100644
 +    systemic_skips = 0
      skip_entries: list[dict] = []
 -    for dirpath, dirnames, filenames in os.walk(d, followlinks=False):  # explicit: no symlink loops
-+    real_root = os.path.realpath(d)
 +    abs_root = os.path.abspath(d)
++    no_follow = getattr(os, "O_NOFOLLOW", 0)
++    dir_flag = getattr(os, "O_DIRECTORY", 0)
++    check_fd = os.open(abs_root, os.O_RDONLY | dir_flag | no_follow)
++    os.close(check_fd)
++    real_root = os.path.realpath(abs_root)
 +    ex_root = exclude_root if exclude_root is not None else d
 +    real_ex_root = os.path.realpath(ex_root)
++    seen = seen_uris if seen_uris is not None else set()
 +
 +    def _on_walk_error(ex: OSError) -> None:
 +        if isinstance(ex, FileNotFoundError):
@@ -622,6 +629,8 @@ index 2fbc90b..a911939 100644
 +                fatal_skips += 1
 +                if kept_uris is not None:
 +                    kept_uris.add(os.path.abspath(os.path.join(real_dirpath, fn)))
++                if skipped_kept_uris is not None:
++                    skipped_kept_uris.add(os.path.abspath(os.path.join(real_dirpath, fn)))
 +                skip_entries.append({"uri": p, "code": "read_error"})
 +                continue
 +            is_link = stat.S_ISLNK(lst.st_mode)
@@ -650,6 +659,8 @@ index 2fbc90b..a911939 100644
 +                    fatal_skips += 1
 +                    if kept_uris is not None:
 +                        kept_uris.add(os.path.abspath(real_p))
++                    if skipped_kept_uris is not None:
++                        skipped_kept_uris.add(os.path.abspath(real_p))
 +                    skip_entries.append({"uri": p, "code": "read_error"})
 +                    continue
 +            else:
@@ -658,14 +669,19 @@ index 2fbc90b..a911939 100644
 +            if not stat.S_ISREG(st.st_mode):
 +                skipped += 1
 +                skip_entries.append({"uri": p, "code": "non_regular_file"})
++                continue
++            target_mchild = maildir_child(os.path.dirname(real_p)) and not os.path.basename(real_p).startswith(".")
++            if kind_of(real_p) is None and not target_mchild:
                  continue
 -            if excluded(p, d):
-+            if kind_of(real_p) is None and not mchild:
++            abs_p = os.path.abspath(real_p)
++            if abs_p in seen:
                  continue
 -            n, skip = index_file(c, p, incremental=incremental,
 -                                 ext="eml" if mchild else None)
++            seen.add(abs_p)
 +            n, skip = index_file(c, real_p, incremental=incremental,
-+                                 ext="eml" if mchild else None,
++                                 ext="eml" if target_mchild else None,
 +                                 fp_before=_fingerprint_from_stat(st))
              converter_unavailable += sum(
                  entry.get("code") == "converter_unavailable" for entry in skip)
@@ -673,21 +689,27 @@ index 2fbc90b..a911939 100644
 +            systemic_skips += sum(entry.get("code") in _SYSTEMIC_SKIP_CODES for entry in skip)
 +            fatal_skips += sum(entry.get("code") in _PRESERVED_SKIP_CODES for entry in skip)
 +            if has_preserved and kept_uris is not None:
-+                kept_uris.add(os.path.abspath(real_p))
++                kept_uris.add(abs_p)
++            if has_preserved and skipped_kept_uris is not None:
++                skipped_kept_uris.add(abs_p)
              if n == -1:
                  unchanged += 1
 +                if kept_uris is not None:
-+                    kept_uris.add(os.path.abspath(real_p))
++                    kept_uris.add(abs_p)
++                if skipped_kept_uris is not None:
++                    skipped_kept_uris.discard(abs_p)
              else:
                  if n:
                      added += n
                      processed += 1
 +                    if kept_uris is not None:
-+                        kept_uris.add(os.path.abspath(real_p))
++                        kept_uris.add(abs_p)
++                    if skipped_kept_uris is not None:
++                        skipped_kept_uris.discard(abs_p)
                      if skip:
                          warned += 1
                  elif skip:
-@@ -837,4 +1023,6 @@ def index_dir(c, d: str, incremental: bool = True) -> dict:
+@@ -837,4 +1045,6 @@ def index_dir(c, d: str, incremental: bool = True) -> dict:
              "skips_total": skipped + warned, "warnings": warned,
              "skips_truncated": skipped + warned > 20,
              "converter_unavailable": converter_unavailable,
@@ -828,10 +850,10 @@ index b359c01..e39ba32 100644
          c.close()
      s["root"] = root
 diff --git a/scripts/reindex.py b/scripts/reindex.py
-index e5b5d5a..dcc9f18 100644
+index e5b5d5a..358b34b 100644
 --- a/scripts/reindex.py
 +++ b/scripts/reindex.py
-@@ -17,18 +17,102 @@ would be a lie — status stays stale until the remaining roots are re-walked.
+@@ -17,18 +17,234 @@ would be a lie — status stays stale until the remaining roots are re-walked.
  Direct-run: python3 scripts/reindex.py [--root ROOT] PATH [PATH ...]
  """
  import argparse
@@ -872,6 +894,60 @@ index e5b5d5a..dcc9f18 100644
 +    os.replace(tmp, path)
 +
 +
++def _delete_uri(c, uri: str) -> None:
++    c.execute("DELETE FROM assets WHERE uri = ?", (uri,))
++    c.execute("DELETE FROM kw_fts WHERE uri = ?", (uri,))
++    c.execute("DELETE FROM fingerprints WHERE uri = ?", (uri,))
++
++
++def _copy_uri_from_live(
++    live_ro,
++    stage_c,
++    uri: str,
++    fp_cols: tuple[str, ...] = ("uri", "fp"),
++    *,
++    include_fp: bool = True,
++) -> bool:
++    a_rows = live_ro.execute(
++        "SELECT uri, kind, span_start, span_end, snippet, thumb, vec "
++        "FROM assets WHERE uri = ?",
++        (uri,),
++    ).fetchall()
++    if not a_rows:
++        return False
++    f_rows = live_ro.execute(
++        "SELECT uri, span_start, kind, text FROM kw_fts WHERE uri = ?",
++        (uri,),
++    ).fetchall()
++    col_sql = ", ".join(fp_cols)
++    fp_row = (
++        live_ro.execute(
++            f"SELECT {col_sql} FROM fingerprints WHERE uri = ?",
++            (uri,),
++        ).fetchone()
++        if include_fp
++        else None
++    )
++    _delete_uri(stage_c, uri)
++    stage_c.executemany(
++        "INSERT OR REPLACE INTO assets(uri, kind, span_start, span_end, snippet, thumb, vec) "
++        "VALUES(?,?,?,?,?,?,?)",
++        a_rows,
++    )
++    if f_rows:
++        stage_c.executemany(
++            "INSERT INTO kw_fts(uri, span_start, kind, text) VALUES(?,?,?,?)",
++            f_rows,
++        )
++    if fp_row is not None:
++        placeholders = ",".join("?" for _ in fp_cols)
++        stage_c.execute(
++            f"INSERT OR REPLACE INTO fingerprints({col_sql}) VALUES({placeholders})",
++            fp_row,
++        )
++    return True
++
++
 +def _parse_bool_env(name: str, default: bool = False) -> bool:
 +    raw = os.environ.get(name)
 +    if raw is None or not raw.strip():
@@ -895,10 +971,88 @@ index e5b5d5a..dcc9f18 100644
 +                fn()
 +
 +
++def _uncollapsed_abs_parts(path: str) -> list[str]:
++    """Return uncollapsed absolute path segments (preserving '..' for traversal checks)."""
++    raw = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
++    return [seg for seg in raw.split(os.sep) if seg and seg != "."]
++
++
++def _resolve_roots(roots: list[str]) -> tuple[list[str], dict[str, str]]:
++    """Validate non-symlink roots and check in-library anchor confinement."""
++    import stat as _stat
++    bad = [p for p in roots if not os.path.isdir(p) or os.path.islink(p.rstrip(os.sep) or os.sep)]
++    if bad:
++        raise ValueError("expected non-symlink directory path(s): " + ", ".join(bad))
++    real_roots = [os.path.realpath(p) for p in roots]
++    configured_raw = os.environ.get("BIBLIOTHEQUE_REINDEX_PATH", "").strip()
++    configured_root = None
++    configured_abs = None
++    if configured_raw:
++        cfg_exp = os.path.expanduser(configured_raw)
++        if os.path.isdir(cfg_exp) and not os.path.islink(cfg_exp.rstrip(os.sep) or os.sep):
++            configured_abs = os.path.abspath(cfg_exp)
++            configured_root = os.path.realpath(cfg_exp)
++    root_anchors: dict[str, str] = {}
++    if configured_root is not None:
++        for orig_p, real_p in zip(roots, real_roots):
++            raw_parts = _uncollapsed_abs_parts(orig_p)
++            abs_p = os.path.abspath(orig_p)
++            cur = os.sep
++            entered_idx = None
++            if os.path.realpath(cur) == configured_root:
++                entered_idx = 0
++            else:
++                for idx, seg in enumerate(raw_parts):
++                    cur = os.path.join(cur, seg)
++                    if os.path.realpath(cur) == configured_root:
++                        entered_idx = idx + 1
++                        break
++            if entered_idx is not None:
++                rem_parts = raw_parts[entered_idx:]
++                if ".." in rem_parts:
++                    raise ValueError(
++                        "reindex refused: in-library source root must not contain '..' segments."
++                    )
++                cur_chk = configured_root
++                for seg in rem_parts:
++                    cur_chk = os.path.join(cur_chk, seg)
++                    try:
++                        st_c = os.lstat(cur_chk)
++                    except OSError:
++                        raise ValueError("reindex refused: source root is not accessible.") from None
++                    if not _stat.S_ISDIR(st_c.st_mode):
++                        raise ValueError(
++                            "reindex refused: in-library source root must not traverse symlinks."
++                        )
++                if os.path.realpath(cur_chk) != real_p:
++                    raise ValueError(
++                        "reindex refused: in-library source root must not traverse symlinks."
++                    )
++                if rem_parts:
++                    root_anchors[real_p] = configured_root
++            elif (
++                abs_p == configured_root
++                or abs_p.startswith(configured_root + os.sep)
++                or (
++                    configured_abs is not None
++                    and (abs_p == configured_abs or abs_p.startswith(configured_abs + os.sep))
++                )
++                or real_p == configured_root
++                or real_p.startswith(configured_root + os.sep)
++            ):
++                raise ValueError(
++                    "reindex refused: in-library source root must not traverse symlinks."
++                )
++    return list(dict.fromkeys(real_roots)), root_anchors
++
++
 +def _validate_subtree_no_symlinks(root_real: str, subtree_raw: str) -> str:
 +    """Validate subtree is an existing non-symlink directory under root_real
 +    with no symlink or dot-prefixed intermediate segments."""
-+    norm = os.path.abspath(os.path.expanduser(subtree_raw))
++    expanded = os.path.expanduser(subtree_raw)
++    if ".." in expanded.split(os.sep):
++        raise ValueError("subtree path contains a disallowed segment.")
++    norm = os.path.abspath(expanded)
 +    try:
 +        rel = os.path.relpath(norm, root_real)
 +    except ValueError:
@@ -935,7 +1089,7 @@ index e5b5d5a..dcc9f18 100644
  def main() -> int:
      ap = argparse.ArgumentParser(description="Re-embed the given source roots "
                                               "with the currently-loaded embedder.")
-@@ -36,41 +120,397 @@ def main() -> int:
+@@ -36,41 +252,449 @@ def main() -> int:
                                               "store does not remember them)")
      ap.add_argument("--root", default=None, help="corpus root (default: config/env)"
                      )
@@ -967,34 +1121,51 @@ index e5b5d5a..dcc9f18 100644
      root = a.root or DEFAULT_ROOT
      roots = [os.path.expanduser(p) for p in a.paths]
 -    bad = [p for p in roots if not os.path.exists(p)]
-+    bad = [p for p in roots if not os.path.isdir(p) or os.path.islink(p.rstrip(os.sep) or os.sep)]
-     if bad:
+-    if bad:
 -        print("no such path:", ", ".join(bad), file=sys.stderr)
-+        print("expected non-symlink directory path(s):", ", ".join(bad), file=sys.stderr)
-+        return 1
-+    real_roots = [os.path.realpath(p) for p in roots]
-+    if a.subtree is not None and (len(real_roots) != 1 or a.full or a.replace):
++    if a.subtree is not None and (len(roots) != 1 or a.full or a.replace):
 +        print(
 +            "reindex refused: --subtree requires exactly one root and cannot be combined with --full or --replace.",
 +            file=sys.stderr,
 +        )
          return 1
 -    c = store.connect(root)
-+    corpus_dir = os.path.join(root, ".corpus")
-+    os.makedirs(corpus_dir, exist_ok=True)
-+    lock_fd = open(os.path.join(corpus_dir, ".reindex.lock"), "a+")
-+    subtree_real = None
-+    is_subtree = False
-+    stage_root = None
-+    stage_c = None
-+    cleanup_stage = False
      try:
 -        # Nothing is deleted before the roots check: a typo'd run must not
 -        # fingerprint-wipe a healthy store.
 -        c.execute("DELETE FROM fingerprints")
 -        c.commit()
++        _resolve_roots(roots)
++    except ValueError as ex:
++        print(str(ex), file=sys.stderr)
++        return 1
++    corpus_dir = os.path.join(root, ".corpus")
++    os.makedirs(corpus_dir, exist_ok=True)
++    lock_path = os.path.join(corpus_dir, ".reindex.lock")
++    try:
++        lock_raw_fd = os.open(
++            lock_path,
++            os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
++            0o600,
++        )
++    except OSError as ex:
++        detail = f"{type(ex).__name__} (errno {ex.errno})" if a.summary_only else str(ex)
++        print(f"reindex failed: {detail}; live store left unchanged.", file=sys.stderr)
++        return 1
++    lock_fd = os.fdopen(lock_raw_fd, "a+")
++    subtree_real = None
++    is_subtree = False
++    stage_root = None
++    stage_c = None
++    cleanup_stage = False
++    try:
 +        if fcntl is not None:
 +            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
++        try:
++            real_roots, root_anchors = _resolve_roots(roots)
++        except ValueError as ex:
++            print(str(ex), file=sys.stderr)
++            return 1
 +        if a.subtree is not None:
 +            try:
 +                cand_sub = _validate_subtree_no_symlinks(real_roots[0], a.subtree)
@@ -1015,7 +1186,9 @@ index e5b5d5a..dcc9f18 100644
 +        had_existing_rows = False
 +        existing_stamp = None
 +        incremental_mode = False
++        preserve_skipped = False
 +        resumed_stage = False
++        origin_policy = "initial"
 +        stage_meta_path = os.path.join(stage_root, "stage-meta.json")
 +        expected_stage_meta = {
 +            "stamp": stamp,
@@ -1065,6 +1238,17 @@ index e5b5d5a..dcc9f18 100644
 +            finally:
 +                existing_c.close()
 +
++        current_policy = (
++            "full"
++            if a.full
++            else "replace"
++            if a.replace
++            else "stamp"
++            if (live_db_exists and existing_stamp != stamp)
++            else "incremental"
++            if live_db_exists
++            else "initial"
++        )
 +        # Resume a matching prior full-root staging store unless --full or --subtree was requested.
 +        if (
 +            (not is_subtree)
@@ -1078,7 +1262,10 @@ index e5b5d5a..dcc9f18 100644
 +                    stage_meta = json.load(fh)
 +            except (FileNotFoundError, json.JSONDecodeError):
 +                stage_meta = None
-+            if stage_meta == expected_stage_meta:
++            if (
++                isinstance(stage_meta, dict)
++                and all(stage_meta.get(k) == v for k, v in expected_stage_meta.items())
++            ):
 +                cand_c = None
 +                try:
 +                    cand_c = store.connect(stage_root)
@@ -1089,6 +1276,18 @@ index e5b5d5a..dcc9f18 100644
 +                    cand_c = None
 +                    resumed_stage = True
 +                    incremental_mode = True
++                    raw_policy = stage_meta.get("policy")
++                    origin_policy = (
++                        raw_policy
++                        if raw_policy in ("incremental", "replace", "full", "stamp", "initial")
++                        else "unknown"
++                    )
++                    preserve_skipped = (
++                        origin_policy == "incremental"
++                        and live_db_exists
++                        and (not a.replace)
++                        and (existing_stamp == stamp)
++                    )
 +                    print(
 +                        f"resuming staged reindex from prior interrupted run "
 +                        f"({cached_uris} cached file(s))",
@@ -1108,6 +1307,7 @@ index e5b5d5a..dcc9f18 100644
 +                shutil.rmtree(stage_root)
 +            os.makedirs(stage_root, exist_ok=False)
 +            stage_c = store.connect(stage_root)
++            origin_policy = current_policy
 +            if live_db_exists and (not a.full) and (not a.replace) and existing_stamp == stamp:
 +                existing_c = store.connect(root)
 +                try:
@@ -1115,13 +1315,14 @@ index e5b5d5a..dcc9f18 100644
 +                finally:
 +                    existing_c.close()
 +                incremental_mode = True
++                preserve_skipped = True
 +            elif had_existing_rows and existing_stamp != stamp:
 +                print(
 +                    f"embedder stamp changed ({existing_stamp!r} -> {stamp!r}); performing full rebuild",
 +                    file=sys.stderr,
 +                )
 +            if not is_subtree:
-+                _write_stage_meta(stage_meta_path, expected_stage_meta)
++                _write_stage_meta(stage_meta_path, {**expected_stage_meta, "policy": origin_policy})
 +        walk_roots = [subtree_real] if is_subtree else real_roots
 +        ex_root = real_roots[0] if is_subtree else None
          total_added = 0
@@ -1134,6 +1335,8 @@ index e5b5d5a..dcc9f18 100644
 +        total_systemic_skips = 0
 +        total_reaped = 0
 +        kept_uris: set[str] = set()
++        skipped_kept_uris: set[str] = set()
++        walk_seen_uris: set[str] = set()
 +        for p in walk_roots:
 +            res = ing.index_dir(
 +                stage_c,
@@ -1141,6 +1344,8 @@ index e5b5d5a..dcc9f18 100644
 +                incremental=incremental_mode,
 +                kept_uris=kept_uris,
 +                exclude_root=ex_root,
++                skipped_kept_uris=skipped_kept_uris,
++                seen_uris=walk_seen_uris,
 +            )
              total_added += res["added"]
 -            print(f"[{p}]", res)
@@ -1201,10 +1406,13 @@ index e5b5d5a..dcc9f18 100644
 +                file=sys.stderr,
 +            )
 +            return 1
++        if resumed_stage and not preserve_skipped and skipped_kept_uris:
++            for uri in sorted(skipped_kept_uris):
++                _delete_uri(stage_c, uri)
++            stage_c.commit()
 +        if (
 +            resumed_stage
-+            and live_db_exists
-+            and existing_stamp == stamp
++            and preserve_skipped
 +            and total_fatal_skips > 0
 +            and kept_uris
 +        ):
@@ -1212,61 +1420,60 @@ index e5b5d5a..dcc9f18 100644
 +                row[0]
 +                for row in stage_c.execute("SELECT DISTINCT uri FROM assets").fetchall()
 +            }
-+            missing_kept = sorted(kept_uris - staged_uris)
-+            if missing_kept:
++            missing_kept = kept_uris - staged_uris
++            restore_candidates = sorted(missing_kept | skipped_kept_uris)
++            if restore_candidates:
 +                live_ro = store.connect(root)
 +                try:
 +                    live_dim = store.get_meta(live_ro, "vec_dim")
 +                    stage_dim = store.get_meta(stage_c, "vec_dim")
 +                    if live_dim is None or stage_dim is None or live_dim == stage_dim:
 +                        restored = 0
-+                        for uri in missing_kept:
-+                            a_rows = live_ro.execute(
-+                                "SELECT uri, kind, span_start, span_end, snippet, thumb, vec "
-+                                "FROM assets WHERE uri = ?",
-+                                (uri,),
-+                            ).fetchall()
-+                            if not a_rows:
-+                                continue
-+                            f_rows = live_ro.execute(
-+                                "SELECT uri, span_start, kind, text FROM kw_fts WHERE uri = ?",
-+                                (uri,),
-+                            ).fetchall()
-+                            fp_row = live_ro.execute(
-+                                "SELECT uri, fp FROM fingerprints WHERE uri = ?",
++                        for uri in restore_candidates:
++                            live_has = live_ro.execute(
++                                "SELECT 1 FROM assets WHERE uri = ? LIMIT 1",
 +                                (uri,),
 +                            ).fetchone()
-+                            stage_c.executemany(
-+                                "INSERT OR REPLACE INTO assets(uri, kind, span_start, span_end, snippet, thumb, vec) "
-+                                "VALUES(?,?,?,?,?,?,?)",
-+                                a_rows,
-+                            )
-+                            stage_c.execute("DELETE FROM kw_fts WHERE uri = ?", (uri,))
-+                            if f_rows:
-+                                stage_c.executemany(
-+                                    "INSERT INTO kw_fts(uri, span_start, kind, text) VALUES(?,?,?,?)",
-+                                    f_rows,
-+                                )
-+                            if fp_row is not None:
-+                                stage_c.execute(
-+                                    "INSERT OR REPLACE INTO fingerprints(uri, fp) VALUES(?,?)",
-+                                    fp_row,
-+                                )
-+                            else:
-+                                stage_c.execute("DELETE FROM fingerprints WHERE uri = ?", (uri,))
-+                            restored += 1
++                            if not live_has:
++                                if uri in skipped_kept_uris and uri in staged_uris:
++                                    _delete_uri(stage_c, uri)
++                                    restored += 1
++                                continue
++                            if uri not in missing_kept:
++                                live_fp_row = live_ro.execute(
++                                    "SELECT fp FROM fingerprints WHERE uri = ?",
++                                    (uri,),
++                                ).fetchone()
++                                stage_fp_row = stage_c.execute(
++                                    "SELECT fp FROM fingerprints WHERE uri = ?",
++                                    (uri,),
++                                ).fetchone()
++                                live_fp = live_fp_row[0] if live_fp_row is not None else None
++                                stage_fp = stage_fp_row[0] if stage_fp_row is not None else None
++                                if live_fp == stage_fp:
++                                    continue
++                                disk_fp = ing._fingerprint(uri)
++                                if stage_fp and disk_fp and stage_fp == disk_fp and live_fp != disk_fp:
++                                    continue
++                            if _copy_uri_from_live(live_ro, stage_c, uri):
++                                restored += 1
 +                        if restored:
 +                            stage_c.commit()
 +                finally:
 +                    live_ro.close()
-+        if total_processed == 0 and total_unchanged == 0 and total_skipped > 0 and total_reaped == 0:
++        staged_rows = stage_c.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
++        if (
++            total_processed == 0
++            and total_unchanged == 0
++            and total_skipped > 0
++            and (staged_rows == 0 or total_reaped == 0)
++        ):
 +            print(
 +                f"reindex failed: 0 files indexed and {total_skipped} skipped; "
 +                "live store left unchanged.",
 +                file=sys.stderr,
 +            )
 +            return 1
-+        staged_rows = stage_c.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
 +        if staged_rows == 0 and had_existing_rows and not a.replace:
 +            print(
 +                "reindex refused: staged corpus is empty while live store has indexed documents; "
@@ -1296,7 +1503,7 @@ index e5b5d5a..dcc9f18 100644
 +                )
 +                return 1
 +        expected_dim = str(widths[0] // 4) if widths else None
-+        partial_label = "preserved if previously indexed" if incremental_mode else "omitted"
++        partial_label = "preserved if previously indexed" if preserve_skipped else "omitted"
 +        partial_note = (
 +            f" ({total_fatal_skips} file skip(s) {partial_label})"
 +            if total_fatal_skips > 0
@@ -1359,10 +1566,10 @@ index e5b5d5a..dcc9f18 100644
  if __name__ == "__main__":
 diff --git a/tests/test_remote_reindex.py b/tests/test_remote_reindex.py
 new file mode 100644
-index 0000000..2f87bed
+index 0000000..2910dad
 --- /dev/null
 +++ b/tests/test_remote_reindex.py
-@@ -0,0 +1,898 @@
+@@ -0,0 +1,1248 @@
 +#!/usr/bin/env python3
 +"""Unit tests for remote text embeddings, resumable staged reindex, and ENOENT handling."""
 +from __future__ import annotations
@@ -2257,6 +2464,356 @@ index 0000000..2f87bed
 +            self.assertFalse(any(p.endswith(".txt") for p in rp_calls), rp_calls)
 +        finally:
 +            c.close()
++
++    def test_resumed_stage_does_not_overwrite_newer_live_subtree_update(self) -> None:
++        root = self.tmp / "store-resume-overwrite"
++        note = self.curated / "note.txt"
++        note.write_text("version one content long enough to pass minimum extraction length easily")
++        self.assertEqual(self._run(root, str(self.docs)), 0)
++
++        # Full-root run fails on keep.txt, leaving a resumable stage with note.txt v1.
++        orig_index_file = ingest.index_file
++
++        def fail_keep(c, path, **kw):
++            if os.path.basename(path) == "keep.txt":
++                return 0, [{"uri": path, "code": "timeout", "detail": "synthetic"}]
++            return orig_index_file(c, path, **kw)
++
++        (self.docs / "keep.txt").write_text("updated keep content long enough to pass minimum extraction length")
++        with mock.patch.object(ingest, "index_file", side_effect=fail_keep):
++            self.assertEqual(self._run(root, str(self.docs)), 1)
++
++        # Intervening subtree refresh publishes note.txt v2 to live DB.
++        note.write_text("version two content long enough to pass minimum extraction length easily")
++        st = os.stat(note)
++        os.utime(note, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
++        self.assertEqual(self._run(root, "--subtree", str(self.curated), str(self.docs)), 0)
++
++        # Resumed full-root run skips note.txt transiently with --skip-failed-files.
++        def fail_note(c, path, **kw):
++            if os.path.basename(path) == "note.txt":
++                return 0, [{"uri": path, "code": "timeout", "detail": "synthetic"}]
++            return orig_index_file(c, path, **kw)
++
++        with mock.patch.object(ingest, "index_file", side_effect=fail_note):
++            self.assertEqual(self._run(root, "--skip-failed-files", str(self.docs)), 0)
++
++        c = store.connect(str(root))
++        try:
++            snips = [
++                r[0] for r in c.execute(
++                    "SELECT snippet FROM assets WHERE uri = ? AND span_start >= 0",
++                    (os.path.realpath(note),),
++                ).fetchall()
++            ]
++        finally:
++            c.close()
++        self.assertTrue(any("version two" in s for s in snips), snips)
++        self.assertFalse(any("version one" in s for s in snips), snips)
++
++    def test_resumed_stage_does_not_downgrade_on_equal_mtime_different_size(self) -> None:
++        root = self.tmp / "store-resume-eq-mt"
++        note = self.curated / "note.txt"
++        note.write_text("older version one content long enough to pass min extraction length", encoding="utf-8")
++        st1 = os.stat(note)
++        self.assertEqual(self._run(root, str(self.docs)), 0)
++
++        # Stage a newer version with the exact same mtime_ns and larger size, failing on keep.txt.
++        note.write_text(
++            "newer staged version two content long enough to pass min extraction length with extra bytes",
++            encoding="utf-8",
++        )
++        os.utime(note, ns=(st1.st_atime_ns, st1.st_mtime_ns))
++        orig_index_file = ingest.index_file
++
++        def fail_keep(c, path, **kw):
++            if os.path.basename(path) == "keep.txt":
++                return 0, [{"uri": path, "code": "timeout", "detail": "synthetic"}]
++            return orig_index_file(c, path, **kw)
++
++        with mock.patch.object(ingest, "index_file", side_effect=fail_keep):
++            self.assertEqual(self._run(root, str(self.docs)), 1)
++
++        # Resume and transiently skip note.txt -> must keep staged v2, not downgrade to live v1.
++        def fail_note(c, path, **kw):
++            if os.path.basename(path) == "note.txt":
++                return 0, [{"uri": path, "code": "timeout", "detail": "synthetic"}]
++            return orig_index_file(c, path, **kw)
++
++        with mock.patch.object(ingest, "index_file", side_effect=fail_note):
++            self.assertEqual(self._run(root, "--skip-failed-files", str(self.docs)), 0)
++
++        c = store.connect(str(root))
++        try:
++            snips = [
++                r[0] for r in c.execute(
++                    "SELECT snippet FROM assets WHERE uri = ? AND span_start >= 0",
++                    (os.path.realpath(note),),
++                ).fetchall()
++            ]
++        finally:
++            c.close()
++        self.assertTrue(any("newer staged version two" in s for s in snips), snips)
++        self.assertFalse(any("older version one" in s for s in snips), snips)
++
++    def test_resumed_stage_prefers_live_on_equal_mtime_subtree_and_replace_omits_skipped(self) -> None:
++        # 1) Subtree publishes v2 with same mtime_ns and larger size; resumed stage holds v1 -> live v2 wins.
++        root = self.tmp / "store-resume-live-eq-mt"
++        note = self.curated / "note.txt"
++        note.write_text("older staged v1 content long enough to pass min extraction length", encoding="utf-8")
++        st1 = os.stat(note)
++        self.assertEqual(self._run(root, str(self.docs)), 0)
++
++        (self.docs / "keep.txt").write_text("updated keep text long enough to pass min extraction length")
++        orig_index_file = ingest.index_file
++
++        def fail_keep(c, path, **kw):
++            if os.path.basename(path) == "keep.txt":
++                return 0, [{"uri": path, "code": "timeout", "detail": "synthetic"}]
++            return orig_index_file(c, path, **kw)
++
++        with mock.patch.object(ingest, "index_file", side_effect=fail_keep):
++            self.assertEqual(self._run(root, str(self.docs)), 1)
++
++        note.write_text(
++            "newer live subtree v2 content long enough to pass min extraction length with extra bytes",
++            encoding="utf-8",
++        )
++        os.utime(note, ns=(st1.st_atime_ns, st1.st_mtime_ns))
++        self.assertEqual(self._run(root, "--subtree", str(self.curated), str(self.docs)), 0)
++
++        def fail_note(c, path, **kw):
++            if os.path.basename(path) == "note.txt":
++                return 0, [{"uri": path, "code": "timeout", "detail": "synthetic"}]
++            return orig_index_file(c, path, **kw)
++
++        with mock.patch.object(ingest, "index_file", side_effect=fail_note):
++            self.assertEqual(self._run(root, "--skip-failed-files", str(self.docs)), 0)
++
++        c = store.connect(str(root))
++        try:
++            snips = [
++                r[0] for r in c.execute(
++                    "SELECT snippet FROM assets WHERE uri = ? AND span_start >= 0",
++                    (os.path.realpath(note),),
++                ).fetchall()
++            ]
++        finally:
++            c.close()
++        self.assertTrue(any("newer live subtree v2" in s for s in snips), snips)
++        self.assertFalse(any("older staged v1" in s for s in snips), snips)
++
++        # 2) Failed --replace followed by --replace --skip-failed-files must omit skipped docs.
++        r2 = self.tmp / "store-replace-skip"
++        self.assertEqual(self._run(r2, str(self.docs)), 0)
++        with mock.patch.object(ingest, "index_file", side_effect=fail_note):
++            self.assertEqual(self._run(r2, "--replace", str(self.docs)), 1)
++        with mock.patch.object(ingest, "index_file", side_effect=fail_note):
++            self.assertEqual(self._run(r2, "--replace", "--skip-failed-files", str(self.docs)), 0)
++        c2 = store.connect(str(r2))
++        try:
++            uris = sorted(os.path.basename(r[0]) for r in c2.execute("SELECT DISTINCT uri FROM assets").fetchall())
++        finally:
++            c2.close()
++        self.assertNotIn("note.txt", uris)
++
++    def test_resumed_replace_omits_previously_staged_skipped_doc_and_no_resurrect(self) -> None:
++        # 1) First --replace caches note.txt and fails on keep.txt; on retry note.txt changes and fails -> must omit note.txt.
++        root = self.tmp / "store-replace-cached"
++        self.assertEqual(self._run(root, str(self.docs)), 0)
++        orig_index_file = ingest.index_file
++
++        def fail_keep(c, path, **kw):
++            if os.path.basename(path) == "keep.txt":
++                return 0, [{"uri": path, "code": "timeout", "detail": "synthetic"}]
++            return orig_index_file(c, path, **kw)
++
++        def fail_note(c, path, **kw):
++            if os.path.basename(path) == "note.txt":
++                return 0, [{"uri": path, "code": "timeout", "detail": "synthetic"}]
++            return orig_index_file(c, path, **kw)
++
++        with mock.patch.object(ingest, "index_file", side_effect=fail_keep):
++            self.assertEqual(self._run(root, "--replace", str(self.docs)), 1)
++        note = self.curated / "note.txt"
++        note.write_text("modified note content long enough to pass min extraction length", encoding="utf-8")
++        with mock.patch.object(ingest, "index_file", side_effect=fail_note):
++            self.assertEqual(self._run(root, "--replace", "--skip-failed-files", str(self.docs)), 0)
++        c = store.connect(str(root))
++        try:
++            uris = sorted(os.path.basename(r[0]) for r in c.execute("SELECT DISTINCT uri FROM assets").fetchall())
++        finally:
++            c.close()
++        self.assertNotIn("note.txt", uris)
++
++        # 2) Subtree removes note.txt while interrupted stage holds it; resumed --skip-failed-files must not resurrect it.
++        r2 = self.tmp / "store-no-resurrect"
++        note.write_text("live note content long enough to pass min extraction length", encoding="utf-8")
++        self.assertEqual(self._run(r2, str(self.docs)), 0)
++        (self.docs / "keep.txt").write_text("updated keep text long enough to pass min extraction length")
++        with mock.patch.object(ingest, "index_file", side_effect=fail_keep):
++            self.assertEqual(self._run(r2, str(self.docs)), 1)
++        note.unlink()
++        self.assertEqual(self._run(r2, "--subtree", str(self.curated), str(self.docs)), 0)
++        note.write_text("replacement note content long enough to pass min extraction length", encoding="utf-8")
++        with mock.patch.object(ingest, "index_file", side_effect=fail_note):
++            self.assertEqual(self._run(r2, "--skip-failed-files", str(self.docs)), 0)
++        c2 = store.connect(str(r2))
++        try:
++            uris2 = sorted(os.path.basename(r[0]) for r in c2.execute("SELECT DISTINCT uri FROM assets").fetchall())
++        finally:
++            c2.close()
++        self.assertNotIn("note.txt", uris2)
++
++    def test_resumed_replace_all_failed_refuses_and_full_resume_never_mixes_old_vectors(self) -> None:
++        # 1) --replace caches A, fails B; A deleted; retry --replace --skip-failed-files while B fails -> refuses!
++        root = self.tmp / "store-replace-empty"
++        docs = self.tmp / "rep-empty-docs"
++        docs.mkdir()
++        a_path = docs / "a.txt"
++        b_path = docs / "b.txt"
++        a_path.write_text("alpha doc content long enough to pass minimum extraction length", encoding="utf-8")
++        b_path.write_text("beta doc content long enough to pass minimum extraction length", encoding="utf-8")
++        self.assertEqual(self._run(root, str(docs)), 0)
++
++        orig_index_file = ingest.index_file
++
++        def fail_b(c, path, **kw):
++            if os.path.basename(path) == "b.txt":
++                return 0, [{"uri": path, "code": "timeout", "detail": "synthetic"}]
++            return orig_index_file(c, path, **kw)
++
++        with mock.patch.object(ingest, "index_file", side_effect=fail_b):
++            self.assertEqual(self._run(root, "--replace", str(docs)), 1)
++        a_path.unlink()
++        with mock.patch.object(ingest, "index_file", side_effect=fail_b):
++            self.assertEqual(self._run(root, "--replace", "--skip-failed-files", str(docs)), 1)
++        c = store.connect(str(root))
++        try:
++            uris = sorted(os.path.basename(r[0]) for r in c.execute("SELECT DISTINCT uri FROM assets").fetchall())
++        finally:
++            c.close()
++        self.assertEqual(uris, ["a.txt", "b.txt"])
++
++        # 2) --full embeds A with new weights and fails B; ordinary retry --skip-failed-files must NOT restore B's old vectors!
++        r2 = self.tmp / "store-full-nomix"
++        d2 = self.tmp / "full-nomix-docs"
++        d2.mkdir()
++        (d2 / "a.txt").write_text("alpha doc content long enough to pass minimum extraction length", encoding="utf-8")
++        (d2 / "b.txt").write_text("beta doc content long enough to pass minimum extraction length", encoding="utf-8")
++        old_vec = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
++        new_vec = np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32)
++        with mock.patch.object(ingest, "embed_docs", side_effect=lambda ts: [old_vec for _ in ts]), \
++             mock.patch.object(ingest, "embed_doc", return_value=old_vec), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(r2), str(d2)]):
++            self.assertEqual(reindex.main(), 0)
++        with mock.patch.object(ingest, "embed_docs", side_effect=lambda ts: [new_vec for _ in ts]), \
++             mock.patch.object(ingest, "embed_doc", return_value=new_vec), \
++             mock.patch.object(ingest, "index_file", side_effect=fail_b), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(r2), "--full", str(d2)]):
++            self.assertEqual(reindex.main(), 1)
++        # Ordinary retry with --skip-failed-files (no --full) must preserve full policy -> omit B, publish only A with new_vec.
++        with mock.patch.object(ingest, "embed_docs", side_effect=lambda ts: [new_vec for _ in ts]), \
++             mock.patch.object(ingest, "embed_doc", return_value=new_vec), \
++             mock.patch.object(ingest, "index_file", side_effect=fail_b), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(r2), "--skip-failed-files", str(d2)]):
++            self.assertEqual(reindex.main(), 0)
++        c2 = store.connect(str(r2))
++        try:
++            uris2 = sorted(os.path.basename(r[0]) for r in c2.execute("SELECT DISTINCT uri FROM assets").fetchall())
++            vecs = [store.dec(r[0]) for r in c2.execute("SELECT vec FROM assets").fetchall()]
++        finally:
++            c2.close()
++        self.assertEqual(uris2, ["a.txt"])
++        self.assertTrue(all(np.allclose(v, new_vec) for v in vecs))
++
++        # 3) Pre-policy stage-meta.json (missing "policy") fails closed on resume (no old-vector restore).
++        r3 = self.tmp / "store-legacy-meta"
++        d3 = self.tmp / "legacy-meta-docs"
++        d3.mkdir()
++        (d3 / "a.txt").write_text("alpha doc content long enough to pass minimum extraction length", encoding="utf-8")
++        (d3 / "b.txt").write_text("beta doc content long enough to pass minimum extraction length", encoding="utf-8")
++        with mock.patch.object(ingest, "embed_docs", side_effect=lambda ts: [old_vec for _ in ts]), \
++             mock.patch.object(ingest, "embed_doc", return_value=old_vec), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(r3), str(d3)]):
++            self.assertEqual(reindex.main(), 0)
++        with mock.patch.object(ingest, "embed_docs", side_effect=lambda ts: [new_vec for _ in ts]), \
++             mock.patch.object(ingest, "embed_doc", return_value=new_vec), \
++             mock.patch.object(ingest, "index_file", side_effect=fail_b), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(r3), "--full", str(d3)]):
++            self.assertEqual(reindex.main(), 1)
++        meta_p = r3 / ".corpus" / ".reindex-stage" / "stage-meta.json"
++        meta = json.loads(meta_p.read_text(encoding="utf-8"))
++        meta.pop("policy", None)
++        meta_p.write_text(json.dumps(meta), encoding="utf-8")
++        with mock.patch.object(ingest, "embed_docs", side_effect=lambda ts: [new_vec for _ in ts]), \
++             mock.patch.object(ingest, "embed_doc", return_value=new_vec), \
++             mock.patch.object(ingest, "index_file", side_effect=fail_b), \
++             mock.patch.object(sys, "argv", ["reindex.py", "--root", str(r3), "--skip-failed-files", str(d3)]):
++            self.assertEqual(reindex.main(), 0)
++        c3 = store.connect(str(r3))
++        try:
++            uris3 = sorted(os.path.basename(r[0]) for r in c3.execute("SELECT DISTINCT uri FROM assets").fetchall())
++            vecs3 = [store.dec(r[0]) for r in c3.execute("SELECT vec FROM assets").fetchall()]
++        finally:
++            c3.close()
++        self.assertEqual(uris3, ["a.txt"])
++        self.assertTrue(all(np.allclose(v, new_vec) for v in vecs3))
++
++    def test_resolve_roots_blocks_dotdot_symlink_escape_anchors_external_link_and_lock_nofollow(self) -> None:
++        lib = self.tmp / "anchor-lib"
++        sub = lib / "a" / "b"
++        sub.mkdir(parents=True)
++        sibling = self.tmp / "sibling-dir"
++        sibling.mkdir()
++        outside = self.tmp / "outside-parent" / "target"
++        (outside / "sub").mkdir(parents=True)
++        (lib / "escape").symlink_to(outside, target_is_directory=True)
++        ext_link = self.tmp / "ext-lib-link"
++        ext_link.symlink_to(lib, target_is_directory=True)
++        ext_sub_link = self.tmp / "ext-sub-link"
++        ext_sub_link.symlink_to(lib / "a", target_is_directory=True)
++        (lib / "a_link").symlink_to(lib / "a", target_is_directory=True)
++
++        with mock.patch.dict(os.environ, {"BIBLIOTHEQUE_REINDEX_PATH": str(lib)}):
++            # 1) '..' traversing a symlink inside BIBLIOTHEQUE_REINDEX_PATH must be refused
++            #    even when lexical abspath collapses to or above BIBLIOTHEQUE_REINDEX_PATH.
++            for escaped in (
++                str(lib / "escape" / ".."),
++                str(lib / "escape" / ".." / ".."),
++            ):
++                with self.assertRaisesRegex(ValueError, "must not contain"):
++                    reindex._resolve_roots([escaped])
++
++            # 2) Entering BIBLIOTHEQUE_REINDEX_PATH through a preceding '..' segment or
++            #    external symlink and escaping via an in-library symlink (or entering a
++            #    subdirectory directly via an external symlink) must be refused.
++            for sym_escape in (
++                str(sibling / ".." / "anchor-lib" / "escape" / "sub"),
++                str(ext_link / "escape" / "sub"),
++                str(ext_link / "a_link" / "b"),
++                str(ext_sub_link / "b"),
++            ):
++                with self.assertRaisesRegex(ValueError, "must not traverse symlinks"):
++                    reindex._resolve_roots([sym_escape])
++
++            # 3) Entering BIBLIOTHEQUE_REINDEX_PATH through an external symlink to the root
++            #    still anchors real subdirectories to BIBLIOTHEQUE_REINDEX_PATH.
++            real_roots, anchors = reindex._resolve_roots([str(ext_link / "a" / "b")])
++            self.assertEqual(real_roots, [os.path.realpath(str(sub))])
++            self.assertEqual(anchors, {os.path.realpath(str(sub)): os.path.realpath(str(lib))})
++
++        # 4) --subtree rejects raw '..' segments instead of silently collapsing to root.
++        with self.assertRaisesRegex(ValueError, "disallowed segment"):
++            reindex._validate_subtree_no_symlinks(os.path.realpath(str(lib)), str(lib / "a" / ".."))
++
++        # 5) Symlinked .reindex.lock fails closed with O_NOFOLLOW.
++        lock_store = self.tmp / "store-lock-sym"
++        (lock_store / ".corpus").mkdir(parents=True)
++        decoy = self.tmp / "decoy.lock"
++        decoy.write_text("do not touch", encoding="utf-8")
++        (lock_store / ".corpus" / ".reindex.lock").symlink_to(decoy)
++        self.assertEqual(self._run(lock_store, str(self.docs)), 1)
 +
 +
 +if __name__ == "__main__":
