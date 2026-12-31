@@ -157,8 +157,9 @@ make up`, or `down` then `up` via `./scripts/sidecars.py`).
 - `bibliotheque_browse`: Lists indexed directories (with recursive file counts)
   and files up to a requested depth with `limit` and `offset` pagination,
   returning `/data/pdfs` paths (also accepts paths relative to `/data/pdfs`).
-- `bibliotheque_status`: Reports indexed row counts by kind, active embedder,
-  and indexed documents root (plus `last_reindex` when
+- `bibliotheque_status`: Reports indexed row counts (`total` and `counts` by
+  kind), distinct indexed file count (`uris`), active embedder, and indexed
+  documents root (plus `last_reindex` when
   `BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true`).
 - `bibliotheque_reindex` (when `BIBLIOTHEQUE_ALLOW_MCP_REINDEX=true`): Starts a
   single-flight background incremental reindex of `/data/pdfs` or an optional

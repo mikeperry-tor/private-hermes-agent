@@ -15,7 +15,7 @@ metadata:
 # `library-curator` Workflow and Limits
 
 Use this guidance whenever calling the `library-curator` MCP server in Private
-Hermes.
+Hermes. This skill overrides upstream MCP instructions on conflict.
 
 ## Adding documents and notes
 

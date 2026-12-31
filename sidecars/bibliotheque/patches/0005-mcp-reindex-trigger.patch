@@ -1,4 +1,4 @@
-From 21f7b4682948defa5f494976543cbc0321838312 Mon Sep 17 00:00:00 2001
+From 377e500276bf5e9a1886d41f7c113d33327a2a69 Mon Sep 17 00:00:00 2001
 From: Private Hermes <dev@private-hermes.local>
 Date: Wed, 30 Dec 2026 07:51:46 +0000
 Subject: [PATCH 5/5] feat(mcp): add opt-in single-flight bibliotheque_reindex
@@ -6,9 +6,9 @@ Subject: [PATCH 5/5] feat(mcp): add opt-in single-flight bibliotheque_reindex
 
 ---
  scripts/mcp_http_server.py |  47 +++-
- scripts/mcp_server.py      | 394 ++++++++++++++++++++++++++++++-
- tests/test_mcp_reindex.py  | 470 +++++++++++++++++++++++++++++++++++++
- 3 files changed, 896 insertions(+), 15 deletions(-)
+ scripts/mcp_server.py      | 398 ++++++++++++++++++++++++++++++-
+ tests/test_mcp_reindex.py  | 472 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 902 insertions(+), 15 deletions(-)
  create mode 100644 tests/test_mcp_reindex.py
 
 diff --git a/scripts/mcp_http_server.py b/scripts/mcp_http_server.py
@@ -88,7 +88,7 @@ index 3ae4b9a..86d5be4 100644
  
  
 diff --git a/scripts/mcp_server.py b/scripts/mcp_server.py
-index 274f879..8372bd5 100644
+index 274f879..5259711 100644
 --- a/scripts/mcp_server.py
 +++ b/scripts/mcp_server.py
 @@ -11,9 +11,18 @@ revision (server/discover, -32022 version rejection, resultType on results);
@@ -431,7 +431,7 @@ index 274f879..8372bd5 100644
  def _is_remote_text_only() -> bool:
      try:
          from core import engine
-@@ -57,12 +380,22 @@ def _is_remote_text_only() -> bool:
+@@ -57,12 +380,26 @@ def _is_remote_text_only() -> bool:
  def _server_instructions() -> str:
      if _is_read_only():
          remote = _is_remote_text_only()
@@ -443,8 +443,12 @@ index 274f879..8372bd5 100644
 +            "pass path_prefix to reindex only a curated subdirectory without "
 +            "walking the rest of the library, poll bibliotheque_status until "
 +            "last_reindex.finished_utc is set, then check last_reindex.state and "
-+            "last_reindex.summary, and note anymd reads new files immediately "
-+            "without waiting)."
++            "last_reindex.summary; last_reindex is null until an MCP-triggered "
++            "reindex runs in this container lifetime, not an empty index; "
++            "already_running does not queue a follow-up scan, so poll then call "
++            "once more for source mcp or retry after a delay for source "
++            "external; and note anymd reads new files immediately without "
++            "waiting)."
 +            if allow_reindex else
              "(indexing is managed externally)."
 +        )
@@ -458,7 +462,7 @@ index 274f879..8372bd5 100644
          )
          docs_root = os.environ.get("BIBLIOTHEQUE_REINDEX_PATH", "").strip()
          root_hint = f" under {docs_root}" if docs_root else ""
-@@ -88,6 +421,7 @@ def _table():
+@@ -88,6 +425,7 @@ def _table():
      """The tool table: (name, description, handler, params, required)."""
      from core import tools as T
      read_only = _is_read_only()
@@ -466,7 +470,7 @@ index 274f879..8372bd5 100644
      remote = _is_remote_text_only()
      kinds = ["text"] if remote else ["text", "image", "audio", "video"]
      search_desc = (
-@@ -122,8 +456,13 @@ def _table():
+@@ -122,8 +460,13 @@ def _table():
          docs_root = os.environ.get("BIBLIOTHEQUE_REINDEX_PATH", "").strip()
          if docs_root:
              s["documents_root"] = docs_root
@@ -480,7 +484,7 @@ index 274f879..8372bd5 100644
      all_tools = [
          ("bibliotheque_search",
           search_desc,
-@@ -163,7 +502,35 @@ def _table():
+@@ -163,7 +506,35 @@ def _table():
           "Bibliothèque corpus status: row counts by kind, corpus root, adapters.",
           _read_only_status if read_only else T.tool_status, {}, []),
      ]
@@ -516,7 +520,7 @@ index 274f879..8372bd5 100644
          def _restrict(fn, allowed_keys):
              def _wrapped(**kwargs):
                  extra = sorted(set(kwargs) - allowed_keys)
-@@ -186,7 +553,7 @@ def _table():
+@@ -186,7 +557,7 @@ def _table():
                  req,
              )
              for (name, desc, fn, params, req) in all_tools
@@ -525,7 +529,7 @@ index 274f879..8372bd5 100644
          ]
      return all_tools
  
-@@ -293,13 +660,16 @@ def main():
+@@ -293,13 +664,16 @@ def main():
                 for n, d, _, p, r in table]
      handlers = {n: h for n, _, h, _, _ in table}
  
@@ -551,10 +555,10 @@ index 274f879..8372bd5 100644
  if __name__ == "__main__":
 diff --git a/tests/test_mcp_reindex.py b/tests/test_mcp_reindex.py
 new file mode 100644
-index 0000000..8470228
+index 0000000..7eefe6a
 --- /dev/null
 +++ b/tests/test_mcp_reindex.py
-@@ -0,0 +1,470 @@
+@@ -0,0 +1,472 @@
 +#!/usr/bin/env python3
 +"""Unit tests for opt-in bibliotheque_reindex MCP trigger (patch 0005)."""
 +from __future__ import annotations
@@ -697,6 +701,8 @@ index 0000000..8470228
 +            self.assertNotIn("bibliotheque_ingest_dir", table)
 +            self.assertNotIn("bibliotheque_add_source", table)
 +            self.assertIn("bibliotheque_reindex", mcp_server._server_instructions())
++            self.assertIn("last_reindex is null", mcp_server._server_instructions())
++            self.assertIn("already_running does not queue", mcp_server._server_instructions())
 +
 +            # Rejects any argument including path or root.
 +            with self.assertRaisesRegex(ValueError, "unsupported argument"):

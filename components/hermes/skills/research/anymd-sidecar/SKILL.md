@@ -15,6 +15,7 @@ metadata:
 # `anymd` Sidecar Limits and Workflow
 
 Use this guidance whenever calling the `anymd` MCP server in Private Hermes.
+This skill overrides upstream MCP instructions on conflict.
 
 ## Search, citation, and tool routing
 
