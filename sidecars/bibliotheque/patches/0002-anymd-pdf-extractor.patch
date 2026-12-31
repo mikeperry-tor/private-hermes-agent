@@ -1,19 +1,19 @@
-From 5a2c365c54bbb6ad1998850b0c15a3dda768b9b7 Mon Sep 17 00:00:00 2001
+From 0804d2e452e3eafc217e95d8249f629fb6fefc80 Mon Sep 17 00:00:00 2001
 From: Private Hermes <dev@private-hermes.local>
 Date: Sat, 19 Dec 2026 17:48:07 +0000
-Subject: [PATCH 2/5] feat(pdf): add opt-in anymd PDF extractor in pdf_worker
+Subject: [PATCH] feat(pdf): add opt-in anymd PDF extractor in pdf_worker
 
 ---
- core/ingest.py                    | 123 ++++++++++++++-
- tests/test_anymd_pdf_extractor.py | 240 ++++++++++++++++++++++++++++++
- 2 files changed, 362 insertions(+), 1 deletion(-)
+ core/ingest.py                    | 129 ++++++++++-
+ tests/test_anymd_pdf_extractor.py | 369 ++++++++++++++++++++++++++++++
+ 2 files changed, 497 insertions(+), 1 deletion(-)
  create mode 100644 tests/test_anymd_pdf_extractor.py
 
 diff --git a/core/ingest.py b/core/ingest.py
-index a911939..cbde993 100644
+index e208cc7..320ac9e 100644
 --- a/core/ingest.py
 +++ b/core/ingest.py
-@@ -426,14 +426,135 @@ def _anydoc_text(path: str) -> str:
+@@ -426,14 +426,141 @@ def _anydoc_text(path: str) -> str:
          raise ConverterError("corrupt_format", "anydoc worker emitted invalid UTF-8") from ex
  
  
@@ -62,29 +62,35 @@ index a911939..cbde993 100644
 +        run_env["TMPDIR"] = tmpdir
 +        run_env["TEMP"] = tmpdir
 +        run_env["TMP"] = tmpdir
-+        proc = subprocess.Popen(
++        with subprocess.Popen(
 +            cmd,
 +            stdout=subprocess.PIPE,
 +            stderr=subprocess.PIPE,
 +            env=run_env,
 +            start_new_session=(os.name == "posix"),
-+        )
-+        try:
-+            stdout, stderr = proc.communicate(timeout=timeout)
-+        except subprocess.TimeoutExpired:
-+            if os.name == "posix":
-+                try:
-+                    os.killpg(proc.pid, signal.SIGKILL)
-+                except ProcessLookupError:
-+                    pass
-+            else:
-+                proc.kill()
++        ) as proc:
 +            try:
-+                proc.communicate(timeout=5)
-+            except Exception:
-+                proc.wait()
-+            raise
-+        return subprocess.CompletedProcess(cmd, proc.returncode, stdout=stdout, stderr=stderr)
++                stdout, stderr = proc.communicate(timeout=timeout)
++            except BaseException:
++                if proc.returncode is None:
++                    if os.name == "posix":
++                        try:
++                            os.killpg(proc.pid, signal.SIGKILL)
++                        except ProcessLookupError:
++                            pass
++                        except PermissionError:
++                            try:
++                                proc.kill()
++                            except ProcessLookupError:
++                                pass
++                    else:
++                        try:
++                            proc.kill()
++                        except (ProcessLookupError, PermissionError):
++                            pass
++                    proc.wait()
++                raise
++            return subprocess.CompletedProcess(cmd, proc.returncode, stdout=stdout, stderr=stderr)
 +
 +
 +def _anymd_pdf_text(path: str) -> str:
@@ -152,10 +158,10 @@ index a911939..cbde993 100644
              r = _run_converter([sys.executable, worker, path],
 diff --git a/tests/test_anymd_pdf_extractor.py b/tests/test_anymd_pdf_extractor.py
 new file mode 100644
-index 0000000..2361dc7
+index 0000000..8b08a11
 --- /dev/null
 +++ b/tests/test_anymd_pdf_extractor.py
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,369 @@
 +#!/usr/bin/env python3
 +"""Unit tests for the opt-in anymd PDF extractor in core.ingest."""
 +from __future__ import annotations
@@ -352,36 +358,165 @@ index 0000000..2361dc7
 +        if os.name != "posix":
 +            self.skipTest("process-group kill test is POSIX-only")
 +        pid_file = Path(self._td.name) / "grandchild.pid"
++        pid_tmp = Path(self._td.name) / "grandchild.pid.tmp"
 +        tmp_record = Path(self._td.name) / "tmpdir.path"
 +        script = (
 +            f'printf "%s" "$TMPDIR" > "{tmp_record}"; '
 +            'touch "$TMPDIR/rendered-page.png"; '
-+            f'sleep 30 & echo $! > "{pid_file}"; '
++            f'sleep 30 & printf "%s" "$!" > "{pid_tmp}" && mv "{pid_tmp}" "{pid_file}"; '
 +            'wait'
 +        )
 +        with self.assertRaises(subprocess.TimeoutExpired):
-+            ingest._run_anymd_process(["sh", "-c", script], env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")}, timeout=0.3)
++            ingest._run_anymd_process(["sh", "-c", script], env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")}, timeout=0.8)
 +
 +        recorded_tmp = tmp_record.read_text().strip()
 +        self.assertTrue(recorded_tmp)
 +        self.assertFalse(os.path.exists(recorded_tmp))
-+        if pid_file.exists() and pid_file.read_text().strip():
-+            gpid = int(pid_file.read_text().strip())
-+            time.sleep(0.05)
-+            try:
-+                os.waitpid(gpid, os.WNOHANG)
-+            except ChildProcessError:
-+                pass
-+            alive = True
-+            try:
-+                os.kill(gpid, 0)
-+            except ProcessLookupError:
++        self.assertTrue(pid_file.exists(), "grandchild pid file was not written before timeout")
++        gpid_text = pid_file.read_text().strip()
++        self.assertTrue(gpid_text, "grandchild pid file was empty")
++        gpid = int(gpid_text)
++        time.sleep(0.05)
++        try:
++            os.waitpid(gpid, os.WNOHANG)
++        except ChildProcessError:
++            pass
++        alive = True
++        try:
++            os.kill(gpid, 0)
++        except ProcessLookupError:
++            alive = False
++        if alive and os.path.isfile(f"/proc/{gpid}/status"):
++            status_text = Path(f"/proc/{gpid}/status").read_text(encoding="utf-8", errors="replace")
++            if "State:\tZ" in status_text:
 +                alive = False
-+            if alive and os.path.isfile(f"/proc/{gpid}/status"):
-+                status_text = Path(f"/proc/{gpid}/status").read_text(encoding="utf-8", errors="replace")
-+                if "State:\tZ" in status_text:
-+                    alive = False
-+            self.assertFalse(alive, f"grandchild {gpid} still running after process-group kill")
++        self.assertFalse(alive, f"grandchild {gpid} still running after process-group kill")
++
++    def test_system_exit_kills_process_group_and_cleans_tmpdir(self) -> None:
++        if os.name != "posix":
++            self.skipTest("process-group kill test is POSIX-only")
++        pid_file = Path(self._td.name) / "sigterm_grandchild.pid"
++        pid_tmp = Path(self._td.name) / "sigterm_grandchild.pid.tmp"
++        tmp_record = Path(self._td.name) / "sigterm_tmpdir.path"
++        script = (
++            f'printf "%s" "$TMPDIR" > "{tmp_record}"; '
++            'touch "$TMPDIR/in-flight.png"; '
++            f'sleep 30 & printf "%s" "$!" > "{pid_tmp}" && mv "{pid_tmp}" "{pid_file}"; '
++            'wait'
++        )
++        orig_popen = subprocess.Popen
++
++        def interrupt_popen(*args, **kwargs):
++            proc = orig_popen(*args, **kwargs)
++            orig_comm = proc.communicate
++            first = [True]
++
++            def raising_comm(*c_args, **c_kwargs):
++                if first[0]:
++                    first[0] = False
++                    deadline = time.monotonic() + 2.0
++                    while not (pid_file.exists() and pid_file.read_text().strip()):
++                        if time.monotonic() > deadline:
++                            break
++                        time.sleep(0.02)
++                    raise SystemExit(143)
++                return orig_comm(*c_args, **c_kwargs)
++
++            proc.communicate = raising_comm
++            return proc
++
++        with mock.patch.object(subprocess, "Popen", side_effect=interrupt_popen):
++            with self.assertRaises(SystemExit) as ctx:
++                ingest._run_anymd_process(
++                    ["sh", "-c", script],
++                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
++                    timeout=10.0,
++                )
++        self.assertEqual(ctx.exception.code, 143)
++        recorded_tmp = tmp_record.read_text().strip()
++        self.assertTrue(recorded_tmp)
++        self.assertFalse(os.path.exists(recorded_tmp))
++        self.assertTrue(pid_file.exists(), "grandchild pid file was not written before SystemExit")
++        gpid_text = pid_file.read_text().strip()
++        self.assertTrue(gpid_text, "grandchild pid file was empty")
++        gpid = int(gpid_text)
++        time.sleep(0.05)
++        try:
++            os.waitpid(gpid, os.WNOHANG)
++        except ChildProcessError:
++            pass
++        alive = True
++        try:
++            os.kill(gpid, 0)
++        except ProcessLookupError:
++            alive = False
++        if alive and os.path.isfile(f"/proc/{gpid}/status"):
++            status_text = Path(f"/proc/{gpid}/status").read_text(encoding="utf-8", errors="replace")
++            if "State:\tZ" in status_text:
++                alive = False
++        self.assertFalse(alive, f"grandchild {gpid} still running after SystemExit kill")
++
++    def test_system_exit_skips_killpg_after_reap_and_handles_permission_error(self) -> None:
++        if os.name != "posix":
++            self.skipTest("process-group kill test is POSIX-only")
++        orig_popen = subprocess.Popen
++
++        # 1) When proc.communicate() has already reaped the child (returncode set)
++        #    before SystemExit arrives, os.killpg must not be called on the reaped PID.
++        tmp_reaped = Path(self._td.name) / "reaped_tmpdir.path"
++
++        def reaped_popen(*args, **kwargs):
++            proc = orig_popen(*args, **kwargs)
++            orig_comm = proc.communicate
++
++            def raising_after_reap(*c_args, **c_kwargs):
++                orig_comm(*c_args, **c_kwargs)
++                raise SystemExit(143)
++
++            proc.communicate = raising_after_reap
++            return proc
++
++        with mock.patch.object(subprocess, "Popen", side_effect=reaped_popen), \
++             mock.patch.object(os, "killpg") as killpg_mock:
++            with self.assertRaises(SystemExit) as ctx:
++                ingest._run_anymd_process(
++                    ["sh", "-c", f'printf "%s" "$TMPDIR" > "{tmp_reaped}"'],
++                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
++                    timeout=5.0,
++                )
++        self.assertEqual(ctx.exception.code, 143)
++        killpg_mock.assert_not_called()
++        self.assertFalse(os.path.exists(tmp_reaped.read_text().strip()))
++
++        # 2) When os.killpg raises PermissionError (e.g., zombie on macOS/BSD),
++        #    _run_anymd_process falls back to proc.kill(), reaps the child,
++        #    removes TMPDIR, and re-raises SystemExit(143) intact.
++        tmp_eperm = Path(self._td.name) / "eperm_tmpdir.path"
++
++        def running_popen(*args, **kwargs):
++            proc = orig_popen(*args, **kwargs)
++
++            def raising_comm(*c_args, **c_kwargs):
++                deadline = time.monotonic() + 2.0
++                while not (tmp_eperm.exists() and tmp_eperm.read_text().strip()):
++                    if time.monotonic() > deadline:
++                        break
++                    time.sleep(0.02)
++                raise SystemExit(143)
++
++            proc.communicate = raising_comm
++            return proc
++
++        with mock.patch.object(subprocess, "Popen", side_effect=running_popen), \
++             mock.patch.object(os, "killpg", side_effect=PermissionError("Operation not permitted")):
++            with self.assertRaises(SystemExit) as ctx2:
++                ingest._run_anymd_process(
++                    ["sh", "-c", f'printf "%s" "$TMPDIR" > "{tmp_eperm}"; exec sleep 30'],
++                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
++                    timeout=5.0,
++                )
++        self.assertEqual(ctx2.exception.code, 143)
++        self.assertFalse(os.path.exists(tmp_eperm.read_text().strip()))
 +
 +    def test_real_anymd_binary_extracts_fixture_pdf(self) -> None:
 +        if not shutil.which("anymd"):
