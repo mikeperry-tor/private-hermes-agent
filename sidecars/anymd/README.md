@@ -88,8 +88,8 @@ up`, or `down` then `up` via `./scripts/sidecars.py`).
   to `read`.
 - `search`: Searches one file, multiple files, directories (recursive and
   `.gitignore`-aware), or URLs with `mode` (`auto`, `literal`, or `ranked`
-  BM25) and optional `glob` filtering, returning file, page, slide, or sheet
-  locator, and matched snippets.
+  BM25) and optional `glob` filtering, returning file paths, page, slide, or
+  sheet locators, and matched snippets.
 - `inspect`: Document evidence operations for PDFs (`inspect`, `render_page`,
   `extract_regions`, `ocr_pages`, `analyze_regions`, `structure`, and
   `compare`). `cite_check`, `video_timeline`, and `render_frame` require an

@@ -24,7 +24,7 @@ Hermes.
   `bibliotheque_browse`, `bibliotheque_search`, and `anymd` (accepting either
   absolute `/data/pdfs/...` paths or paths relative to `/data/pdfs`). Call
   `curated_status` if you need to check `writable_root` (for example
-  `/data/pdfs` for whole-library curation or `/data/pdfs/curated` for a
+  `/data/pdfs` for whole-library curation or `/data/pdfs/hermes_curated` for a
   dedicated subdirectory).
 - **Public HTTP(S) URLs:** Use `curated_fetch_url(url, dst)` for direct public
   PDFs and documents. It routes through Tor without `anymd`'s 30-second timeout
@@ -65,7 +65,7 @@ Hermes.
   cloud-backed corpora and can hit unrelated library errors), call
   `curated_status` to read `writable_root` and pass that path as `path_prefix`
   to `bibliotheque_reindex` whenever `writable_root` is a subdirectory under
-  `/data/pdfs` (for example `path_prefix="/data/pdfs/curated"`). Subtree
+  `/data/pdfs` (for example `path_prefix="/data/pdfs/hermes_curated"`). Subtree
   reindexing requires an existing index built with the same embedder; if it
   fails with a message requesting a full reindex, retry once without
   `path_prefix`. For adding or updating files in one folder, you may pass the

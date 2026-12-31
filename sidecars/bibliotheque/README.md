@@ -137,9 +137,10 @@ separate local index inside `hermes`.
   `true` to skip individual files that fail to read or time out during
   reindexing instead of aborting the whole index update. Incremental runs keep
   old entries for skipped files, while `--full`, `--replace`, and
-  embedder-stamp-change rebuilds omit skipped files and drop their prior rows. Systemic errors (embedding failures,
-  dimension mismatches, missing `anymd`, `anydoc`, or OCR dependency,
-  disappearing roots, or empty output) still abort publication.
+  embedder-stamp-change rebuilds omit skipped files and drop their prior rows.
+  Systemic errors (embedding failures, dimension mismatches, missing `anymd`,
+  `anydoc`, or OCR dependency, disappearing roots, or empty output) still abort
+  publication.
 
 After editing `sidecars/bibliotheque/.env`, recreate the sidecar (`make down &&
 make up`, or `down` then `up` via `./scripts/sidecars.py`).

@@ -11,8 +11,8 @@ reorganize curated subdirectories.
 
 - **Dedicated subdirectory inside your library (recommended):** Set
   `CURATOR_DOCS_DIR` to a subfolder inside `BIBLIOTHEQUE_DOCS_DIR` and
-  `ANYMD_DOCS_DIR` (for example `/path/to/documents/curated`). `anymd` and
-  `bibliotheque` keep read-only access to the whole library, while
+  `ANYMD_DOCS_DIR` (for example `/path/to/documents/hermes_curated`). `anymd`
+  and `bibliotheque` keep read-only access to the whole library, while
   `library-curator` can write only inside that subfolder.
 - **Whole library:** Set `CURATOR_DOCS_DIR` equal to `BIBLIOTHEQUE_DOCS_DIR`
   and `ANYMD_DOCS_DIR` (for example `/path/to/documents`) to let the agent
@@ -38,7 +38,7 @@ used.
 ## Quick start (recommended)
 
 1. **Create the curated subdirectory** inside your document library (for
-   example `mkdir -p /path/to/documents/curated`). `compose.yaml` sets
+   example `mkdir -p /path/to/documents/hermes_curated`). `compose.yaml` sets
    `create_host_path: false`, so an unmounted path such as a locked Cryptomator
    vault fails startup visibly instead of creating an empty folder.
 
@@ -51,7 +51,7 @@ used.
    ```
 
    ```env
-   CURATOR_DOCS_DIR=/path/to/documents/curated
+   CURATOR_DOCS_DIR=/path/to/documents/hermes_curated
    CURATOR_HTTP_TOKEN=<output of openssl rand -hex 32>
    ```
 
@@ -102,7 +102,7 @@ used.
 - `CURATOR_DOCS_DIR` (required): Absolute host path to the folder the agent
   may write into. Point it at a dedicated subdirectory inside
   `BIBLIOTHEQUE_DOCS_DIR` and `ANYMD_DOCS_DIR` (such as
-  `/path/to/documents/curated`) to isolate writes from the rest of your
+  `/path/to/documents/hermes_curated`) to isolate writes from the rest of your
   library, at `BIBLIOTHEQUE_DOCS_DIR` itself to curate the whole tree (pair
   with `CURATOR_ALLOW_REORG=false` for append-only whole-library mode), or
   outside the library for standalone curation. Keep it disjoint from
@@ -181,7 +181,7 @@ missing):
   ```sh
   setfacl -R -m u:"$USER":rwX,u:10000:rwX,u:10001:rX,u:10006:rX \
     -m d:u:"$USER":rwX,d:u:10000:rwX,d:u:10001:rX,d:u:10006:rX \
-    /path/to/documents/curated
+    /path/to/documents/hermes_curated
   ```
 
 - **Rootless Podman** (inside your user namespace, where container UID `0`
@@ -190,7 +190,7 @@ missing):
   ```sh
   podman unshare setfacl -R -m u:0:rwX,u:10000:rwX,u:10001:rX,u:10006:rX \
     -m d:u:0:rwX,d:u:10000:rwX,d:u:10001:rX,d:u:10006:rX \
-    /path/to/documents/curated
+    /path/to/documents/hermes_curated
   ```
 
 Without the `acl` package, you must fall back to permissive modes (such as
