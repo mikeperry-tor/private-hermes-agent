@@ -40,7 +40,7 @@ _MODERN = "2026-07-28"
 _VER_KEY = "io.modelcontextprotocol/protocolVersion"
 _LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 
-# 12 MiB JSON frame cap accommodates up to 10 MiB UTF-8 text in curated_save_text.
+# 12 MiB JSON frame cap accommodates up to 10 MiB UTF-8 text in curator_store_text.
 _MAX_JSON_BODY = 12 * 1024 * 1024
 _MAX_INLINE_TEXT_CAP = 10 * 1024 * 1024
 _MAX_REDIRECTS = 10
@@ -1089,7 +1089,7 @@ class CuratorService:
                 detail = {"path": pub_path, "existing_sha256": existing_sha, "existing_size": existing_size}
                 raise CuratorError(
                     "conflict",
-                    "Destination already exists with different content; choose a new path or use curated_replace.",
+                    "Destination already exists with different content; choose a new path or use curator_replace.",
                     detail,
                 )
         except FileNotFoundError:
@@ -1281,7 +1281,7 @@ class CuratorService:
             "truncated": truncated,
         }
 
-    def tool_save_text(self, dst: str, content: str) -> dict:
+    def tool_store_text(self, dst: str, content: str) -> dict:
         dst_parts = self.config.resolve_library_path(dst, field="dst")
         relpath = "/".join(dst_parts)
         self._check_ext(relpath, text_only=True)
@@ -1551,7 +1551,7 @@ class CuratorService:
         if has_drop == has_content:
             raise CuratorError(
                 "invalid_argument",
-                "Provide exactly one of drop_path or content for curated_replace.",
+                "Provide exactly one of drop_path or content for curator_replace.",
             )
 
         drop_root_fd = None
@@ -1855,14 +1855,14 @@ def _instructions(cfg: CuratorConfig) -> str:
         path_hint = " Use relative paths inside the standalone curated library."
         trash_hint = ".trash/"
     reorg = (
-        " Reorganization tools (curated_move, curated_replace, curated_archive) are enabled;"
+        " Reorganization tools (curator_move, curator_replace, curator_archive) are enabled;"
         f" archived and replaced files move into {trash_hint}."
         if cfg.allow_reorg
         else " Append-only mode is active (CURATOR_ALLOW_REORG=false)."
     )
     return (
-        "Curated document library manager. Use curated_fetch_url for public HTTP(S) documents,"
-        " curated_save_text for Markdown or text notes, and curated_promote for files staged in"
+        "Curated document library manager. Use curator_fetch_url for public HTTP(S) documents,"
+        " curator_store_text for Markdown or text notes, and curator_promote for files staged in"
         f" /mnt/library-drop.{path_hint}{reorg}"
     )
 
@@ -1905,7 +1905,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
         trash_loc = ".trash/<utc-stamp>/..."
     tools = [
         (
-            "curated_list",
+            "curator_list",
             "List directories and files in the curated library (metadata-only by default;"
             " set include_sha256=true only when hashes are needed).",
             service.tool_list,
@@ -1919,7 +1919,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             [],
         ),
         (
-            "curated_fetch_url",
+            "curator_fetch_url",
             "Fetch a public HTTP(S) document over Tor and save it into the curated library"
             " (auto-creating missing parent directories; rejects conflicts without overwriting).",
             service.tool_fetch_url,
@@ -1930,10 +1930,10 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             ["url", "dst"],
         ),
         (
-            "curated_save_text",
-            "Save a UTF-8 text or Markdown document directly into the curated library"
+            "curator_store_text",
+            "Store a UTF-8 text or Markdown document directly into the curated library"
             " (auto-creating missing parent directories; rejects conflicts without overwriting).",
-            service.tool_save_text,
+            service.tool_store_text,
             {
                 "dst": {"type": "string", "description": text_dst_desc},
                 "content": {"type": "string", "description": "UTF-8 text content"},
@@ -1941,7 +1941,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             ["dst", "content"],
         ),
         (
-            "curated_promote",
+            "curator_promote",
             "Promote a regular file staged in /mnt/library-drop into the curated library"
             " (auto-creating missing parent directories, copying to a fresh inode, and removing"
             " the drop file on success).",
@@ -1953,7 +1953,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
             ["drop_path", "dst"],
         ),
         (
-            "curated_status",
+            "curator_status",
             "Report curated library configuration, allowed extensions, and bounded pending drop count.",
             service.tool_status,
             {},
@@ -1963,7 +1963,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
     if cfg.allow_reorg:
         tools.extend([
             (
-                "curated_move",
+                "curator_move",
                 "Move or rename a file or directory within the curated library"
                 " (auto-creating missing destination parents; never overwrites an existing target).",
                 service.tool_move,
@@ -1978,7 +1978,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
                 ["src", "dst"],
             ),
             (
-                "curated_replace",
+                "curator_replace",
                 "Compare-and-swap replace an existing file in the curated library using expected_sha256"
                 f" and either drop_path or content, archiving the previous version to {trash_loc}.",
                 service.tool_replace,
@@ -1991,7 +1991,7 @@ def build_tool_table(service: CuratorService) -> list[tuple[str, str, object, di
                 ["dst", "expected_sha256"],
             ),
             (
-                "curated_archive",
+                "curator_archive",
                 f"Soft-delete a file or directory by moving it into {trash_loc}.",
                 service.tool_archive,
                 {

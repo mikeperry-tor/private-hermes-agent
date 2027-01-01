@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import stat
@@ -279,10 +280,18 @@ class CuratorServiceTests(unittest.TestCase):
         self.assertIn("not drop_path", curator._instructions(svc_sub.config))
         self.assertIn("bare paths like 'a.md'", curator._instructions(svc_sub.config))
         schemas = {name: params for name, _d, _fn, params, _r in curator.build_tool_table(svc_sub)}
-        self.assertIn("/data/library/curated", schemas["curated_save_text"]["dst"]["description"])
-        self.assertIn("do not omit 'curated/'", schemas["curated_save_text"]["dst"]["description"])
-        self.assertIn("do not omit 'curated/'", schemas["curated_promote"]["dst"]["description"])
-        self.assertIn("'/data/library/curated'", schemas["curated_list"]["path_prefix"]["description"])
+        self.assertIn("/data/library/curated", schemas["curator_store_text"]["dst"]["description"])
+        self.assertIn("do not omit 'curated/'", schemas["curator_store_text"]["dst"]["description"])
+        # Tool names must not match Hermes's WebUI Library ARTIFACT_PRODUCER_TOOL_RE,
+        # which would scrape unreachable sidecar /data/library/... paths into Library.
+        producer_re = re.compile(
+            r"(?:^|_)(?:creat(?:e|ion)|download|export|generat(?:e|ion)|render|save|speech|tts|write)(?:_|$)",
+            re.IGNORECASE,
+        )
+        for tool_name in schemas:
+            self.assertIsNone(producer_re.search(f"mcp__library_curator__{tool_name}"), tool_name)
+        self.assertIn("do not omit 'curated/'", schemas["curator_promote"]["dst"]["description"])
+        self.assertIn("'/data/library/curated'", schemas["curator_list"]["path_prefix"]["description"])
         # A /data/library/notes root must never claim 'notes/a.md' is rejected.
         svc_notes = self._service(library_prefix="/data/library/notes")
         notes_inst = curator._instructions(svc_notes.config)
@@ -294,14 +303,14 @@ class CuratorServiceTests(unittest.TestCase):
         self.assertEqual(err_ctx.exception.code, "outside_writable_root")
         self.assertIn("bare paths without 'curated/'", err_ctx.exception.message)
 
-        res = svc_sub.tool_save_text("/data/library/curated/notes/a.md", "hello subdir")
+        res = svc_sub.tool_store_text("/data/library/curated/notes/a.md", "hello subdir")
         self.assertEqual(res["path"], "/data/library/curated/notes/a.md")
         self.assertNotIn("relpath", res)
         self.assertNotIn("anymd_path", res)
         self.assertEqual((self.curated / "notes/a.md").read_text(), "hello subdir")
 
         # Relative-to-/data/library path also works and produces identical canonical /data/library/... output.
-        res2 = svc_sub.tool_save_text("curated/notes/b.md", "hello relative")
+        res2 = svc_sub.tool_store_text("curated/notes/b.md", "hello relative")
         self.assertEqual(res2["path"], "/data/library/curated/notes/b.md")
 
         # Listing with empty, absolute, or relative prefix formats base, dirs, files, and hydrates sha256.
@@ -345,7 +354,7 @@ class CuratorServiceTests(unittest.TestCase):
             "/etc/passwd",
         ):
             with self.assertRaises(curator.CuratorError, msg=f"accepted {outside!r}") as ctx:
-                svc_sub.tool_save_text(outside, "nope")
+                svc_sub.tool_store_text(outside, "nope")
             self.assertEqual(ctx.exception.code, "outside_writable_root")
             self.assertEqual(ctx.exception.detail, {"writable_root": "/data/library/curated"})
 
@@ -365,7 +374,7 @@ class CuratorServiceTests(unittest.TestCase):
             "curated",
         ):
             with self.assertRaises(curator.CuratorError, msg=f"accepted mutating {bad!r}") as ctx:
-                svc_sub.tool_save_text(bad, "nope")
+                svc_sub.tool_store_text(bad, "nope")
             self.assertEqual(ctx.exception.code, "invalid_path", msg=f"wrong code for {bad!r}")
 
         for bad_list in ("/", "//", "/data/library/curated//", "/data/library/curated/../readonly"):
@@ -376,42 +385,42 @@ class CuratorServiceTests(unittest.TestCase):
         # 2. Whole-library mode: /data/library accepts both /data/library/... and root-relative paths.
         svc_whole = self._service(library_prefix="/data/library")
         self.assertEqual(svc_whole.tool_status()["writable_root"], "/data/library")
-        w1 = svc_whole.tool_save_text("whole/note.md", "whole library")
+        w1 = svc_whole.tool_store_text("whole/note.md", "whole library")
         self.assertEqual(w1["path"], "/data/library/whole/note.md")
-        w2 = svc_whole.tool_save_text("/data/library/whole/note2.md", "whole library abs")
+        w2 = svc_whole.tool_store_text("/data/library/whole/note2.md", "whole library abs")
         self.assertEqual(w2["path"], "/data/library/whole/note2.md")
         wlist = svc_whole.tool_list(path_prefix="/data/library/", depth=2)
         self.assertEqual(wlist["base"], "/data/library")
         self.assertIn("/data/library/whole/note.md", [f["path"] for f in wlist["files"]])
         with self.assertRaises(curator.CuratorError) as ctx:
-            svc_whole.tool_save_text("/data/library", "root target")
+            svc_whole.tool_store_text("/data/library", "root target")
         self.assertEqual(ctx.exception.code, "invalid_path")
         with self.assertRaises(curator.CuratorError) as ctx:
-            svc_whole.tool_save_text("/data/library2/evil.md", "sibling")
+            svc_whole.tool_store_text("/data/library2/evil.md", "sibling")
         self.assertEqual(ctx.exception.code, "outside_writable_root")
 
         # 3. Standalone mode reports writable_root=None and rejects absolute paths.
         svc_standalone = self._service(library_prefix="")
         self.assertIsNone(svc_standalone.tool_status()["writable_root"])
         with self.assertRaises(curator.CuratorError) as ctx:
-            svc_standalone.tool_save_text("/data/library/a.md", "nope")
+            svc_standalone.tool_store_text("/data/library/a.md", "nope")
         self.assertEqual(ctx.exception.code, "invalid_path")
 
-    def test_save_text_subdirs_conflicts_and_extension_guard(self) -> None:
+    def test_store_text_subdirs_conflicts_and_extension_guard(self) -> None:
         svc = self._service(library_prefix="/data/library/curated")
-        res = svc.tool_save_text("/data/library/curated/research/2026/notes.md", "# Hello\nBody text\n")
+        res = svc.tool_store_text("/data/library/curated/research/2026/notes.md", "# Hello\nBody text\n")
         self.assertEqual(res["status"], "created")
         self.assertEqual(res["path"], "/data/library/curated/research/2026/notes.md")
         self.assertEqual((self.curated / "research/2026/notes.md").read_text(), "# Hello\nBody text\n")
 
         # Identical content is idempotent unchanged.
-        same = svc.tool_save_text("curated/research/2026/notes.md", "# Hello\nBody text\n")
+        same = svc.tool_store_text("curated/research/2026/notes.md", "# Hello\nBody text\n")
         self.assertEqual(same["status"], "unchanged")
         self.assertEqual(same["sha256"], res["sha256"])
 
         # Different content fails closed with conflict and existing sha256.
         with self.assertRaises(curator.CuratorError) as ctx:
-            svc.tool_save_text("/data/library/curated/research/2026/notes.md", "different")
+            svc.tool_store_text("/data/library/curated/research/2026/notes.md", "different")
         self.assertEqual(ctx.exception.code, "conflict")
         self.assertEqual(ctx.exception.detail["existing_sha256"], res["sha256"])
         self.assertEqual(ctx.exception.detail["path"], "/data/library/curated/research/2026/notes.md")
@@ -429,17 +438,17 @@ class CuratorServiceTests(unittest.TestCase):
             "curated/\ud800.md",
         ):
             with self.assertRaises(curator.CuratorError, msg=f"accepted {bad!r}"):
-                svc.tool_save_text(bad, "hello")
+                svc.tool_store_text(bad, "hello")
         with self.assertRaises(curator.CuratorError) as ctx:
-            svc.tool_save_text("curated/surrogate.md", "bad \ud800 text")
+            svc.tool_store_text("curated/surrogate.md", "bad \ud800 text")
         self.assertEqual(ctx.exception.code, "invalid_argument")
 
         # Segment > 200 UTF-8 bytes and depth > 16 (internal) rejected; depth == 16 allowed.
         with self.assertRaises(curator.CuratorError):
-            svc.tool_save_text("curated/" + "x" * 198 + ".md", "hello")
+            svc.tool_store_text("curated/" + "x" * 198 + ".md", "hello")
         with self.assertRaises(curator.CuratorError):
-            svc.tool_save_text("curated/" + "/".join(f"d{i}" for i in range(17)) + "/a.md", "hello")
-        deep_ok = svc.tool_save_text(
+            svc.tool_store_text("curated/" + "/".join(f"d{i}" for i in range(17)) + "/a.md", "hello")
+        deep_ok = svc.tool_store_text(
             "/data/library/curated/" + "/".join(f"d{i}" for i in range(15)) + "/a.md", "ok"
         )
         self.assertEqual(deep_ok["status"], "created")
@@ -632,7 +641,7 @@ class CuratorServiceTests(unittest.TestCase):
             svc_500.tool_fetch_url("https://example.com/doc.pdf", "web/doc.pdf")
         self.assertNotIn("SECRET_TRACEBACK", ctx.exception.message)
 
-        # Slow fetch does not block concurrent curated_list, curated_status, or curated_save_text.
+        # Slow fetch does not block concurrent curator_list, curator_status, or curator_store_text.
         started = threading.Event()
         release = threading.Event()
         pdf_bytes = b"%PDF-1.7\nconcurrent-ok\n"
@@ -657,7 +666,7 @@ class CuratorServiceTests(unittest.TestCase):
         t.start()
         self.assertTrue(started.wait(timeout=2))
         # Concurrent calls finish while fetch is still blocked on Tor I/O.
-        self.assertEqual(svc_slow.tool_save_text("notes/fast.md", "fast note")["status"], "created")
+        self.assertEqual(svc_slow.tool_store_text("notes/fast.md", "fast note")["status"], "created")
         self.assertEqual(svc_slow.tool_list()["total_directories"], 1)
         self.assertEqual(svc_slow.tool_status()["drop_pending_count"], 0)
         release.set()
@@ -667,8 +676,8 @@ class CuratorServiceTests(unittest.TestCase):
 
     def test_move_replace_archive_and_allow_reorg_toggle(self) -> None:
         svc = self._service(allow_reorg=True)
-        r1 = svc.tool_save_text("inbox/a.md", "alpha v1")
-        svc.tool_save_text("inbox/b.md", "beta")
+        r1 = svc.tool_store_text("inbox/a.md", "alpha v1")
+        svc.tool_store_text("inbox/b.md", "beta")
 
         # Extension bypass on file move rejected.
         with self.assertRaises(curator.CuratorError) as ctx:
@@ -736,7 +745,7 @@ class CuratorServiceTests(unittest.TestCase):
 
         # 200-byte filename archives cleanly inside .trash/<stamp>/<name> without growing segment length.
         long_name = "a" * 197 + ".md"
-        long_res = svc.tool_save_text(long_name, "long file")
+        long_res = svc.tool_store_text(long_name, "long file")
         arch_long = svc.tool_archive(long_name, expected_sha256=long_res["sha256"])
         self.assertEqual(arch_long["status"], "archived")
         self.assertEqual((self.curated / arch_long["trash_path"]).read_text(), "long file")
@@ -752,9 +761,9 @@ class CuratorServiceTests(unittest.TestCase):
         svc_ro = self._service(allow_reorg=False)
         router_ro = curator.MCPRouter(svc_ro)
         tool_names = [t["name"] for t in router_ro.schemas]
-        self.assertNotIn("curated_move", tool_names)
-        self.assertNotIn("curated_replace", tool_names)
-        self.assertNotIn("curated_archive", tool_names)
+        self.assertNotIn("curator_move", tool_names)
+        self.assertNotIn("curator_replace", tool_names)
+        self.assertNotIn("curator_archive", tool_names)
         with self.assertRaises(curator.CuratorError) as ctx:
             svc_ro.tool_move("inbox/b.md", "inbox/c.md")
         self.assertEqual(ctx.exception.code, "reorg_disabled")
@@ -762,7 +771,7 @@ class CuratorServiceTests(unittest.TestCase):
             "jsonrpc": "2.0",
             "id": 9,
             "method": "tools/call",
-            "params": {"name": "curated_move", "arguments": {"src": "inbox/b.md", "dst": "inbox/c.md"}},
+            "params": {"name": "curator_move", "arguments": {"src": "inbox/b.md", "dst": "inbox/c.md"}},
         })
         self.assertIn("error", rpc_resp)
 
@@ -816,7 +825,7 @@ class CuratorServiceTests(unittest.TestCase):
 
     def test_directory_move_rejects_stranding_beyond_max_depth(self) -> None:
         svc = self._service()
-        svc.tool_save_text("src/nested/doc.md", "hello")
+        svc.tool_store_text("src/nested/doc.md", "hello")
         # dst has 15 components + nested/doc.md (2 levels) = 17 > 16 -> rejected cleanly.
         deep_15 = "/".join(f"d{i}" for i in range(15))
         with self.assertRaises(curator.CuratorError) as ctx:
@@ -833,7 +842,7 @@ class CuratorServiceTests(unittest.TestCase):
 
     def test_directory_move_aborts_on_subtree_stat_error(self) -> None:
         svc = self._service()
-        svc.tool_save_text("src2/sub/doc.md", "hello")
+        svc.tool_store_text("src2/sub/doc.md", "hello")
 
         class _FailingEntry:
             name = "sub"
@@ -856,7 +865,7 @@ class CuratorServiceTests(unittest.TestCase):
 
     def test_list_include_sha256_refreshes_metadata_from_opened_fd(self) -> None:
         svc = self._service()
-        svc.tool_save_text("docs/a.md", "short")
+        svc.tool_store_text("docs/a.md", "short")
         target = self.curated / "docs/a.md"
         orig_open_reg = curator._open_regular_fd
         swapped = {"done": False}
@@ -928,8 +937,8 @@ class CuratorServiceTests(unittest.TestCase):
 
     def test_renameat2_eexist_never_falls_back(self) -> None:
         svc = self._service()
-        svc.tool_save_text("a.md", "alpha")
-        svc.tool_save_text("b.md", "beta")
+        svc.tool_store_text("a.md", "alpha")
+        svc.tool_store_text("b.md", "beta")
 
         def _fake_renameat2(*_args):
             ctypes.set_errno(errno.EEXIST)
@@ -956,7 +965,7 @@ class CuratorServiceTests(unittest.TestCase):
 
     def test_list_skips_dotfiles_and_symlinks_and_status_bounds_drop(self) -> None:
         svc = self._service()
-        svc.tool_save_text("sub/doc.md", "hello")
+        svc.tool_store_text("sub/doc.md", "hello")
         (self.curated / ".DS_Store").write_bytes(b"junk")
         (self.curated / ".trash").mkdir()
         (self.curated / ".trash" / "old.md").write_text("archived")
@@ -973,7 +982,7 @@ class CuratorServiceTests(unittest.TestCase):
                 svc.tool_list(path_prefix=bad_prefix)
 
         # Pagination + deferred include_sha256 hashing (only returned page hashed).
-        svc.tool_save_text("sub/doc2.md", "second")
+        svc.tool_store_text("sub/doc2.md", "second")
         with mock.patch.object(curator, "_hash_fd", wraps=curator._hash_fd) as m_hash:
             p1 = svc.tool_list(path_prefix="sub/", depth=1, limit=1, offset=0, include_sha256=True)
             self.assertEqual(m_hash.call_count, 1)
@@ -1125,7 +1134,7 @@ class CuratorHTTPTransportTests(unittest.TestCase):
         # Lone surrogate in JSON tool args returns structured MCP isError instead of crashing.
         surr_b = (
             '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":'
-            '{"name":"curated_save_text","arguments":{"dst":"\\ud800.md","content":"hi"}}}'
+            '{"name":"curator_store_text","arguments":{"dst":"\\ud800.md","content":"hi"}}}'
         ).encode("utf-8")
         st, raw = self._raw_post("/mcp", surr_b, self._auth_headers(surr_b))
         self.assertEqual(st, 200)
@@ -1190,7 +1199,7 @@ class CuratorHTTPTransportTests(unittest.TestCase):
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
-            "params": {"name": "curated_save_text", "arguments": {"dst": "a.md", "content": "hi", "extra": 1}},
+            "params": {"name": "curator_store_text", "arguments": {"dst": "a.md", "content": "hi", "extra": 1}},
         }).encode()
         st, raw = self._raw_post("/mcp", call_b, self._auth_headers(call_b))
         self.assertEqual(st, 200)
@@ -1220,7 +1229,7 @@ class CuratorHTTPTransportTests(unittest.TestCase):
             "method": "tools/call",
             "params": {
                 "_meta": modern_meta,
-                "name": "curated_save_text",
+                "name": "curator_store_text",
                 "arguments": {"dst": "/data/library/curated/modern.md", "content": "ok"},
             },
         }).encode()
@@ -1236,7 +1245,7 @@ class CuratorHTTPTransportTests(unittest.TestCase):
             "method": "tools/call",
             "params": {
                 "_meta": modern_meta,
-                "name": "curated_save_text",
+                "name": "curator_store_text",
                 "arguments": {"dst": "/data/library/curated/modern.sh", "content": "no"},
             },
         }).encode()

@@ -110,17 +110,17 @@ used.
   `./data/executor/`).
 - `CURATOR_HTTP_TOKEN` (required): Bearer token for HTTP MCP access
   (`openssl rand -hex 32`).
-- `CURATOR_ALLOW_REORG`: Enables `curated_move`, `curated_replace`, and
-  `curated_archive` (default `true`). Set `false` for strict append-only
+- `CURATOR_ALLOW_REORG`: Enables `curator_move`, `curator_replace`, and
+  `curator_archive` (default `true`). Set `false` for strict append-only
   curation.
 - `CURATOR_MAX_FILE_MB`: Fail-closed `max + 1` byte limit for
-  `curated_fetch_url` and `curated_promote` (default `250`).
+  `curator_fetch_url` and `curator_promote` (default `250`).
 - `CURATOR_FETCH_TIMEOUT`: Socket connect and read inactivity timeout in
-  seconds for `curated_fetch_url` (default `120`; not a whole-download
+  seconds for `curator_fetch_url` (default `120`; not a whole-download
   deadline). Hermes enforces its own default 300-second MCP tool call timeout,
   so very large or slow Tor downloads may still finish in the background after
   Hermes times out; stage slow downloads in `/mnt/library-drop` from the
-  executor and call `curated_promote` when needed.
+  executor and call `curator_promote` when needed.
 - `CURATOR_ALLOW_MEDIA`: Set `true` to add `bibliotheque`'s image, audio, and
   video extensions (for local EmbeddingGemma-2 indexing). Mutually exclusive
   with `CURATOR_ALLOWED_EXTENSIONS`.
@@ -140,26 +140,26 @@ sync. If you configured `sidecars/library-curator/.env` earlier with
 
 ## MCP tools
 
-- `curated_list`: Paginated metadata-only directory and file listing of
+- `curator_list`: Paginated metadata-only directory and file listing of
   `CURATOR_DOCS_DIR` (set `include_sha256=true` only when hashes are needed).
-- `curated_fetch_url`: Tor-routed public IPv4 HTTP(S) download with explicit
+- `curator_fetch_url`: Tor-routed public IPv4 HTTP(S) download with explicit
   SSRF and redirect validation, `/tmp` staging, and atomic create-only publish
   (auto-creates missing parent directories).
-- `curated_save_text`: Writes UTF-8 text or Markdown notes directly into
+- `curator_store_text`: Stores UTF-8 text or Markdown notes directly into
   `CURATOR_DOCS_DIR` (restricted to allowed text extensions; auto-creates
   missing parent directories).
-- `curated_promote`: Promotes a regular file staged in `/mnt/library-drop` via
+- `curator_promote`: Promotes a regular file staged in `/mnt/library-drop` via
   `O_NOFOLLOW`, `fstat(S_ISREG)`, and streamed `max + 1` bounds, copies it to a
   fresh inode in `CURATOR_DOCS_DIR`, and unlinks the verified drop file.
-- `curated_status`: Reports configuration, extension allowlists, and a bounded
+- `curator_status`: Reports configuration, extension allowlists, and a bounded
   pending drop count.
-- `curated_move` (when `CURATOR_ALLOW_REORG=true`): Moves or renames a file or
+- `curator_move` (when `CURATOR_ALLOW_REORG=true`): Moves or renames a file or
   directory within `CURATOR_DOCS_DIR`, auto-creating missing destination
   parents and refusing overwrites or self-descendant directory moves.
-- `curated_replace` (when `CURATOR_ALLOW_REORG=true`): Compare-and-swap file
+- `curator_replace` (when `CURATOR_ALLOW_REORG=true`): Compare-and-swap file
   replacement requiring `expected_sha256`, archiving the prior version to
   `.trash/<utc-stamp>/...` under the writable root before atomic replacement.
-- `curated_archive` (when `CURATOR_ALLOW_REORG=true`): Soft-deletes a file or
+- `curator_archive` (when `CURATOR_ALLOW_REORG=true`): Soft-deletes a file or
   directory into `.trash/<utc-stamp>/...` under the writable root (never hard
   `rm`).
 
@@ -206,13 +206,13 @@ the vault before starting Docker Desktop and running `make up` or
 while Docker Desktop is already running, restart Docker Desktop so VirtioFS
 clears its cached mountpoint vnode). Note that `create_host_path: false`
 catches a missing host directory, not an empty unmounted mountpoint directory
-left behind while a vault is locked. `curated_list` uses metadata-only
+left behind while a vault is locked. `curator_list` uses metadata-only
 directory scans by default so browsing does not trigger bulk FUSE-T reads or
 iCloud downloads.
 
 Concurrent host or cloud-sync edits to files inside `CURATOR_DOCS_DIR` while
-the agent is writing or running `curated_replace` are unsupported.
-`curated_replace` uses stage-first `os.replace` so `anymd` and `bibliotheque`
+the agent is writing or running `curator_replace` are unsupported.
+`curator_replace` uses stage-first `os.replace` so `anymd` and `bibliotheque`
 never see a missing file mid-read; however, because POSIX has no atomic
 compare-and-swap rename against an external host writer, a host edit or cloud
 sync that lands between the SHA-256 check and `os.replace` could be overwritten

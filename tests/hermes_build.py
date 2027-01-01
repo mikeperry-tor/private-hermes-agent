@@ -722,7 +722,7 @@ shown_prompt = prompt_builder.build_skills_system_prompt(
 assert 'anymd-sidecar: Read, search, OCR /data/library and URLs to Markdown.' in shown_prompt
 assert 'library-curator' not in shown_prompt
 curator_prompt = prompt_builder.build_skills_system_prompt(
-    available_tools={'skill_view', 'terminal', 'mcp_library_curator_curated_list'},
+    available_tools={'skill_view', 'terminal', 'mcp_library_curator_curator_list'},
     available_toolsets={'skills', 'terminal', 'mcp-library-curator'},
     skills_dir_override=skills_dir,
 )

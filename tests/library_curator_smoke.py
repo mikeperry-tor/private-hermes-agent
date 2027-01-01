@@ -176,34 +176,34 @@ assert st == 401, st
 st, _ = raw_post(8602, ping_b, {"Host": "evil.example:8602", "Authorization": f"Bearer {curator_tok}", "Content-Type": "application/json", "Content-Length": str(len(ping_b))})
 assert st == 403, st
 
-# 1. Nested curated_save_text using unified /data/library/curated/... path.
-err, saved = tool_json(8602, cur_h, "curated_save_text", {"dst": "/data/library/curated/notes/2026/summary.md", "content": "Quantum lattice summary note for bibliotheque indexing.\n" * 3})
+# 1. Nested curator_store_text using unified /data/library/curated/... path.
+err, saved = tool_json(8602, cur_h, "curator_store_text", {"dst": "/data/library/curated/notes/2026/summary.md", "content": "Quantum lattice summary note for bibliotheque indexing.\n" * 3})
 assert not err and saved["status"] == "created", saved
 assert saved["path"] == "/data/library/curated/notes/2026/summary.md", saved
 assert "relpath" not in saved and "anymd_path" not in saved, saved
 
-err, saved_move = tool_json(8602, cur_h, "curated_save_text", {"dst": "/data/library/curated/notes/2026/keep-moved.md", "content": "GIRAFFE_SURVIVING_MOVE_TOKEN enduring document content for move reuse.\n" * 3})
+err, saved_move = tool_json(8602, cur_h, "curator_store_text", {"dst": "/data/library/curated/notes/2026/keep-moved.md", "content": "GIRAFFE_SURVIVING_MOVE_TOKEN enduring document content for move reuse.\n" * 3})
 assert not err and saved_move["status"] == "created", saved_move
 
 # 1b. Forbidden paths outside writable root (readonly, sibling prefix, bare root) fail closed.
 for bad_out in ("/data/library/readonly/evil.md", "/data/library/curated2/evil.md", "readonly/evil.md"):
-    err, res = tool_json(8602, cur_h, "curated_save_text", {"dst": bad_out, "content": "blocked"})
+    err, res = tool_json(8602, cur_h, "curator_store_text", {"dst": bad_out, "content": "blocked"})
     assert err and res["code"] == "outside_writable_root", (bad_out, res)
     assert res["writable_root"] == "/data/library/curated", res
-err, res = tool_json(8602, cur_h, "curated_list", {"path_prefix": "/"})
+err, res = tool_json(8602, cur_h, "curator_list", {"path_prefix": "/"})
 assert err and res["code"] == "invalid_path", res
 
-# 2. curated_promote from /mnt/library-drop (staged by executor) using library-relative path.
-err, prom = tool_json(8602, cur_h, "curated_promote", {"drop_path": "staged/report.txt", "dst": "curated/reports/2026/report.txt"})
+# 2. curator_promote from /mnt/library-drop (staged by executor) using library-relative path.
+err, prom = tool_json(8602, cur_h, "curator_promote", {"drop_path": "staged/report.txt", "dst": "curated/reports/2026/report.txt"})
 assert not err and prom["status"] == "created", prom
 assert prom["path"] == "/data/library/curated/reports/2026/report.txt", prom
 
 # 3. Forbidden symlink and FIFO in /mnt/library-drop rejected cleanly.
 for bad_drop in ("sym.txt", "pipe.txt"):
-    err, res = tool_json(8602, cur_h, "curated_promote", {"drop_path": bad_drop, "dst": f"/data/library/curated/reports/{bad_drop}"})
+    err, res = tool_json(8602, cur_h, "curator_promote", {"drop_path": bad_drop, "dst": f"/data/library/curated/reports/{bad_drop}"})
     assert err, (bad_drop, res)
 
-# 4. Forbidden SSRF targets rejected by curated_fetch_url (loopback, Docker/Podman
+# 4. Forbidden SSRF targets rejected by curator_fetch_url (loopback, Docker/Podman
 #    host aliases, Netavark gateways, published teep host port, sibling sidecar).
 for bad_url in (
     "http://127.0.0.1:18081/v1",
@@ -215,11 +215,11 @@ for bad_url in (
     f"http://{prefix}.92.1:8080/doc.pdf",
     f"http://{host}:8080/mcp",
 ):
-    err, res = tool_json(8602, cur_h, "curated_fetch_url", {"url": bad_url, "dst": "/data/library/curated/web/bad.pdf"})
+    err, res = tool_json(8602, cur_h, "curator_fetch_url", {"url": bad_url, "dst": "/data/library/curated/web/bad.pdf"})
     assert err and res["code"] in ("invalid_url", "ssrf_blocked"), (bad_url, res)
 
-# 5. Forbidden extension bypass on curated_move rejected.
-err, res = tool_json(8602, cur_h, "curated_move", {"src": "/data/library/curated/notes/2026/summary.md", "dst": "/data/library/curated/notes/2026/summary.sh"})
+# 5. Forbidden extension bypass on curator_move rejected.
+err, res = tool_json(8602, cur_h, "curator_move", {"src": "/data/library/curated/notes/2026/summary.md", "dst": "/data/library/curated/notes/2026/summary.sh"})
 assert err and res["code"] == "disallowed_extension", res
 
 # 6. anymd immediately reads the promoted file at prom["path"] (/data/library/curated/reports/2026/report.txt).
@@ -254,10 +254,10 @@ err, hits = tool_json(8601, bib_h, "bibliotheque_search", {"query": "ZEBRA_CURAT
 assert not err, hits
 assert any(h["uri"] == prom["path"] for h in hits["results"]), hits
 
-# 8. curated_list (exact set + include_sha256, confirming forbidden writes stayed absent),
-#    curated_move (file and directory, including a surviving unchanged move),
-#    curated_replace (CAS), curated_archive, and reindex move-reuse + reap.
-err, listed = tool_json(8602, cur_h, "curated_list", {"depth": 3, "include_sha256": True})
+# 8. curator_list (exact set + include_sha256, confirming forbidden writes stayed absent),
+#    curator_move (file and directory, including a surviving unchanged move),
+#    curator_replace (CAS), curator_archive, and reindex move-reuse + reap.
+err, listed = tool_json(8602, cur_h, "curator_list", {"depth": 3, "include_sha256": True})
 assert not err and listed["total_files"] == 3 and listed["base"] == "/data/library/curated", listed
 assert {f["path"] for f in listed["files"]} == {
     "/data/library/curated/notes/2026/summary.md",
@@ -266,30 +266,30 @@ assert {f["path"] for f in listed["files"]} == {
 }, listed
 assert all(len(f.get("sha256", "")) == 64 for f in listed["files"]), listed
 
-err, mv_file = tool_json(8602, cur_h, "curated_move", {"src": "/data/library/curated/notes/2026/summary.md", "dst": "/data/library/curated/notes/2026/summary-v1.md"})
+err, mv_file = tool_json(8602, cur_h, "curator_move", {"src": "/data/library/curated/notes/2026/summary.md", "dst": "/data/library/curated/notes/2026/summary-v1.md"})
 assert not err and mv_file["status"] == "moved" and mv_file["kind"] == "file", mv_file
 assert mv_file["path"] == "/data/library/curated/notes/2026/summary-v1.md", mv_file
 
-err, mv_keep = tool_json(8602, cur_h, "curated_move", {"src": "/data/library/curated/notes/2026/keep-moved.md", "dst": "/data/library/curated/organized/keep-moved-v2.md"})
+err, mv_keep = tool_json(8602, cur_h, "curator_move", {"src": "/data/library/curated/notes/2026/keep-moved.md", "dst": "/data/library/curated/organized/keep-moved-v2.md"})
 assert not err and mv_keep["status"] == "moved" and mv_keep["kind"] == "file", mv_keep
 assert mv_keep["path"] == "/data/library/curated/organized/keep-moved-v2.md", mv_keep
 
-err, mv_dir = tool_json(8602, cur_h, "curated_move", {"src": "curated/reports/2026", "dst": "curated/organized/reports-2026"})
+err, mv_dir = tool_json(8602, cur_h, "curator_move", {"src": "curated/reports/2026", "dst": "curated/organized/reports-2026"})
 assert not err and mv_dir["status"] == "moved" and mv_dir["kind"] == "directory", mv_dir
 
 # Moving a directory onto an existing empty directory must fail closed with conflict
 # on the live host bind filesystem (APFS/VirtioFS, ext4, or FUSE-T).
-err, mv_empty = tool_json(8602, cur_h, "curated_move", {"src": "/data/library/curated/organized/reports-2026", "dst": "/data/library/curated/empty-target"})
+err, mv_empty = tool_json(8602, cur_h, "curator_move", {"src": "/data/library/curated/organized/reports-2026", "dst": "/data/library/curated/empty-target"})
 assert err and mv_empty["code"] == "conflict", mv_empty
 
-err, rep = tool_json(8602, cur_h, "curated_replace", {
+err, rep = tool_json(8602, cur_h, "curator_replace", {
     "dst": "/data/library/curated/notes/2026/summary-v1.md",
     "expected_sha256": saved["sha256"],
     "content": "Updated summary content replacing v1 cleanly.\n" * 3,
 })
 assert not err and rep["status"] == "replaced" and rep["trash_path"].startswith("/data/library/curated/.trash/"), rep
 
-err, arch = tool_json(8602, cur_h, "curated_archive", {"src": "/data/library/curated/organized/reports-2026/report.txt"})
+err, arch = tool_json(8602, cur_h, "curator_archive", {"src": "/data/library/curated/organized/reports-2026/report.txt"})
 assert not err and arch["status"] == "archived" and arch["trash_path"].startswith("/data/library/curated/.trash/"), arch
 
 err, trig2 = tool_json(8601, bib_h, "bibliotheque_reindex", {})
@@ -351,11 +351,11 @@ else:
     raise RuntimeError("library-curator did not restart")
 
 names = {t["name"] for t in call("tools/list")["result"]["tools"]}
-assert not (names & {"curated_move", "curated_replace", "curated_archive"}), names
+assert not (names & {"curator_move", "curator_replace", "curator_archive"}), names
 for tool_name, arguments in (
-    ("curated_move", {"src": "a.md", "dst": "b.md"}),
-    ("curated_replace", {"dst": "a.md", "expected_sha256": "0" * 64, "content": "x"}),
-    ("curated_archive", {"src": "a.md"}),
+    ("curator_move", {"src": "a.md", "dst": "b.md"}),
+    ("curator_replace", {"dst": "a.md", "expected_sha256": "0" * 64, "content": "x"}),
+    ("curator_archive", {"src": "a.md"}),
 ):
     res = call("tools/call", {"name": tool_name, "arguments": arguments})
     assert "error" in res, (tool_name, res)
@@ -419,10 +419,10 @@ async def run():
                 await session.send_ping()
                 listed = await session.list_tools()
                 names = {t.name for t in listed.tools}
-                assert len(names) == 8 and "curated_save_text" in names, names
+                assert len(names) == 8 and "curator_store_text" in names, names
 
                 ok = await session.call_tool(
-                    "curated_save_text",
+                    "curator_store_text",
                     {"dst": "/data/library/curated/sdk/probe.md", "content": "Hermes MCP SDK 2026-07-28 verification note.\n" * 2},
                 )
                 assert not ok.is_error, ok
@@ -430,7 +430,7 @@ async def run():
                 assert ok_data["status"] == "created" and ok_data["path"] == "/data/library/curated/sdk/probe.md", ok_data
 
                 err = await session.call_tool(
-                    "curated_save_text",
+                    "curator_store_text",
                     {"dst": "/data/library/curated/sdk/bad.sh", "content": "blocked"},
                 )
                 assert err.is_error, err

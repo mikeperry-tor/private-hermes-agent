@@ -86,7 +86,7 @@ supports:
 - For ephemeral reads of small public URLs that complete within 30 seconds,
   use `anymd` `read` (it handles static HTML pages; use browser or web-research
   tools when attached for bot-walled or JS-rendered pages). To save a URL
-  persistently into the library, use `library-curator` `curated_fetch_url`
+  persistently into the library, use `library-curator` `curator_fetch_url`
   when attached; for large ephemeral downloads that exceed 30 seconds, use the
   SSH executor fallback below.
 - `anymd` rejects private and loopback IP addresses by default; do not use it to
@@ -105,6 +105,6 @@ the SSH executor:
 3. Reserve `anymd` for reading and searching documents already present under
    `/data/library` and small public URLs that complete within 30 seconds.
 4. If the `library-curator` MCP server is also attached, use
-   `curated_fetch_url` or stage the file in `/mnt/library-drop` and call
-   `curated_promote`, then pass the returned `/data/library/...` path to
+   `curator_fetch_url` or stage the file in `/mnt/library-drop` and call
+   `curator_promote`, then pass the returned `/data/library/...` path to
    `anymd`.
