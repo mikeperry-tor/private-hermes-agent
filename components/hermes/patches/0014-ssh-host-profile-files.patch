@@ -1,0 +1,1149 @@
+diff --git a/apps/desktop/src/app/chat/right-rail/preview-file-readonly.test.tsx b/apps/desktop/src/app/chat/right-rail/preview-file-readonly.test.tsx
+new file mode 100644
+index 0000000000..d217472ae4
+--- /dev/null
++++ b/apps/desktop/src/app/chat/right-rail/preview-file-readonly.test.tsx
+@@ -0,0 +1,130 @@
++import { cleanup, fireEvent, render, screen } from '@testing-library/react'
++import { afterEach, expect, it, vi } from 'vitest'
++
++import { setApiRequestConnection, setApiRequestProfile } from '@/api/client'
++import type { HermesApiRequest, HermesConnection } from '@/global'
++import { $connection } from '@/store/session'
++
++import { LocalFilePreview } from './preview-file'
++
++vi.mock('@/components/chat/shiki-highlighter', () => ({
++  LazyShiki: ({ code }: { code: string }) => <pre>{code}</pre>
++}))
++
++afterEach(() => {
++  cleanup()
++  vi.unstubAllGlobals()
++})
++
++it('hides the Edit action and ignores the edit hotkey when /api/fs/read-text marks a file readOnly', async () => {
++  const writes: HermesApiRequest[] = []
++  const connection = { connectionId: 'local', mode: 'remote', profile: 'default' } as HermesConnection
++  $connection.set(connection)
++  setApiRequestConnection(connection.connectionId ?? null)
++  setApiRequestProfile(connection.profile ?? null)
++
++  vi.stubGlobal('hermesDesktop', {
++    api: async (request: HermesApiRequest) => {
++      if (request.path.startsWith('/api/fs/read-text?')) {
++        return {
++          binary: false,
++          byteSize: 16,
++          language: 'markdown',
++          mimeType: 'text/markdown',
++          path: '/opt/data/skills/demo/SKILL.md',
++          readOnly: true,
++          text: '# Read-only skill',
++          truncated: false
++        }
++      }
++
++      if (request.path.startsWith('/api/fs/git-root?')) {
++        return { root: null }
++      }
++
++      if (request.path === '/api/fs/write-text') {
++        writes.push(request)
++
++        return { ok: true, path: '/opt/data/skills/demo/SKILL.md' }
++      }
++
++      throw new Error(`Unexpected request: ${request.path}`)
++    }
++  })
++
++  const rendered = render(
++    <LocalFilePreview
++      initialSource
++      reloadKey={0}
++      sessionId="sess-1"
++      target={{
++        kind: 'file',
++        label: 'SKILL.md',
++        path: '/opt/data/skills/demo/SKILL.md',
++        previewKind: 'text',
++        source: '/opt/data/skills/demo/SKILL.md',
++        url: 'file:///opt/data/skills/demo/SKILL.md'
++      }}
++    />
++  )
++
++  expect(await screen.findByText('Read-only skill')).toBeTruthy()
++  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
++
++  rendered.container.querySelector<HTMLElement>('[data-preview-body]')?.focus()
++  fireEvent.keyDown(window, { key: 'e' })
++  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
++  expect(writes).toEqual([])
++})
++
++it('keeps the Edit action available when /api/fs/read-text omits readOnly', async () => {
++  const connection = { connectionId: 'local', mode: 'remote', profile: 'default' } as HermesConnection
++  $connection.set(connection)
++  setApiRequestConnection(connection.connectionId ?? null)
++  setApiRequestProfile(connection.profile ?? null)
++
++  vi.stubGlobal('hermesDesktop', {
++    api: async (request: HermesApiRequest) => {
++      if (request.path.startsWith('/api/fs/read-text?')) {
++        return {
++          binary: false,
++          byteSize: 16,
++          language: 'markdown',
++          mimeType: 'text/markdown',
++          path: '/workspace/notes.md',
++          text: '# Editable note',
++          truncated: false
++        }
++      }
++
++      if (request.path.startsWith('/api/fs/git-root?')) {
++        return { root: null }
++      }
++
++      throw new Error(`Unexpected request: ${request.path}`)
++    }
++  })
++
++  const rendered = render(
++    <LocalFilePreview
++      initialSource
++      reloadKey={0}
++      sessionId="sess-1"
++      target={{
++        kind: 'file',
++        label: 'notes.md',
++        path: '/workspace/notes.md',
++        previewKind: 'text',
++        source: '/workspace/notes.md',
++        url: 'file:///workspace/notes.md'
++      }}
++    />
++  )
++
++  expect(await screen.findByText('Editable note')).toBeTruthy()
++  expect(screen.getByRole('button', { name: 'Edit' })).toBeTruthy()
++
++  rendered.container.querySelector<HTMLElement>('[data-preview-body]')?.focus()
++  fireEvent.keyDown(window, { key: 'e' })
++  expect(await screen.findByRole('button', { name: /Save/ })).toBeTruthy()
++})
+diff --git a/apps/desktop/src/app/chat/right-rail/preview-file.tsx b/apps/desktop/src/app/chat/right-rail/preview-file.tsx
+index 5a2bc0c2cd..eb8dc07ef4 100644
+--- a/apps/desktop/src/app/chat/right-rail/preview-file.tsx
++++ b/apps/desktop/src/app/chat/right-rail/preview-file.tsx
+@@ -187,6 +187,7 @@ interface LocalPreviewState {
+    *  the explicit tombstone and prunes the tab from future restores. */
+   missing?: boolean
+   path?: string
++  readOnly?: boolean
+   text?: string
+   loading: boolean
+   truncated?: boolean
+@@ -981,6 +982,7 @@ function canEditTextPreview(isText: boolean, isImage: boolean, blockedByTarget:
+     isText &&
+     !isImage &&
+     !blockedByTarget &&
++    !state.readOnly &&
+     state.text !== undefined &&
+     !state.truncated &&
+     !state.binary &&
+@@ -1003,6 +1005,7 @@ function buildTextPreviewState(
+       language: result.language || fallbackLanguage || 'text',
+       loading: false,
+       path: result.path,
++      readOnly: result.readOnly,
+       text: shouldBlock ? undefined : result.text,
+       truncated: result.truncated
+     }
+diff --git a/apps/desktop/src/global.d.ts b/apps/desktop/src/global.d.ts
+index 899d8c7864..f0b0dc1254 100644
+--- a/apps/desktop/src/global.d.ts
++++ b/apps/desktop/src/global.d.ts
+@@ -1927,6 +1927,7 @@ export interface HermesReadFileTextResult {
+   language?: string
+   mimeType?: string
+   path: string
++  readOnly?: boolean
+   text: string
+   truncated?: boolean
+ }
+diff --git a/hermes_cli/web_routers/files.py b/hermes_cli/web_routers/files.py
+index 1e236ed698..441e17a985 100644
+--- a/hermes_cli/web_routers/files.py
++++ b/hermes_cli/web_routers/files.py
+@@ -533,11 +533,20 @@ def _remote_fs_backend(path: str, profile: Optional[str]):
+     return _fs_backend(profile)
+ 
+ 
+-def _remote_fs_request(path: str, profile: Optional[str], session: Optional[dict]):
++def _remote_fs_request(path: str, profile: Optional[str], session: Optional[dict], *, read_only: bool = False):
+     return session_files.resolve_remote_fs_request(
+-        path, profile, session, remote_fs_backend=_remote_fs_backend, file_url_path=_file_url_path,
+-        fs_profile_home=_fs_profile_home, profile_scope=_profile_scope,
+-        get_hermes_home=get_hermes_home, is_host_file=_is_host_file)
++        path, profile, session, remote_fs_backend=_remote_fs_backend,
++        file_url_path=_file_url_path, fs_profile_home=_fs_profile_home, profile_scope=_config_profile_scope,
++        get_hermes_home=get_hermes_home, is_host_file=_is_host_file,
++        configured_backend=_configured_terminal_backend, read_only=read_only)
++
++
++def _remote_read_request(path: str, profile: Optional[str], session: Optional[dict]):
++    return session_files.resolve_remote_read_request(
++        path, profile, session, remote_fs_backend=_remote_fs_backend,
++        file_url_path=_file_url_path, fs_profile_home=_fs_profile_home, profile_scope=_config_profile_scope,
++        get_hermes_home=get_hermes_home, is_host_file=_is_host_file,
++        configured_backend=_configured_terminal_backend)
+ 
+ 
+ def _raise_fs_backend_error(exc: Exception) -> None:
+@@ -1038,7 +1047,7 @@ async def stream_managed_file(
+         backend, target, size = await _ticketed_remote_target(authority, _remote_stream_target, path, profile, session)
+         return remote_media_response(request, backend, target, size, _fs_mime_type(Path(target)))
+     if authority is None:
+-        backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session)
++        backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session, read_only=True)
+         if backend is not None:
+             target, size = await asyncio.to_thread(_remote_stream_target, backend, remote_path, roots=roots)
+             return remote_media_response(request, backend, target, size, _fs_mime_type(Path(target)))
+@@ -1263,7 +1272,7 @@ async def fs_read_text(
+                   else _FS_TEXT_PREVIEW_MAX_BYTES)
+     session = await _fs_owned_session(session_id, profile)
+     # A staged paste or pick previews from this host, as read-data-url reads it back to send.
+-    backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session)
++    backend, remote_path, roots, read_only_host = await asyncio.to_thread(_remote_read_request, path, profile, session)
+     if backend is not None:
+         try:
+             data, size, target = await asyncio.to_thread(
+@@ -1306,6 +1315,7 @@ async def fs_read_text(
+         "language": _FS_PREVIEW_LANGUAGE_BY_EXT.get(type_path.suffix.lower(), "text"),
+         "mimeType": _fs_mime_type(type_path),
+         "path": str(target),
++        **({"readOnly": True} if read_only_host else {}),
+         "text": data.decode("utf-8", errors="replace"),
+         "truncated": st.st_size > read_limit,
+     }
+@@ -1570,7 +1580,7 @@ async def fs_read_data_url(
+ ):
+     from hermes_cli.web_server import _FS_DATA_URL_MAX_BYTES
+     session = await _fs_owned_session(session_id, profile)
+-    backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session)
++    backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session, read_only=True)
+     if backend is not None:
+         try:
+             if roots is None:
+@@ -1704,7 +1714,7 @@ async def fs_stat(
+ ):
+     """Return lightweight change metadata for a readable file without reading its bytes."""
+     session = await _fs_owned_session(session_id, profile)
+-    backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session)
++    backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session, read_only=True)
+     if backend is not None:
+         target, size, stamp = await asyncio.to_thread(_remote_stat_target, backend, remote_path, roots=roots)
+         return JSONResponse(
+@@ -1749,7 +1759,7 @@ async def _remote_file_authority(
+ ) -> Optional[file_tickets.FileAuthority]:
+     """A ticket's authority for *path* on the profile's SSH workspace, checked by *inspect*
+     (download's or the stream's rules), or None when this host owns the path."""
+-    backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session)
++    backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session, read_only=True)
+     if backend is None:
+         return None
+     target, _size = await asyncio.to_thread(inspect, backend, remote_path, roots=roots)
+@@ -1766,7 +1776,7 @@ async def _ticketed_remote_target(authority: file_tickets.FileAuthority, inspect
+         raise HTTPException(status_code=404, detail="File ticket profile or resource is unavailable") from exc
+     backend, remote_path, roots = authority.workspace, str(authority.target), None
+     if authority.managed:
+-        backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session)
++        backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session, read_only=True)
+         if roots is None or backend is not authority.workspace:
+             raise HTTPException(status_code=403, detail="File ticket workspace changed")
+     target, size = await asyncio.to_thread(inspect, backend, remote_path, roots=roots)
+@@ -1848,7 +1858,7 @@ async def fs_download(
+     authority = getattr(getattr(request, "state", None), "file_ticket_authority", None)
+     if authority is not None:
+         return await _ticketed_fs_download(request, authority, path, profile, session)
+-    backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session)
++    backend, remote_path, roots = await asyncio.to_thread(_remote_fs_request, path, profile, session, read_only=True)
+     if backend is not None:
+         target, size = await asyncio.to_thread(_remote_download_target, backend, remote_path, roots=roots)
+         return _remote_download_response(request, backend, target, size)
+diff --git a/hermes_cli/web_routers/session_files.py b/hermes_cli/web_routers/session_files.py
+index f083ab8cee..db0f9786d1 100644
+--- a/hermes_cli/web_routers/session_files.py
++++ b/hermes_cli/web_routers/session_files.py
+@@ -62,18 +62,195 @@ def managed_file_request(path, profile, session, home, roots, terminal):
+     return backend, target, roots
+ 
+ 
++_SHA256_DIR_RE = re.compile(r"[0-9a-f]{64}")
++_GENERATED_MEDIA_DIRS = ("images", "videos")
++_READ_ONLY_HOST_DETAIL = "This host-owned file is read-only through the workspace editor."
++
++
++def _safe_is_symlink(path: Path) -> bool:
++    """True when *path* is a symlink or cannot be lstat-checked."""
++    try:
++        return path.is_symlink()
++    except OSError:
++        return True
++
++
++def _path_variants(root: Path) -> tuple[Path, ...]:
++    """Return *root* and its resolved spelling (deduplicated) for symlinked homes."""
++    try:
++        resolved = root.resolve(strict=False)
++    except (OSError, RuntimeError):
++        return (root,)
++    return (root,) if resolved == root else (root, resolved)
++
++
++def _decode_host_path(path: str, file_url_path) -> str | None:
++    """Strip *path*, decode ``file:`` URLs once, and require an absolute NUL-free path."""
++    raw = str(path or "").strip()
++    if not raw or "\0" in raw:
++        return None
++    if raw.lower().startswith("file:"):
++        try:
++            raw = file_url_path(raw)
++        except (ValueError, OSError):
++            return None
++    if not raw or "\0" in raw or not Path(raw).is_absolute():
++        return None
++    return raw
++
++
++def _relative_parts(candidate: Path, roots: tuple[Path, ...]) -> tuple[str, ...] | None:
++    """Parts of *candidate* strictly under one of *roots*, rejecting ``..`` segments."""
++    if candidate.name in ("", ".", "..") or ".." in candidate.parts:
++        return None
++    for root in roots:
++        if root in candidate.parents:
++            return candidate.relative_to(root).parts
++    return None
++
++
+ def staged_file_candidate(path, home, caches):
+     """Only explicit names in owned staging locations may reach the host resolver."""
+-    candidate = PurePosixPath(path)
+-    if candidate.name in ("", ".", ".."):
++    candidate = Path(path)
++    if not candidate.is_absolute() or candidate.name in ("", ".", "..") or ".." in candidate.parts:
+         return False
+-    cache_dirs = (caches,) if isinstance(caches, (str, PurePosixPath)) or not hasattr(caches, "__iter__") else caches
+-    return candidate.is_absolute() and (
+-        any(candidate.parent == PurePosixPath(c) for c in cache_dirs)
+-        or (candidate.parent == PurePosixPath(home) / "uploads" and candidate.name.startswith("web-"))
++    cache_dirs = (caches,) if isinstance(caches, (str, Path, PurePosixPath)) or not hasattr(caches, "__iter__") else caches
++    upload_roots = _path_variants(Path(home) / "uploads")
++    return (
++        any(candidate.parent in _path_variants(Path(c)) for c in cache_dirs)
++        or (candidate.parent in upload_roots and candidate.name.startswith("web-"))
+     )
+ 
+ 
++def host_read_profile_candidate(path: str, home: Path, native_inputs: Path) -> str | None:
++    """Classify a host-owned read-only profile path without touching the requested path on disk."""
++    candidate = Path(path)
++    if not candidate.is_absolute() or candidate.name in ("", ".", "..") or ".." in candidate.parts:
++        return None
++    if candidate.parent in _path_variants(Path(home) / "attachments"):
++        return "sent"
++    if (candidate.parent.parent in _path_variants(native_inputs)
++            and _SHA256_DIR_RE.fullmatch(candidate.parent.name)):
++        return "sent"
++    if any(candidate.parent in _path_variants(Path(home) / "cache" / "generated" / kind)
++           for kind in _GENERATED_MEDIA_DIRS):
++        return "generated"
++    skill_parts = _relative_parts(candidate, _path_variants(Path(home) / "skills"))
++    if skill_parts is not None and not skill_parts[0].startswith("."):
++        return "skill"
++    return None
++
++
++def _matches_host_read_target(kind: str, target: Path, home: Path, native_inputs: Path) -> bool:
++    """Verify canonical *target* stays strictly inside the owning profile directory for *kind*."""
++    if kind == "sent":
++        try:
++            if target.parent == (home / "attachments").resolve(strict=True):
++                return True
++        except (OSError, RuntimeError):
++            pass
++        try:
++            return (target.parent.parent == native_inputs.resolve(strict=True)
++                    and bool(_SHA256_DIR_RE.fullmatch(target.parent.name)))
++        except (OSError, RuntimeError):
++            return False
++    if kind == "generated":
++        for media_dir in _GENERATED_MEDIA_DIRS:
++            try:
++                if target.parent == (home / "cache" / "generated" / media_dir).resolve(strict=True):
++                    return True
++            except (OSError, RuntimeError):
++                pass
++        return False
++    if kind == "skill":
++        try:
++            skills_root = (home / "skills").resolve(strict=True)
++        except (OSError, RuntimeError):
++            return False
++        return skills_root in target.parents and not target.relative_to(skills_root).parts[0].startswith(".")
++    return False
++
++
++def _verify_host_read_file(kind: str, requested: str, home: Path, native_inputs: Path) -> bool:
++    """Verify *requested* is an existing non-symlink host file inside the allowed *kind* tree."""
++    if _safe_is_symlink(Path(requested)):
++        return False
++    try:
++        target = Path(requested).resolve(strict=True)
++    except (OSError, RuntimeError, ValueError):
++        return False
++    return _matches_host_read_target(kind, target, home, native_inputs)
++
++
++def is_host_read_file(path: str, profile: str | None, *, file_url_path, profile_scope, get_hermes_home) -> bool:
++    """Whether *path* is an existing host-owned read-only profile file for *profile*.
++
++    Covers flat ``attachments/<name>`` copies, retained ``<document_cache>/native-inputs/<sha256>/<name>``
++    inputs, provider-generated media (``cache/generated/{images,videos}/<name>``), and profile skills
++    (``skills/**``, excluding dot-prefixed internal metadata such as ``.hub/`` and ``.bundled_manifest``).
++    Lifts no locked files root: SSH read routes serve from the host as read-only and SSH write routes
++    refuse with HTTP 403.
++    """
++    from hermes_cli.home_layout import HomeLayout  # health: allow PLC0415 -- lazy import matches web_routers.files
++
++    requested = _decode_host_path(path, file_url_path)
++    if requested is None:
++        return False
++    try:
++        with profile_scope(profile):
++            home = Path(get_hermes_home())
++            native_inputs = HomeLayout.for_home(home).document_cache_dir / "native-inputs"
++    except (HTTPException, OSError, RuntimeError, ValueError):
++        return False
++    kind = host_read_profile_candidate(requested, home, native_inputs)
++    if kind is None:
++        return False
++    return _verify_host_read_file(kind, requested, home, native_inputs)
++
++
++def _is_configured_ssh(configured_backend, profile: str | None) -> bool:
++    if configured_backend is None:
++        return False
++    try:
++        return configured_backend(profile) == "ssh"
++    except (HTTPException, OSError, RuntimeError, ValueError):
++        return False
++
++
++def _missing_host_skill(requested: str, home: Path) -> bool:
++    """True when *requested* names a genuinely missing file under ``<home>/skills`` with no
++    percent-encoding, sensitive name, escaping/dangling symlinks, or locked-root denial, so managed
++    SSH reads return 404 directly without reaching ``_fs_path(decode_fallback=True)``."""
++    from hermes_cli.web_routers.files import _is_sensitive_path  # health: allow PLC0415 -- lazy import avoids cycle
++    from hermes_cli.web_server_files import _hosted_fs_path_allowed, _managed_files_policy  # health: allow PLC0415 -- lazy import matches web_routers.files
++
++    if "%" in requested:
++        return False
++    candidate = Path(requested)
++    skills_dir = home / "skills"
++    if _is_sensitive_path(candidate) or _safe_is_symlink(candidate) or _safe_is_symlink(skills_dir):
++        return False
++    try:
++        if candidate.exists():
++            return False
++        skills_root = skills_dir.resolve(strict=False)
++        resolved = candidate.resolve(strict=False)
++        locked_root = _managed_files_policy(None, create_root=False).locked_root
++    except (HTTPException, OSError, RuntimeError, ValueError):
++        return False
++    if locked_root is not None and not _hosted_fs_path_allowed(locked_root, resolved):
++        return False
++    if skills_root not in resolved.parents or resolved.relative_to(skills_root).parts[0].startswith("."):
++        return False
++    stop_roots = _path_variants(skills_dir)
++    current = candidate.parent
++    while current not in stop_roots:
++        if current == current.parent or _safe_is_symlink(current):
++            return False
++        current = current.parent
++    return True
++
++
+ def guard_remote_target_path(backend, path: str, target: str, *, is_sensitive, roots=None) -> None:
+     """Enforce managed-root and sensitive-path checks across requested, normalized, and realpath-resolved SSH targets."""
+     if roots is not None and not _under_roots(target, roots):
+@@ -135,11 +312,16 @@ def raise_fs_backend_error(exc: Exception) -> None:
+     raise HTTPException(status_code=status, detail=detail)
+ 
+ 
+-def resolve_remote_fs_request(
++def _resolve_remote_fs_request(
+     path: str, profile: str | None, session: dict | None, *,
+     remote_fs_backend, file_url_path, fs_profile_home, profile_scope, get_hermes_home, is_host_file,
++    configured_backend=None, read_only: bool = False,
+ ):
+-    """Resolve an owned staged file or the workspace endpoint and path for this request."""
++    """Resolve an owned host file or the workspace endpoint and path for this request.
++
++    Returns ``(backend, remote_path, roots, read_only_host)`` so text preview callers carry the
++    exact routing decision without re-checking disk after reading the file.
++    """
+     from hermes_cli.home_layout import HomeLayout  # health: allow PLC0415 -- lazy import matches web_routers.files
+     from hermes_cli.ssh_project_probe import managed_project_access  # health: allow PLC0415 -- lazy import matches web_routers.files
+ 
+@@ -148,37 +330,93 @@ def resolve_remote_fs_request(
+     try:
+         access = managed_project_access({"TERMINAL_ENV": "ssh"})
+         if access is None:
++            host_read = is_host_read_file(
++                path, profile, file_url_path=file_url_path,
++                profile_scope=profile_scope, get_hermes_home=get_hermes_home,
++            )
++            if host_read and _is_configured_ssh(configured_backend, profile):
++                fs_profile_home(profile)  # refuse profiles_run_elsewhere with HTTP 409 before serving or refusing
++                if not read_only:
++                    raise HTTPException(status_code=403, detail=_READ_ONLY_HOST_DETAIL)
++                return None, path, None, True
+             backend = remote_fs_backend(path, profile)
++            if host_read and backend is not None:
++                if not read_only:
++                    raise HTTPException(status_code=403, detail=_READ_ONLY_HOST_DETAIL)
++                return None, path, None, True
+             cwd = (session or {}).get("cwd")
+             if (backend is not None and isinstance(cwd, str) and cwd.startswith("/")
+                     and not path.strip().startswith(("/", "~", "\\"))
+                     and re.match(r"^[a-z]:", path.strip(), re.IGNORECASE) is None
+                     and not path.lower().startswith("file:")):
+                 path = posixpath.normpath(posixpath.join(cwd, path.strip()))
+-            return backend, path, None
++            return backend, path, None, False
+     except SshWorkspaceFsError as exc:
+         failure = exc
++    raw = str(path or "").strip()
+     try:
+-        requested = file_url_path(path) if path.lower().startswith("file:") else path
++        requested = file_url_path(raw) if raw.lower().startswith("file:") else raw
+     except (ValueError, OSError) as exc:
+         raise HTTPException(status_code=400, detail="Invalid file path") from exc
+     fs_profile_home(profile)  # refuse profiles_run_elsewhere with HTTP 409 before dialing SSH
+     with profile_scope(profile):
+-        home = get_hermes_home()
+-        caches = HomeLayout.for_home(home).media_cache_dirs()
++        home = Path(get_hermes_home())
++        layout = HomeLayout.for_home(home)
++        caches = layout.media_cache_dirs()
++        native_inputs = layout.document_cache_dir / "native-inputs"
+         staged = staged_file_candidate(requested, home, caches)
+-    if staged and not Path(requested).is_symlink() and is_host_file(path, profile):
+-        return None, path, None
++        read_kind = host_read_profile_candidate(requested, home, native_inputs)
++    if staged and not _safe_is_symlink(Path(requested)) and is_host_file(raw, profile):
++        return None, raw, None, False
++    if read_kind is not None:
++        if _verify_host_read_file(read_kind, requested, home, native_inputs):
++            if not read_only:
++                raise HTTPException(status_code=403, detail=_READ_ONLY_HOST_DETAIL)
++            return None, raw, None, True
++        if read_only and read_kind == "skill" and _missing_host_skill(requested, home):
++            raise HTTPException(status_code=404, detail="File not found")
+     if failure is not None:
+         raise_fs_backend_error(failure)
+     if access is None:
+         raise HTTPException(status_code=503, detail="SSH workspace is unavailable")
+     try:
+-        return managed_file_request(requested, profile, session, home, *access)
++        backend, target, roots = managed_file_request(requested, profile, session, home, *access)
++        return backend, target, roots, False
+     except SshWorkspaceFsError as exc:
+         raise_fs_backend_error(exc)
+ 
+ 
++def resolve_remote_fs_request(
++    path: str, profile: str | None, session: dict | None, *,
++    remote_fs_backend, file_url_path, fs_profile_home, profile_scope, get_hermes_home, is_host_file,
++    configured_backend=None, read_only: bool = False,
++):
++    """Resolve an owned host file or the workspace endpoint and path for this request."""
++    backend, target, roots, _read_only_host = _resolve_remote_fs_request(
++        path, profile, session,
++        remote_fs_backend=remote_fs_backend, file_url_path=file_url_path,
++        fs_profile_home=fs_profile_home, profile_scope=profile_scope,
++        get_hermes_home=get_hermes_home, is_host_file=is_host_file,
++        configured_backend=configured_backend, read_only=read_only,
++    )
++    return backend, target, roots
++
++
++def resolve_remote_read_request(
++    path: str, profile: str | None, session: dict | None, *,
++    remote_fs_backend, file_url_path, fs_profile_home, profile_scope, get_hermes_home, is_host_file,
++    configured_backend=None,
++):
++    """``resolve_remote_fs_request(..., read_only=True)`` plus whether a read-only host file was served."""
++    return _resolve_remote_fs_request(
++        path, profile, session,
++        remote_fs_backend=remote_fs_backend, file_url_path=file_url_path,
++        fs_profile_home=fs_profile_home, profile_scope=profile_scope,
++        get_hermes_home=get_hermes_home, is_host_file=is_host_file,
++        configured_backend=configured_backend, read_only=True,
++    )
++
++
+ def managed_project_backend(profile, *, fs_profile_home, config_profile_scope):
+     from hermes_cli.ssh_project_probe import managed_project_connection as _managed_conn  # health: allow PLC0415 -- late bind for test monkeypatches
+     from hermes_constants import get_hermes_home
+diff --git a/tests/hermes_cli/test_web_server_fs_ssh_host_files.py b/tests/hermes_cli/test_web_server_fs_ssh_host_files.py
+new file mode 100644
+index 0000000000..46229ce3ac
+--- /dev/null
++++ b/tests/hermes_cli/test_web_server_fs_ssh_host_files.py
+@@ -0,0 +1,541 @@
++"""SSH profile reads for host-owned skills, sent copies, and generated media."""
++
++from __future__ import annotations
++
++import base64
++from pathlib import Path
++
++import pytest
++
++from hermes_cli import ssh_workspace_fs, web_server
++from hermes_cli.web_routers import files as file_routes
++
++pytest.importorskip("starlette.testclient")
++from starlette.testclient import TestClient
++
++_PNG_BYTES = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
++_DIGEST = "a" * 64
++
++
++@pytest.fixture
++def client():
++    previous = getattr(web_server.app.state, "auth_required", None)
++    web_server.app.state.auth_required = False
++    test_client = TestClient(web_server.app)
++    test_client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
++    try:
++        yield test_client
++    finally:
++        test_client.close()
++        if previous is None:
++            if hasattr(web_server.app.state, "auth_required"):
++                delattr(web_server.app.state, "auth_required")
++        else:
++            web_server.app.state.auth_required = previous
++
++
++def _setup_managed_ssh(monkeypatch, home: Path, *, offline: bool = False):
++    roots = ("/workspace",)
++    ssh_asked: list[str] = []
++
++    class FakeExecutor:
++        def inspect_projects(self, paths, allowed):
++            return {p: {"cwd": p} for p in paths}
++
++        def normalize(self, path):
++            return path
++
++        def inspect_file(self, path):
++            ssh_asked.append(path)
++            raise ssh_workspace_fs.SshWorkspaceFsError("ENOENT", f"{path} is not on the SSH executor")
++
++        def read_bytes(self, path, **_):
++            raise AssertionError(f"unexpected SSH read_bytes({path!r})")
++
++        def write_managed_text(self, path, text, **_):
++            raise AssertionError(f"unexpected SSH write_managed_text({path!r})")
++
++    if offline:
++        def fail_access(_terminal):
++            raise ssh_workspace_fs.SshWorkspaceFsError("ECONN", "SSH workspace is unavailable")
++
++        monkeypatch.setattr("hermes_cli.ssh_project_probe.managed_project_access", fail_access)
++    else:
++        monkeypatch.setattr("hermes_cli.ssh_project_probe.managed_project_access", lambda terminal: (roots, terminal))
++        monkeypatch.setattr("hermes_cli.ssh_project_probe.managed_project_connection", lambda *_a: FakeExecutor())
++
++    monkeypatch.setenv("HERMES_HOME", str(home))
++    monkeypatch.delenv("HERMES_DASHBOARD_FILES_ROOT", raising=False)
++    monkeypatch.setattr(web_server.app.state, "ui_surface", "webapp", raising=False)
++    return ssh_asked
++
++
++def test_managed_ssh_reads_host_skills_sent_copies_and_generated_media(client, monkeypatch, tmp_path):
++    """Under managed SSH, Library and chat read routes serve host-owned skills, sent copies,
++    and provider-generated deliverables from the owning profile, including via file:// URLs,
++    download/stream tickets, and while the SSH executor is offline."""
++    home = tmp_path / "hermes-home"
++    skill_md = home / "skills" / "research" / "demo" / "SKILL.md"
++    skill_ref = home / "skills" / "research" / "demo" / "references" / "notes.md"
++    skill_img = home / "skills" / "research" / "demo" / "assets" / "diagram.png"
++    sent_attach = home / "attachments" / "brief.txt"
++    native_input = home / "cache" / "documents" / "native-inputs" / _DIGEST / "scan.png"
++    gen_img = home / "cache" / "generated" / "images" / "render_01.png"
++    gen_vid = home / "cache" / "generated" / "videos" / "clip_01.mp4"
++
++    for path, data in (
++        (skill_md, b"---\nname: demo\n---\n# Demo skill\n"),
++        (skill_ref, b"Reference guide body\n"),
++        (skill_img, _PNG_BYTES),
++        (sent_attach, b"attached text"),
++        (native_input, _PNG_BYTES),
++        (gen_img, _PNG_BYTES),
++        (gen_vid, b"fake-mp4-bytes"),
++    ):
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_bytes(data)
++
++    _setup_managed_ssh(monkeypatch, home)
++
++    # Read text, stat, download, and file:// URL + trailing whitespace for skills.
++    read = client.get("/api/fs/read-text", params={"path": str(skill_md)})
++    assert read.status_code == 200, read.text
++    assert "# Demo skill" in read.json()["text"]
++    assert read.json().get("readOnly") is True
++
++    read_url = client.get("/api/fs/read-text", params={"path": f"  {skill_ref.as_uri()}  "})
++    assert read_url.status_code == 200, read_url.text
++    assert read_url.json()["text"] == "Reference guide body\n"
++    assert read_url.json().get("readOnly") is True
++
++    stat_resp = client.get("/api/fs/stat", params={"path": str(skill_md)})
++    assert stat_resp.status_code == 200, stat_resp.text
++    assert stat_resp.json()["size"] == skill_md.stat().st_size
++
++    dl = client.get("/api/fs/download", params={"path": str(skill_ref)})
++    assert (dl.status_code, dl.content) == (200, b"Reference guide body\n")
++
++    # Download ticket mint + redemption.
++    minted = client.post("/api/files/ticket", json={"route": "download", "path": str(skill_md)})
++    assert minted.status_code == 200, minted.text
++    with TestClient(web_server.app) as ticket_client:
++        redeemed = ticket_client.get("/api/fs/download", params={"path": str(skill_md), "ticket": minted.json()["ticket"]})
++        assert redeemed.status_code == 200, redeemed.text
++        assert b"# Demo skill" in redeemed.content
++
++    # Skill asset image, sent attachment, retained native input, and generated image/video.
++    for img in (skill_img, native_input, gen_img):
++        resp = client.get("/api/fs/read-data-url", params={"path": str(img)})
++        assert resp.status_code == 200, (img, resp.text)
++        assert base64.b64decode(resp.json()["dataUrl"].split(",", 1)[1]) == _PNG_BYTES
++
++    assert (client.get("/api/fs/download", params={"path": str(sent_attach)}).content) == b"attached text"
++    assert (client.get("/api/files/stream", params={"path": str(gen_vid)}).content) == b"fake-mp4-bytes"
++
++    stream_ticket = client.post("/api/files/ticket", json={"route": "stream", "path": str(gen_vid)})
++    assert stream_ticket.status_code == 200, stream_ticket.text
++    with TestClient(web_server.app) as ticket_client:
++        streamed = ticket_client.get("/api/files/stream", params={"path": str(gen_vid), "ticket": stream_ticket.json()["ticket"]})
++        assert (streamed.status_code, streamed.content) == (200, b"fake-mp4-bytes")
++
++    # Still readable and marked readOnly when the SSH executor is offline; writes still refuse 403.
++    _setup_managed_ssh(monkeypatch, home, offline=True)
++    offline_read = client.get("/api/fs/read-text", params={"path": str(skill_md)})
++    assert offline_read.status_code == 200
++    assert offline_read.json().get("readOnly") is True
++    offline_write = client.post("/api/fs/write-text", json={"path": str(skill_md), "content": "offline edit"})
++    assert offline_write.status_code == 403
++    assert "read-only" in offline_write.json()["detail"].lower()
++    assert client.get("/api/fs/read-data-url", params={"path": str(native_input)}).status_code == 200
++    assert client.get("/api/fs/read-data-url", params={"path": str(gen_img)}).status_code == 200
++
++
++def test_managed_ssh_skill_reads_enforce_session_ownership(client, monkeypatch, tmp_path):
++    """Library requests carry session_id: owned sessions read host skills with readOnly=True,
++    while foreign or unknown sessions fail with 404 before routing."""
++    from fastapi import HTTPException
++
++    home = tmp_path / "hermes-home"
++    skill_md = home / "skills" / "demo" / "SKILL.md"
++    skill_md.parent.mkdir(parents=True)
++    skill_md.write_text("# Session skill\n", encoding="utf-8")
++
++    async def fake_session_detail(session_id, profile=None):
++        if session_id == "sess-owned" and profile in (None, "default"):
++            return {"id": session_id, "cwd": "/workspace"}
++        raise HTTPException(status_code=404, detail="Session not found")
++
++    _setup_managed_ssh(monkeypatch, home)
++    monkeypatch.setattr("hermes_cli.web_routers.sessions.get_session_detail", fake_session_detail)
++
++    owned = client.get("/api/fs/read-text", params={"path": str(skill_md), "session_id": "sess-owned"})
++    assert owned.status_code == 200, owned.text
++    assert owned.json()["text"] == "# Session skill\n"
++    assert owned.json().get("readOnly") is True
++
++    dl = client.get("/api/fs/download", params={"path": str(skill_md), "session_id": "sess-owned"})
++    assert (dl.status_code, dl.content) == (200, b"# Session skill\n")
++
++    for bad_session in ("sess-foreign", "missing-session"):
++        assert client.get("/api/fs/read-text", params={"path": str(skill_md), "session_id": bad_session}).status_code == 404
++        assert client.get("/api/fs/download", params={"path": str(skill_md), "session_id": bad_session}).status_code == 404
++
++
++def test_managed_ssh_supports_legacy_document_cache_native_inputs(client, monkeypatch, tmp_path):
++    """Upgraded profiles using legacy document_cache/native-inputs resolve cleanly on read."""
++    home = tmp_path / "hermes-home"
++    legacy_input = home / "document_cache" / "native-inputs" / _DIGEST / "legacy.png"
++    legacy_input.parent.mkdir(parents=True)
++    legacy_input.write_bytes(_PNG_BYTES)
++
++    _setup_managed_ssh(monkeypatch, home)
++
++    resp = client.get("/api/fs/download", params={"path": str(legacy_input)})
++    assert (resp.status_code, resp.content) == (200, _PNG_BYTES)
++
++
++@pytest.mark.platforms("posix")
++def test_managed_ssh_supports_symlinked_hermes_home(client, monkeypatch, tmp_path):
++    """Profiles accessed through a symlinked HERMES_HOME resolve both logical and canonical spellings."""
++    real_home = tmp_path / "real-home"
++    link_home = tmp_path / "link-home"
++    real_home.mkdir()
++    link_home.symlink_to(real_home, target_is_directory=True)
++
++    legacy_input = real_home / "document_cache" / "native-inputs" / _DIGEST / "legacy.png"
++    legacy_input.parent.mkdir(parents=True)
++    legacy_input.write_bytes(_PNG_BYTES)
++
++    skill_md = real_home / "skills" / "demo" / "SKILL.md"
++    skill_md.parent.mkdir(parents=True)
++    skill_md.write_text("# Symlinked home skill\n", encoding="utf-8")
++
++    _setup_managed_ssh(monkeypatch, link_home)
++
++    for path in (
++        link_home / "document_cache" / "native-inputs" / _DIGEST / "legacy.png",
++        legacy_input.resolve(),
++    ):
++        resp = client.get("/api/fs/download", params={"path": str(path)})
++        assert (resp.status_code, resp.content) == (200, _PNG_BYTES), path
++
++    for path in (link_home / "skills" / "demo" / "SKILL.md", skill_md.resolve()):
++        resp = client.get("/api/fs/read-text", params={"path": str(path)})
++        assert resp.status_code == 200, (path, resp.text)
++        assert "# Symlinked home skill" in resp.json()["text"]
++
++
++def test_managed_ssh_enforces_profile_isolation_and_locked_root(client, monkeypatch, tmp_path):
++    """Host skills are strictly anchored to the requesting profile's home, deleted skills return
++    404, and an external HERMES_DASHBOARD_FILES_ROOT still refuses both existing and missing skills."""
++    home = tmp_path / "hermes-home"
++    default_skill = home / "skills" / "shared" / "SKILL.md"
++    work_home = home / "profiles" / "work"
++    work_skill = work_home / "skills" / "ops" / "SKILL.md"
++    for path, text in ((default_skill, "default skill"), (work_skill, "work skill")):
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(text, encoding="utf-8")
++    (work_home / "config.yaml").write_text("", encoding="utf-8")
++
++    _setup_managed_ssh(monkeypatch, home)
++
++    assert client.get("/api/fs/read-text", params={"path": str(default_skill)}).status_code == 200
++    assert client.get("/api/fs/read-text", params={"path": str(work_skill), "profile": "work"}).status_code == 200
++
++    # Cross-profile reads are refused.
++    assert client.get("/api/fs/read-text", params={"path": str(work_skill)}).status_code == 403
++    assert client.get("/api/fs/read-text", params={"path": str(default_skill), "profile": "work"}).status_code == 403
++
++    # Deleted/missing skill under owning profile returns clean 404, while missing sensitive names stay 403.
++    deleted = home / "skills" / "deleted-skill" / "SKILL.md"
++    missing_env = home / "skills" / "shared" / ".env"
++    assert client.get("/api/fs/read-text", params={"path": str(deleted)}).status_code == 404
++    assert client.get("/api/fs/read-text", params={"path": str(missing_env)}).status_code == 403
++
++    # Locked root covering home keeps missing sensitive filenames at 403 (consistent with existing ones).
++    monkeypatch.setenv("HERMES_DASHBOARD_FILES_ROOT", str(home))
++    assert client.get("/api/fs/read-text", params={"path": str(missing_env)}).status_code == 403
++
++    # External locked root still refuses both existing and missing skills (no existence oracle).
++    external_root = tmp_path / "locked-root"
++    external_root.mkdir()
++    monkeypatch.setenv("HERMES_DASHBOARD_FILES_ROOT", str(external_root))
++    assert client.get("/api/fs/read-text", params={"path": str(default_skill)}).status_code == 403
++    assert client.get("/api/fs/read-text", params={"path": str(deleted)}).status_code == 403
++
++
++@pytest.mark.platforms("posix")
++def test_managed_ssh_blocks_escapes_percent_bypasses_dotfiles_and_writes(client, monkeypatch, tmp_path):
++    """Dot-prefixed skill metadata, percent-encoding bypasses, trailing-whitespace symlink tricks,
++    symlink escapes, non-allowed HERMES_HOME files, relative paths, and all write-text attempts
++    stay refused under managed SSH."""
++    home = tmp_path / "hermes-home"
++    skill_dir = home / "skills" / "demo"
++    skill_md = skill_dir / "SKILL.md"
++    hub_lock = home / "skills" / ".hub" / "lock.json"
++    manifest = home / "skills" / ".bundled_manifest"
++    usage = home / "skills" / ".usage.json"
++    secret_env = home / ".env"
++    memory_md = home / "memories" / "MEMORY.md"
++    gateway_log = home / "logs" / "gateway.log"
++    outside = tmp_path / "outside.txt"
++    nested_attach = home / "attachments" / _DIGEST / "deadbeef-secret.txt"
++    sent_attach = home / "attachments" / "brief.txt"
++    native_input = home / "cache" / "documents" / "native-inputs" / _DIGEST / "scan.png"
++    gen_img = home / "cache" / "generated" / "images" / "render_01.png"
++
++    for path, data in (
++        (skill_md, b"skill body"),
++        (hub_lock, b'{"hub": true}'),
++        (manifest, b'{"manifest": true}'),
++        (usage, b'{"usage": true}'),
++        (secret_env, b"API_KEY=secret\n"),
++        (memory_md, b"private memory"),
++        (gateway_log, b"internal log"),
++        (outside, b"outside secret"),
++        (nested_attach, b"other session"),
++        (sent_attach, b"attached text"),
++        (native_input, _PNG_BYTES),
++        (gen_img, _PNG_BYTES),
++    ):
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_bytes(data)
++
++    # Symlinks attempting to escape skills/ or reach .hub/ or dangling target.
++    escape_leaf = skill_dir / "escape.txt"
++    escape_leaf.symlink_to(outside)
++    escape_memory = skill_dir / "mem.md"
++    escape_memory.symlink_to(memory_md)
++    escape_hub = skill_dir / "hub.json"
++    escape_hub.symlink_to(hub_lock)
++    dangling = skill_dir / "dangling.md"
++    dangling.symlink_to(tmp_path / "nonexistent.txt")
++    escape_dir = home / "skills" / "linked-dir"
++    escape_dir.symlink_to(home / "memories", target_is_directory=True)
++    attach_link = home / "attachments" / "evil.txt"
++    attach_link.symlink_to(outside)
++    gen_link = home / "cache" / "generated" / "images" / "evil.png"
++    gen_link.symlink_to(outside)
++
++    ssh_asked = _setup_managed_ssh(monkeypatch, home)
++
++    forbidden_reads = [
++        str(hub_lock),
++        str(manifest),
++        str(usage),
++        f"{home}/skills/%2e%68%75%62/lock.json",
++        f"{home}/skills/%2ebundled_manifest",
++        f"{home}/skills/%2eusage.json",
++        f"file://{home}/skills/%2e%68%75%62/lock.json",
++        str(escape_leaf),
++        f"{escape_leaf} ",
++        f"{skill_dir}/escape%2etxt",
++        str(escape_memory),
++        str(escape_hub),
++        str(dangling),
++        f"{escape_dir}/MEMORY.md",
++        f"{escape_dir}/missing.md",
++        str(attach_link),
++        str(gen_link),
++        str(secret_env),
++        str(memory_md),
++        str(gateway_log),
++        str(outside),
++        str(nested_attach),
++        f"{home}/skills/../memories/MEMORY.md",
++        f"{home}/skills/demo/../../.env",
++    ]
++    for bad in forbidden_reads:
++        resp = client.get("/api/fs/read-text", params={"path": bad})
++        assert resp.status_code == 403, (bad, resp.status_code, resp.text)
++
++    # Relative paths resolve against the SSH workspace, never host HERMES_HOME, even when cwd is HERMES_HOME.
++    monkeypatch.chdir(home)
++    assert client.get("/api/fs/read-text", params={"path": "skills/demo/SKILL.md"}).status_code == 404
++    assert client.get("/api/fs/read-text", params={"path": "attachments/brief.txt"}).status_code == 404
++    assert ssh_asked == ["/workspace/skills/demo/SKILL.md", "/workspace/attachments/brief.txt"]
++
++    # Writes to host-owned read-only files stay refused with the read-only detail and never mutate host bytes.
++    for target, expected in (
++        (skill_md, b"skill body"),
++        (sent_attach, b"attached text"),
++        (native_input, _PNG_BYTES),
++        (gen_img, _PNG_BYTES),
++    ):
++        saved = client.post("/api/fs/write-text", json={"path": str(target), "content": "overwritten"})
++        assert saved.status_code == 403, (target, saved.text)
++        assert "read-only" in saved.json()["detail"].lower()
++        assert target.read_bytes() == expected
++
++
++def test_unmanaged_ssh_reads_host_skills_and_refuses_wrong_machine_writes(client, monkeypatch, tmp_path):
++    """On stock (unmanaged) SSH profiles, host-owned skills and generated media read from the
++    gateway host with readOnly=True, while writes are refused with 403 instead of overwriting a
++    same-path file on the SSH machine. Local profiles keep editable skills with readOnly omitted."""
++    home = tmp_path / "hermes-home"
++    skill_md = home / "skills" / "demo" / "SKILL.md"
++    hub_lock = home / "skills" / ".hub" / "lock.json"
++    sent_attach = home / "attachments" / "brief.txt"
++    gen_img = home / "cache" / "generated" / "images" / "out.png"
++    for path, data in (
++        (skill_md, b"# Stock SSH skill\n"),
++        (hub_lock, b"{}"),
++        (sent_attach, b"sent"),
++        (gen_img, _PNG_BYTES),
++    ):
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_bytes(data)
++
++    asked: list[str] = []
++    written: list[tuple[str, str]] = []
++
++    class FakeSshFs:
++        def normalize(self, path):
++            return path
++
++        def inspect_file(self, path):
++            asked.append(path)
++            raise ssh_workspace_fs.SshWorkspaceFsError("ENOENT", "not on ssh")
++
++        def resolve_write_target(self, path):
++            return path
++
++        def write_text(self, path, text, **_):
++            written.append((path, text))
++            return path, len(text.encode())
++
++    monkeypatch.setenv("HERMES_HOME", str(home))
++    monkeypatch.delenv("HERMES_DASHBOARD_FILES_ROOT", raising=False)
++    monkeypatch.setattr("hermes_cli.ssh_project_probe.managed_project_access", lambda _t: None)
++    monkeypatch.setattr(file_routes, "_fs_backend", lambda profile=None: FakeSshFs())
++
++    read = client.get("/api/fs/read-text", params={"path": str(skill_md)})
++    assert (read.status_code, read.json()["text"]) == (200, "# Stock SSH skill\n")
++    assert read.json().get("readOnly") is True
++
++    img = client.get("/api/fs/read-data-url", params={"path": str(gen_img)})
++    assert img.status_code == 200
++    assert base64.b64decode(img.json()["dataUrl"].split(",", 1)[1]) == _PNG_BYTES
++    assert asked == []
++
++    # Dotfile metadata and relative paths still go to SSH, not the host.
++    assert client.get("/api/fs/read-text", params={"path": str(hub_lock)}).status_code == 404
++    monkeypatch.chdir(home)
++    assert client.get("/api/fs/read-text", params={"path": "skills/demo/SKILL.md"}).status_code == 404
++    assert asked == [str(hub_lock), "skills/demo/SKILL.md"]
++
++    # Writes to host-owned read-only files are refused with 403 and NEVER forwarded to SSH.
++    for target, expected in ((skill_md, b"# Stock SSH skill\n"), (sent_attach, b"sent")):
++        save = client.post("/api/fs/write-text", json={"path": str(target), "content": "remote edit"})
++        assert save.status_code == 403, (target, save.text)
++        assert "read-only" in save.json()["detail"].lower()
++        assert target.read_bytes() == expected
++    assert written == []
++
++    # Ordinary SSH workspace paths still save to SSH.
++    ws_save = client.post("/api/fs/write-text", json={"path": "/srv/repos/notes.md", "content": "ok"})
++    assert ws_save.status_code == 200, ws_save.text
++    assert written == [("/srv/repos/notes.md", "ok")]
++
++    # Offline stock SSH (configured terminal.backend=ssh) marks readOnly and refuses writes
++    # with 403 before dialing SSH.
++    monkeypatch.setattr(file_routes, "_configured_terminal_backend", lambda profile=None: "ssh")
++    monkeypatch.setattr(
++        file_routes, "_fs_backend",
++        lambda profile=None: (_ for _ in ()).throw(AssertionError("offline stock SSH must not be dialed")),
++    )
++    offline_stock = client.get("/api/fs/read-text", params={"path": str(skill_md)})
++    assert offline_stock.status_code == 200
++    assert offline_stock.json().get("readOnly") is True
++    for target, expected in ((skill_md, b"# Stock SSH skill\n"), (sent_attach, b"sent")):
++        offline_save = client.post("/api/fs/write-text", json={"path": str(target), "content": "offline edit"})
++        assert offline_save.status_code == 403, (target, offline_save.text)
++        assert "read-only" in offline_save.json()["detail"].lower()
++        assert target.read_bytes() == expected
++
++    # Local backend keeps skills editable (readOnly omitted).
++    monkeypatch.setattr(file_routes, "_configured_terminal_backend", lambda profile=None: "local")
++    monkeypatch.setattr(file_routes, "_fs_backend", lambda profile=None: None)
++    local_read = client.get("/api/fs/read-text", params={"path": str(skill_md)})
++    assert local_read.status_code == 200
++    assert "readOnly" not in local_read.json()
++
++
++def test_read_only_flag_survives_concurrent_deletion_after_read(client, monkeypatch, tmp_path):
++    """If a host-owned skill is removed right after its bytes are read, /api/fs/read-text still
++    preserves readOnly=True from the original routing decision in both managed and stock SSH."""
++    home = tmp_path / "hermes-home"
++    real_read_bytes = file_routes._fs_read_bytes
++
++    def read_then_unlink(path: Path, limit: int) -> bytes:
++        data = real_read_bytes(path, limit)
++        path.unlink()
++        return data
++
++    monkeypatch.setenv("HERMES_HOME", str(home))
++    monkeypatch.delenv("HERMES_DASHBOARD_FILES_ROOT", raising=False)
++    monkeypatch.setattr(file_routes, "_fs_read_bytes", read_then_unlink)
++
++    # Managed SSH
++    managed_skill = home / "skills" / "ephemeral-managed" / "SKILL.md"
++    managed_skill.parent.mkdir(parents=True, exist_ok=True)
++    managed_skill.write_text("# Managed ephemeral\n", encoding="utf-8")
++    monkeypatch.setattr(
++        "hermes_cli.ssh_project_probe.managed_project_access",
++        lambda _t: (("/workspace",), {"backend": "ssh", "ssh_host": "executor", "ssh_user": "sandbox"}),
++    )
++    managed_resp = client.get("/api/fs/read-text", params={"path": str(managed_skill)})
++    assert managed_resp.status_code == 200, managed_resp.text
++    assert managed_resp.json()["text"] == "# Managed ephemeral\n"
++    assert managed_resp.json().get("readOnly") is True
++    assert not managed_skill.exists()
++
++    # Stock SSH
++    stock_skill = home / "skills" / "ephemeral-stock" / "SKILL.md"
++    stock_skill.parent.mkdir(parents=True, exist_ok=True)
++    stock_skill.write_text("# Stock ephemeral\n", encoding="utf-8")
++    monkeypatch.setattr("hermes_cli.ssh_project_probe.managed_project_access", lambda _t: None)
++    monkeypatch.setattr(file_routes, "_configured_terminal_backend", lambda profile=None: "ssh")
++    monkeypatch.setattr(
++        file_routes, "_fs_backend",
++        lambda profile=None: (_ for _ in ()).throw(AssertionError("stock SSH must not be dialed")),
++    )
++    stock_resp = client.get("/api/fs/read-text", params={"path": str(stock_skill)})
++    assert stock_resp.status_code == 200, stock_resp.text
++    assert stock_resp.json()["text"] == "# Stock ephemeral\n"
++    assert stock_resp.json().get("readOnly") is True
++    assert not stock_skill.exists()
++
++
++def test_is_host_read_file_never_probes_untrusted_paths_on_host_disk(monkeypatch, tmp_path):
++    """Non-profile executor and UNC paths must be rejected lexically before calling is_symlink or resolve."""
++    from contextlib import nullcontext
++    from hermes_cli.web_routers import session_files
++
++    home = tmp_path / "hermes-home"
++    home.mkdir()
++    candidates = ("/workspace/src/app.py", "//attacker.example/share/file", r"\\attacker.example\share\file")
++    watched = {str(Path(c)) for c in candidates}
++    real_is_symlink = Path.is_symlink
++    real_resolve = Path.resolve
++    probed: list[str] = []
++
++    def guarded_is_symlink(self):
++        if str(self) in watched:
++            probed.append(f"is_symlink:{self}")
++        return real_is_symlink(self)
++
++    def guarded_resolve(self, strict=False):
++        if str(self) in watched:
++            probed.append(f"resolve:{self}")
++        return real_resolve(self, strict=strict)
++
++    monkeypatch.setattr(Path, "is_symlink", guarded_is_symlink)
++    monkeypatch.setattr(Path, "resolve", guarded_resolve)
++
++    for candidate in candidates:
++        assert session_files.is_host_read_file(
++            candidate, None, file_url_path=file_routes._file_url_path,
++            profile_scope=lambda _p: nullcontext(), get_hermes_home=lambda: home,
++        ) is False
++    assert probed == []

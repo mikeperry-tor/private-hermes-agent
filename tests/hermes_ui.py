@@ -58,6 +58,7 @@ def main():
         'src/store/gateway.test.ts',
         'src/hooks/use-media-image.test.tsx', 'src/lib/media.remote.test.ts',
         'src/app/chat/right-rail/preview-pane.test.tsx',
+        'src/app/chat/right-rail/preview-file-readonly.test.tsx',
         'src/api/skill-catalog.test.ts',
         'src/app/capabilities/catalog/catalog-data.test.ts',
         'src/app/capabilities/catalog/catalog-download.test.ts',

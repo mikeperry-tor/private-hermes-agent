@@ -264,8 +264,14 @@ container. The default **Code** terminal runs in the SSH executor, while the
 optional **Agent** terminal runs inside Hermes with access to `/opt/data`. The
 browser resolves a file link or edit against the chat that opened it. Project
 files use that chat's SSH directory in both modes. An explicitly staged upload
-uses its owning attachment interface in Hermes. The administrative file API
-serves Hermes files independently of the chat's project. The executor
+uses its owning attachment interface in Hermes. Read-only file previews and
+downloads (including the Library view) also resolve existing host-owned profile
+skills (excluding dot-prefixed internal metadata), retained chat inputs
+(`native-inputs/`) and flat `attachments/` copies, and provider-generated media
+from the requesting profile in Hermes; those previews open read-only in the
+workspace preview editor without allowing generic workspace saves. The
+administrative file API serves Hermes files independently of the chat's
+project. The executor
 has no ingress network membership, no WebApp or Tailscale credentials, and no
 path to private WebApp listeners.
 

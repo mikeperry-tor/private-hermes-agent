@@ -600,7 +600,7 @@ asyncio.run(check())
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
-    # Standalone candidates 0011-0013 and bundled skills reach the runtime image as UID 10000.
+    # Standalone candidates 0011-0013, synced wave hotfix 0014, and bundled skills reach the runtime image as UID 10000.
     result = run('run', '--rm', '--user', '10000:10000', '--network', 'none', '-e', 'HERMES_HOME=/tmp/web-candidates-smoke',
                  '--entrypoint', PYTHON, IMAGE, '-c', r"""
 import importlib.util
@@ -609,6 +609,22 @@ from pathlib import Path
 import stat
 from unittest.mock import patch
 from tools import web_tools
+
+# 0014: host-owned profile read routing reaches session_files and files routers in the runtime image.
+from hermes_cli.web_routers import files as files_routes, session_files
+smoke_home = Path('/tmp/web-candidates-smoke')
+smoke_skill = smoke_home / 'skills' / 'smoke-demo' / 'SKILL.md'
+smoke_skill.parent.mkdir(parents=True, exist_ok=True)
+smoke_skill.write_text('# smoke\n', encoding='utf-8')
+assert session_files.host_read_profile_candidate(
+    str(smoke_skill), smoke_home, smoke_home / 'cache' / 'documents' / 'native-inputs'
+) == 'skill'
+assert session_files.is_host_read_file(
+    str(smoke_skill), None, file_url_path=files_routes._file_url_path,
+    profile_scope=files_routes._config_profile_scope, get_hermes_home=lambda: smoke_home,
+) is True
+assert hasattr(files_routes, '_remote_read_request')
+assert hasattr(session_files, 'resolve_remote_read_request')
 
 # 0011: unconfigured web_extract skips baked-in ddgs and reaches the keyless ring,
 # and search-only Firecrawl with keyless_fallback=false does not unlock anonymous extract.
