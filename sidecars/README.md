@@ -9,6 +9,10 @@ sidecars manually with `./scripts/sidecars.py`. `make down` automatically stops
 and removes all managed sidecar containers in the project (tagged with
 `private-hermes.sidecar=true`, covering both `ENABLED_SIDECARS` and sidecars
 started manually via `./scripts/sidecars.py`) while preserving named volumes.
+At the end of `make up`, Private Hermes prints an advisory notice if any
+existing managed sidecar container is omitted from `ENABLED_SIDECARS` or if an
+obsolete container remains from a renamed or removed service in an enabled
+sidecar overlay (run `make down && make up` to clean up obsolete containers).
 Overlays launched directly outside `./scripts/sidecars.py` and
 `ENABLED_SIDECARS` remain unmanaged and must be stopped separately before
 `make down`.

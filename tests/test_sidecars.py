@@ -364,9 +364,13 @@ class SidecarOverlayTests(unittest.TestCase):
             self.assertEqual(len(built_cmds), 1)
             self.assertIn('COMPOSE_PROJECT_NAME=private-hermes', built_cmds[0])
             self.assertIn('NETWORK_PREFIX=10.203', built_cmds[0])
+            self.assertIn('COMPOSE_REMOVE_ORPHANS=false', built_cmds[0])
+            self.assertIn('COMPOSE_IGNORE_ORPHANS=true', built_cmds[0])
             self.assertEqual(built_cmds[0][-2:], ['build', 'tool'])
 
             self.assertEqual(len(started_cmds), 2)
+            self.assertIn('COMPOSE_REMOVE_ORPHANS=false', started_cmds[0])
+            self.assertIn('COMPOSE_IGNORE_ORPHANS=true', started_cmds[0])
             self.assertNotIn(str(root / 'sidecars' / 'custom' / 'my-tool' / '.env'), started_cmds[0])
             self.assertIn(str(root / 'sidecars' / 'custom' / 'my-tool' / '.env'), started_cmds[1])
             self.assertEqual(started_cmds[0][-4:], ['up', '-d', '--no-deps', 'signal-cli'])
@@ -1240,6 +1244,264 @@ class SidecarOverlayTests(unittest.TestCase):
             curator_up = [c for c in ran_cmds if 'library-curator' in c]
             self.assertEqual(len(curator_up), 1)
             self.assertIn('PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX=/data/library/$notes', curator_up[0])
+
+    def test_label_override_and_unlisted_managed_sidecar_notice(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
+        with tempfile.TemporaryDirectory() as td:
+            sdir = Path(td)
+            spec = sidecars_mod.SidecarSpec(
+                spec='custom/my-tool',
+                directory=sdir,
+                compose_file=sdir / 'compose.yaml',
+                env_file=sdir / '.env',
+                services=('tool', 'helper'),
+                build_services=(),
+                is_custom=True,
+            )
+            with sidecars_mod.label_override(spec) as ov_path:
+                override = json.loads(ov_path.read_text(encoding='utf-8'))
+            self.assertEqual(
+                override,
+                {
+                    'services': {
+                        'tool': {
+                            'labels': {
+                                sidecars_mod.SIDECAR_LABEL: 'true',
+                                sidecars_mod.SIDECAR_SPEC_LABEL: 'custom/my-tool',
+                            }
+                        },
+                        'helper': {
+                            'labels': {
+                                sidecars_mod.SIDECAR_LABEL: 'true',
+                                sidecars_mod.SIDECAR_SPEC_LABEL: 'custom/my-tool',
+                            }
+                        },
+                    }
+                },
+            )
+
+        enabled = [
+            sidecars_mod.SidecarSpec(
+                spec='anymd', directory=Path('/tmp/anymd'), compose_file=Path('/tmp/anymd/compose.yaml'),
+                env_file=Path('/tmp/anymd/.env'), services=('anymd',), build_services=(), is_custom=False,
+            ),
+            sidecars_mod.SidecarSpec(
+                spec='custom/my-tool', directory=Path('/tmp/t'), compose_file=Path('/tmp/t/compose.yaml'),
+                env_file=Path('/tmp/t/.env'), services=('tool',), build_services=(), is_custom=True,
+            ),
+        ]
+
+        # No managed containers -> empty, no inspect call, no output.
+        calls = []
+        def _empty_cap(cmd):
+            calls.append(cmd)
+            return ''
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            sidecars_mod.report_extra_managed_sidecars('private-hermes', enabled, ['docker'], capture_fn=_empty_cap)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(out.getvalue(), '')
+        self.assertEqual(err.getvalue(), '')
+
+        # All managed containers belong to ENABLED_SIDECARS -> silent.
+        def _all_enabled_cap(cmd):
+            if 'ps' in cmd:
+                return 'cid1\ncid2\n'
+            return '\n'.join([
+                json.dumps({'com.docker.compose.service': 'anymd', sidecars_mod.SIDECAR_SPEC_LABEL: 'anymd'}),
+                json.dumps({'com.docker.compose.service': 'tool', sidecars_mod.SIDECAR_SPEC_LABEL: 'custom/my-tool'}),
+            ])
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            sidecars_mod.report_extra_managed_sidecars('private-hermes', enabled, ['docker'], capture_fn=_all_enabled_cap)
+        self.assertEqual(out.getvalue(), '')
+        self.assertEqual(err.getvalue(), '')
+
+        # Mix of unlisted containers (new labeled, legacy built-in signal-cli/gitlab-mcp,
+        # legacy custom, missing labels) and obsolete renamed service of an enabled spec.
+        def _mixed_cap(cmd):
+            if 'ps' in cmd:
+                return 'cid1\ncid2\ncid3\ncid4\ncid5\ncid6\n1234567890abcdef\n'
+            return '\n'.join([
+                json.dumps({'com.docker.compose.service': 'anymd'}),
+                json.dumps({'com.docker.compose.service': 'signal-cli'}),
+                json.dumps({'com.docker.compose.service': 'gitlab-mcp'}),
+                json.dumps({'com.docker.compose.service': 'bibliotheque', sidecars_mod.SIDECAR_SPEC_LABEL: 'bibliotheque'}),
+                json.dumps({'com.docker.compose.service': 'legacy-custom'}),
+                json.dumps({'com.docker.compose.service': 'old-helper', sidecars_mod.SIDECAR_SPEC_LABEL: 'custom/my-tool'}),
+                json.dumps({}),
+            ])
+        unlisted, obsolete = sidecars_mod.find_extra_managed_sidecars(
+            'private-hermes', enabled, ['docker'], capture_fn=_mixed_cap
+        )
+        self.assertEqual(
+            unlisted,
+            ['1234567890ab', 'bibliotheque', 'gitlab', 'legacy-custom', 'signal'],
+        )
+        self.assertEqual(obsolete, ['custom/my-tool (old-helper)'])
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            sidecars_mod.report_extra_managed_sidecars('private-hermes', enabled, ['docker'], capture_fn=_mixed_cap)
+        lines = out.getvalue().strip().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn('existing managed sidecars are not listed in ENABLED_SIDECARS:', lines[0])
+        self.assertIn('bibliotheque', lines[0])
+        self.assertIn('signal', lines[0])
+        self.assertIn('gitlab', lines[0])
+        self.assertNotIn('old-helper', lines[0])
+        self.assertIn('strongly recommended', lines[0])
+        self.assertIn('make down && make up', lines[0])
+        self.assertNotIn('./scripts/sidecars.py', lines[0])
+        self.assertIn('an obsolete managed sidecar container remains from an enabled sidecar: custom/my-tool (old-helper).', lines[1])
+        self.assertIn('make down && make up', lines[1])
+        self.assertNotIn('./scripts/sidecars.py', lines[1])
+        self.assertEqual(err.getvalue(), '')
+
+        # Overlapping service names across replaced custom overlays recommend make down && make up,
+        # never ./scripts/sidecars.py <old> down (which would stop the replacement service too).
+        replacement = [
+            sidecars_mod.SidecarSpec(
+                spec='custom/new', directory=Path('/tmp/new'), compose_file=Path('/tmp/new/compose.yaml'),
+                env_file=Path('/tmp/new/.env'), services=('api',), build_services=(), is_custom=True,
+            ),
+        ]
+        def _overlap_cap(cmd):
+            if 'ps' in cmd:
+                return 'cid-api\ncid-worker\n'
+            return '\n'.join([
+                json.dumps({'com.docker.compose.service': 'api', sidecars_mod.SIDECAR_SPEC_LABEL: 'custom/new'}),
+                json.dumps({'com.docker.compose.service': 'worker', sidecars_mod.SIDECAR_SPEC_LABEL: 'custom/old'}),
+            ])
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            sidecars_mod.report_extra_managed_sidecars('private-hermes', replacement, ['docker'], capture_fn=_overlap_cap)
+        self.assertIn('Notice: an existing managed sidecar is not listed in ENABLED_SIDECARS: custom/old.', out.getvalue())
+        self.assertIn('make down && make up', out.getvalue())
+        self.assertNotIn('./scripts/sidecars.py', out.getvalue())
+        self.assertEqual(err.getvalue(), '')
+
+        # Singular phrasing for a single unlisted sidecar.
+        def _single_cap(cmd):
+            if 'ps' in cmd:
+                return 'cid1\n'
+            return json.dumps({'com.docker.compose.service': 'bibliotheque'})
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            sidecars_mod.report_extra_managed_sidecars('private-hermes', [], ['docker'], capture_fn=_single_cap)
+        self.assertIn('Notice: an existing managed sidecar is not listed in ENABLED_SIDECARS: bibliotheque.', out.getvalue())
+        self.assertEqual(err.getvalue(), '')
+
+        # Plural phrasing for multiple obsolete containers from enabled sidecars.
+        def _multi_obsolete_cap(cmd):
+            if 'ps' in cmd:
+                return 'cid1\ncid2\n'
+            return '\n'.join([
+                json.dumps({'com.docker.compose.service': 'old-a', sidecars_mod.SIDECAR_SPEC_LABEL: 'custom/my-tool'}),
+                json.dumps({'com.docker.compose.service': 'old-b', sidecars_mod.SIDECAR_SPEC_LABEL: 'custom/my-tool'}),
+            ])
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            sidecars_mod.report_extra_managed_sidecars('private-hermes', enabled, ['docker'], capture_fn=_multi_obsolete_cap)
+        self.assertIn(
+            'Notice: obsolete managed sidecar containers remain from enabled sidecar configuration: '
+            'custom/my-tool (old-a), custom/my-tool (old-b). Run make down && make up to remove them.',
+            out.getvalue(),
+        )
+        self.assertNotIn('./scripts/sidecars.py', out.getvalue())
+        self.assertEqual(err.getvalue(), '')
+
+        # Inspection failure (including EngineError) or empty inspect output warns on stderr without raising.
+        for bad_cap in (
+            lambda cmd: (_ for _ in ()).throw(OSError('engine unavailable')),
+            lambda cmd: (_ for _ in ()).throw(deployment.EngineError('docker missing')),
+            lambda cmd: 'cid1\n' if 'ps' in cmd else '',
+        ):
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                sidecars_mod.report_extra_managed_sidecars('private-hermes', [], ['docker'], capture_fn=bad_cap)
+            self.assertEqual(out.getvalue(), '')
+            self.assertIn('Warning: could not check for managed sidecars outside ENABLED_SIDECARS:', err.getvalue())
+
+    def test_start_stack_sets_orphan_env_before_setup_and_restores_on_exit_and_error(self):
+        import stack
+        from types import SimpleNamespace
+
+        cfg = SimpleNamespace(
+            teep=False,
+            funnel=False,
+            project_name='private-hermes',
+            network_prefix='10.203',
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            auth = root / 'config/webapp/auth.json'
+            auth.parent.mkdir(parents=True)
+            auth.write_text('{}')
+
+            observed = {}
+            def _record_setup(*_a, **_kw):
+                observed['setup'] = (
+                    os.environ.get('COMPOSE_REMOVE_ORPHANS'),
+                    os.environ.get('COMPOSE_IGNORE_ORPHANS'),
+                )
+            def _record_run(cmd, **kw):
+                if 'up' in cmd:
+                    env = kw.get('env', os.environ)
+                    observed.setdefault('ups', []).append((
+                        env.get('COMPOSE_REMOVE_ORPHANS'),
+                        env.get('COMPOSE_IGNORE_ORPHANS'),
+                    ))
+
+            with mock.patch.dict(os.environ, {'COMPOSE_REMOVE_ORPHANS': 'true', 'COMPOSE_IGNORE_ORPHANS': 'false'}, clear=False), \
+                 mock.patch.object(stack, 'ROOT', root), \
+                 mock.patch.object(stack, 'read_enabled_sidecars', return_value=[]), \
+                 mock.patch.object(stack, 'run_preflight'), \
+                 mock.patch.object(stack, 'validate'), \
+                 mock.patch.object(stack, 'stop_funnel'), \
+                 mock.patch.object(stack, 'ensure_research_config_dir'), \
+                 mock.patch.object(stack.shared_permissions, 'enabled', return_value=False), \
+                 mock.patch.object(stack, 'initialize_setup', side_effect=_record_setup), \
+                 mock.patch.object(stack, 'render'), \
+                 mock.patch.object(stack, 'check_bind_sources', return_value={'services': {}}), \
+                 mock.patch.object(stack, 'prepare_launch'), \
+                 mock.patch.object(stack, 'running_service', return_value='exec-cid'), \
+                 mock.patch.object(stack, 'attached_project_mounts', return_value={}), \
+                 mock.patch.object(stack, 'run', side_effect=_record_run), \
+                 mock.patch.object(stack, 'Controller') as m_ctrl, \
+                 mock.patch.object(stack, 'engine_command', return_value=['docker']), \
+                 mock.patch.object(stack, 'report_extra_managed_sidecars') as m_report:
+                m_ctrl.return_value.startup.side_effect = lambda: observed.__setitem__(
+                    'controller',
+                    (os.environ.get('COMPOSE_REMOVE_ORPHANS'), os.environ.get('COMPOSE_IGNORE_ORPHANS')),
+                )
+                stack.start_stack(cfg, [], ['docker', 'compose'], {}, {})
+                self.assertEqual(os.environ.get('COMPOSE_REMOVE_ORPHANS'), 'true')
+                self.assertEqual(os.environ.get('COMPOSE_IGNORE_ORPHANS'), 'false')
+
+            self.assertEqual(observed['setup'], ('false', 'true'))
+            self.assertTrue(observed['ups'])
+            self.assertTrue(all(pair == ('false', 'true') for pair in observed['ups']))
+            self.assertEqual(observed['controller'], ('false', 'true'))
+            m_report.assert_called_once_with('private-hermes', [], ['docker'], capture_fn=stack.capture)
+
+            # Restores unset env vars even when initialize_setup raises.
+            clean_env = {k: v for k, v in os.environ.items() if k not in ('COMPOSE_REMOVE_ORPHANS', 'COMPOSE_IGNORE_ORPHANS')}
+            with mock.patch.dict(os.environ, clean_env, clear=True), \
+                 mock.patch.object(stack, 'ROOT', root), \
+                 mock.patch.object(stack, 'read_enabled_sidecars', return_value=[]), \
+                 mock.patch.object(stack, 'run_preflight'), \
+                 mock.patch.object(stack, 'validate'), \
+                 mock.patch.object(stack, 'stop_funnel'), \
+                 mock.patch.object(stack, 'ensure_research_config_dir'), \
+                 mock.patch.object(stack.shared_permissions, 'enabled', return_value=False), \
+                 mock.patch.object(stack, 'initialize_setup', side_effect=RuntimeError('setup boom')), \
+                 mock.patch.object(stack, 'run'):
+                with self.assertRaisesRegex(RuntimeError, 'setup boom'):
+                    stack.start_stack(cfg, [], ['docker', 'compose'], {}, {})
+                self.assertNotIn('COMPOSE_REMOVE_ORPHANS', os.environ)
+                self.assertNotIn('COMPOSE_IGNORE_ORPHANS', os.environ)
 
 
 if __name__ == '__main__':

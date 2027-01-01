@@ -24,7 +24,15 @@ import deployment  # noqa: E402
 NAME_RE = re.compile(r'^[a-z0-9][a-z0-9_-]*\Z')
 SERVICE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]*\Z')
 SIDECAR_LABEL = 'private-hermes.sidecar'
+SIDECAR_SPEC_LABEL = 'private-hermes.sidecar.spec'
 ENV_REQUIRED_BUILTINS = frozenset({'gitlab', 'anymd', 'bibliotheque', 'library-curator'})
+_BUILTIN_SERVICE_SPECS = {
+    'anymd': 'anymd',
+    'bibliotheque': 'bibliotheque',
+    'gitlab-mcp': 'gitlab',
+    'library-curator': 'library-curator',
+    'signal-cli': 'signal',
+}
 ALLOWED_SHARED_VOLUMES = {'library-curator': frozenset({'library-drop'})}
 _CURATOR_PREFIX_ENV = 'PRIVATE_HERMES_CURATOR_LIBRARY_PREFIX'
 _CURATOR_MAX_DEPTH = 16
@@ -331,7 +339,7 @@ def label_override(sidecar: SidecarSpec):
     """Yield a temporary Compose override tagging every sidecar service as managed."""
     override = {
         'services': {
-            svc: {'labels': {SIDECAR_LABEL: 'true'}}
+            svc: {'labels': {SIDECAR_LABEL: 'true', SIDECAR_SPEC_LABEL: sidecar.spec}}
             for svc in sidecar.services
         }
     }
@@ -365,7 +373,7 @@ def _pinned_env_prefix(
             'env',
             f'COMPOSE_PROJECT_NAME={config.project_name}',
             f'NETWORK_PREFIX={config.network_prefix}',
-            'COMPOSE_REMOVE_ORPHANS=false',
+            *(f'{key}={value}' for key, value in deployment.IGNORE_ORPHANS_ENV.items()),
         ]
     elif extra_env:
         env_pin = ['env']
@@ -775,6 +783,99 @@ def list_managed_sidecars(project: str, engine_cmd: list[str], *, capture_fn) ->
         '-q',
     ])
     return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def find_extra_managed_sidecars(
+    project: str,
+    enabled_sidecars: list[SidecarSpec],
+    engine_cmd: list[str],
+    *,
+    capture_fn,
+) -> tuple[list[str], list[str]]:
+    """Return sorted (unlisted, obsolete) managed sidecar names for this project.
+
+    ``unlisted`` contains managed sidecars not listed in ENABLED_SIDECARS.
+    ``obsolete`` contains leftover containers whose sidecar spec is enabled but
+    whose Compose service name is no longer defined in that overlay.
+    """
+    cids = list_managed_sidecars(project, engine_cmd, capture_fn=capture_fn)
+    if not cids:
+        return [], []
+    enabled_specs = {sidecar.spec for sidecar in enabled_sidecars}
+    enabled_services = {svc for sidecar in enabled_sidecars for svc in sidecar.services}
+    raw = capture_fn([*engine_cmd, 'inspect', '--format', '{{json .Config.Labels}}', *cids])
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError('Container inspection returned no label entries.')
+    unlisted: set[str] = set()
+    obsolete: set[str] = set()
+    for index, line in enumerate(lines):
+        labels = json.loads(line)
+        if not isinstance(labels, dict):
+            labels = {}
+        svc = labels.get('com.docker.compose.service')
+        svc_name = svc.strip() if isinstance(svc, str) else ''
+        if svc_name and svc_name in enabled_services:
+            continue
+        spec = labels.get(SIDECAR_SPEC_LABEL)
+        spec_name = spec.strip() if isinstance(spec, str) else ''
+        if spec_name and spec_name in enabled_specs:
+            suffix = svc_name or (cids[index][:12] if index < len(cids) else 'unknown')
+            obsolete.add(f'{spec_name} ({suffix})')
+        elif spec_name:
+            unlisted.add(spec_name)
+        elif svc_name:
+            unlisted.add(_BUILTIN_SERVICE_SPECS.get(svc_name, svc_name))
+        elif index < len(cids):
+            unlisted.add(cids[index][:12])
+        else:
+            unlisted.add('unknown')
+    return sorted(unlisted), sorted(obsolete)
+
+
+def report_extra_managed_sidecars(
+    project: str,
+    enabled_sidecars: list[SidecarSpec],
+    engine_cmd: list[str],
+    *,
+    capture_fn,
+) -> None:
+    """Print advisory notices for unlisted or obsolete managed sidecar containers."""
+    try:
+        unlisted, obsolete = find_extra_managed_sidecars(
+            project, enabled_sidecars, engine_cmd, capture_fn=capture_fn
+        )
+    except (OSError, ValueError, subprocess.CalledProcessError, deployment.EngineError) as error:
+        print(
+            f'Warning: could not check for managed sidecars outside ENABLED_SIDECARS: {error}',
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    if unlisted:
+        names = ', '.join(unlisted)
+        subject = 'an existing managed sidecar is' if len(unlisted) == 1 else 'existing managed sidecars are'
+        print(
+            f'Notice: {subject} not listed in ENABLED_SIDECARS: {names}. '
+            'Listing active sidecars in ENABLED_SIDECARS in .env is strongly recommended so '
+            'make up keeps images, mounts, and migrations consistent across updates (or run '
+            'make down && make up to remove unused sidecars).',
+            flush=True,
+        )
+    if obsolete:
+        names = ', '.join(obsolete)
+        if len(obsolete) == 1:
+            print(
+                f'Notice: an obsolete managed sidecar container remains from an enabled sidecar: {names}. '
+                'Run make down && make up to remove it.',
+                flush=True,
+            )
+        else:
+            print(
+                f'Notice: obsolete managed sidecar containers remain from enabled sidecar configuration: '
+                f'{names}. Run make down && make up to remove them.',
+                flush=True,
+            )
 
 
 def stop_managed_sidecars(cids: list[str], engine_cmd: list[str], *, run_fn) -> str | None:

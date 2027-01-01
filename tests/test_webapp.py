@@ -185,6 +185,7 @@ class ShutdownTests(unittest.TestCase):
                 seed.side_effect = lambda *args: events.append(['ensure-config-dir'])
                 provision.side_effect = lambda *args, **kwargs: events.append(['offline-setup'])
                 with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}), \
+                        patch.object(stack, 'report_extra_managed_sidecars'), \
                         patch.object(stack.shared_permissions, 'enabled', return_value=False):
                     stack.main()
                 commands = [call.args[0] for call in run.call_args_list]
@@ -234,6 +235,7 @@ class ShutdownTests(unittest.TestCase):
                 settings.return_value = (Settings.read(values(teep_enabled='false')), prefix)
                 teep_key_path.write_bytes(b'')
                 with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}), \
+                        patch.object(stack, 'report_extra_managed_sidecars'), \
                         patch.object(stack.shared_permissions, 'prepare'):
                     stack.main()
                 commands = [call.args[0] for call in run.call_args_list]
@@ -270,6 +272,7 @@ class ShutdownTests(unittest.TestCase):
                     patch.object(stack, 'prepare_launch'), patch.object(stack, 'check_engine'), patch.object(sys.modules['deployment'], 'engine', return_value='docker'), patch.dict('os.environ', {'ENABLED_SIDECARS': ''}), \
                     patch.object(stack, 'run') as run:
                 with patch.object(stack, 'running_service'), patch.object(stack, 'attached_project_mounts', return_value={}), \
+                        patch.object(stack, 'report_extra_managed_sidecars'), \
                         patch.object(stack.shared_permissions, 'prepare'):
                     stack.main()
                 setup.assert_called_once()

@@ -58,12 +58,65 @@ class MaintenanceScopeTests(unittest.TestCase):
             subprocess.run([*command, '--env-file', '/dev/null', 'config', '--quiet'], cwd=ROOT, check=True)
         self.assertIn('compose.funnel.yaml', command)
         self.assertNotIn('COMPOSE_IGNORE_ORPHANS=true', command)
+        self.assertNotIn('COMPOSE_REMOVE_ORPHANS=false', command)
 
     def test_maintenance_without_all_ingress_ignores_optional_ingress_orphans(self):
         with patch.dict(os.environ, BAD):
             command = deployment.maintenance_compose()
         self.assertNotIn('compose.funnel.yaml', command)
         self.assertIn('COMPOSE_IGNORE_ORPHANS=true', command)
+        self.assertIn('COMPOSE_REMOVE_ORPHANS=false', command)
+
+    def test_passthrough_maintenance_run_ignores_orphans_unless_explicitly_requested(self):
+        for arguments in (
+            ['run', '--rm', '--no-deps', 'hermes-config', 'set', 'terminal.backend', 'ssh'],
+            ['run', '--rm', '--no-deps', '--remove-orphans=false', 'hermes-config', 'set', 'a', 'b'],
+            ['run', '--rm', '--no-deps', 'hermes-config', 'set', 'flag', '--remove-orphans'],
+        ):
+            with self.subTest(arguments=arguments), patch.dict(os.environ, BAD), \
+                    patch.object(sys, 'argv', ['stack.py', 'compose', *arguments]), \
+                    patch.object(stack, 'run') as run, patch.object(stack, 'inspect_launch'):
+                stack.main()
+            cmd = run.call_args.args[0]
+            self.assertIn('COMPOSE_IGNORE_ORPHANS=true', cmd)
+            self.assertIn('COMPOSE_REMOVE_ORPHANS=false', cmd)
+
+        for arguments in (
+            ['run', '--rm', '--no-deps', '--remove-orphans', 'hermes-config', 'set', 'a', 'b'],
+            ['run', '--rm', '--no-deps', '--remove-orphans=true', 'hermes-config', 'set', 'a', 'b'],
+            ['down'],
+            ['down', '--remove-orphans'],
+        ):
+            with self.subTest(arguments=arguments), patch.dict(os.environ, BAD), \
+                    patch.object(sys, 'argv', ['stack.py', 'compose', *arguments]), \
+                    patch.object(stack, 'run') as run, patch.object(stack, 'inspect_launch'), \
+                    patch.object(stack, 'remove_networks'):
+                stack.main()
+            cmd = run.call_args.args[0]
+            self.assertNotIn('COMPOSE_IGNORE_ORPHANS=true', cmd)
+            self.assertNotIn('COMPOSE_REMOVE_ORPHANS=false', cmd)
+
+        # Non-maintenance passthrough run commands (such as hermes model) also
+        # suppress false orphan warnings unless --remove-orphans is requested.
+        fake_cfg = Mock(funnel=False)
+        for arguments, expect_ignore in (
+            (['run', '--rm', '--no-deps', 'hermes', 'model'], True),
+            (['run', '--rm', '--no-deps', '--remove-orphans', 'hermes', 'model'], False),
+            (['up', '-d', 'hermes'], False),
+        ):
+            with self.subTest(non_maint=arguments), \
+                    patch.object(sys, 'argv', ['stack.py', 'compose', *arguments]), \
+                    patch.object(stack, 'settings', return_value=(fake_cfg, [])), \
+                    patch.object(stack, 'compose', return_value=['compose']), \
+                    patch.object(stack, 'inspect_launch', return_value=({}, False)), \
+                    patch.object(stack, 'run') as run:
+                stack.main()
+            env = run.call_args.kwargs.get('env')
+            if expect_ignore:
+                self.assertEqual(env['COMPOSE_IGNORE_ORPHANS'], 'true')
+                self.assertEqual(env['COMPOSE_REMOVE_ORPHANS'], 'false')
+            else:
+                self.assertIsNone(env)
 
     def test_logs_and_explicit_offline_jobs_skip_settings_but_launch_does_not(self):
         commands = (['build', 'hermes'], ['run', '--rm', '--no-deps', 'setup-storage'],

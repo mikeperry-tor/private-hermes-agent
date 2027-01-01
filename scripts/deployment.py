@@ -33,6 +33,14 @@ _AMBIENT_OVERRIDES = []
 # parses as no arguments after the Teep command's fixed `serve` word.
 TEEP_RENDER_PLACEHOLDERS = {'PRIVATE_HERMES_TEEP_PORT_OVERRIDE': '8337',
                             'PRIVATE_HERMES_TEEP_ARGS_OVERRIDE': ' '}
+# Partial-model Compose calls omit optional overlays (such as Funnel and
+# sidecars). Pair COMPOSE_IGNORE_ORPHANS=true with COMPOSE_REMOVE_ORPHANS=false
+# so Docker Compose v2 neither warns about containers from omitted overlays nor
+# fails when COMPOSE_REMOVE_ORPHANS=true is exported in the environment.
+IGNORE_ORPHANS_ENV = {
+    'COMPOSE_IGNORE_ORPHANS': 'true',
+    'COMPOSE_REMOVE_ORPHANS': 'false',
+}
 MAINTENANCE_PLACEHOLDERS = {
     'WEBAPP_TERMINAL_ENVIRONMENT': 'code',
     'TOR_ONION_ENABLED': 'false',
@@ -500,9 +508,10 @@ def maintenance_compose(all_ingress=False, executor_build=False, extra=(), *,
         # An invalid optional desktop preference must not block those operations.
         overrides['COMPUTER_USE_ENABLED'] = 'false'
     if not all_ingress:
-        # Optional ingress overlays (such as compose.funnel.yaml) are omitted,
-        # so running ingress containers must not trigger false orphan warnings.
-        overrides['COMPOSE_IGNORE_ORPHANS'] = 'true'
+        # Optional ingress and sidecar overlays are omitted, so running
+        # ingress or sidecar containers must not trigger false orphan warnings
+        # or conflict with an exported COMPOSE_REMOVE_ORPHANS=true.
+        overrides.update(IGNORE_ORPHANS_ENV)
     overrides.update(extra_env)
     return ['env', *(f'{key}={value}' for key, value in overrides.items()),
             *compose_base(), *compose_files(all_ingress, extra)]
@@ -572,17 +581,17 @@ RUN_FLAG_OPTIONS = ('--build', '-d', '--detach', '--dry-run', '-i', '--interacti
 def _run_target(rest, volumes):
     """Find the service and launch flags before a run's container command."""
     arguments, no_deps, dry_run = iter(rest[1:]), False, None
-    build = False
+    build = remove_orphans = False
     for value in arguments:
         if value == '--':
-            return next(arguments, None), no_deps, dry_run, build
+            return next(arguments, None), no_deps, dry_run, build, remove_orphans
         if not value.startswith('-'):
-            return value, no_deps, dry_run, build
+            return value, no_deps, dry_run, build, remove_orphans
         name, equals, operand = value.partition('=')
         if name in RUN_VALUE_OPTIONS:
             value = operand if equals else next(arguments, None)
             if value is None:
-                return None, no_deps, dry_run, build
+                return None, no_deps, dry_run, build, remove_orphans
             if name in ('-v', '--volume'):
                 volumes.append(value)
         elif name in RUN_FLAG_OPTIONS:
@@ -592,6 +601,8 @@ def _run_target(rest, volumes):
                 dry_run = _compose_flag_enabled(value)
             elif name == '--build':
                 build = _compose_flag_enabled(value)
+            elif name == '--remove-orphans':
+                remove_orphans = _compose_flag_enabled(value)
         elif not value.startswith('--'):
             # Native shorthand clusters, e.g. -Te NAME=value or -eNAME=value.
             # A value-taking option consumes the rest of the token or the next.
@@ -601,7 +612,7 @@ def _run_target(rest, volumes):
                     attached = value[index + 1:]
                     operand = attached.removeprefix('=') if attached else next(arguments, None)
                     if operand is None:
-                        return None, no_deps, dry_run, build
+                        return None, no_deps, dry_run, build, remove_orphans
                     if short == '-v':
                         volumes.append(operand)
                     break
@@ -609,7 +620,7 @@ def _run_target(rest, volumes):
                     raise ValueError(f'Unsupported Compose run option {short}; use separate supported flags.')
         else:
             raise ValueError(f'Unsupported Compose run option {name}.')
-    return None, no_deps, dry_run, build
+    return None, no_deps, dry_run, build, remove_orphans
 
 
 def _compose_flag_enabled(value):
@@ -636,6 +647,7 @@ class ComposeLaunch:
     scales: dict = field(default_factory=dict)
     no_deps: bool = False
     build: bool = False
+    remove_orphans: bool = False
     dry_run: Optional[bool] = None
     project_name: Optional[str] = None
     env_path: Optional[tuple] = None
@@ -648,7 +660,7 @@ def parse_launch(rest):
         return launch
     targets, volumes, scales = launch.targets, launch.volumes, launch.scales
     if action == 'run':
-        target, launch.no_deps, launch.dry_run, launch.build = _run_target(rest, volumes)
+        target, launch.no_deps, launch.dry_run, launch.build, launch.remove_orphans = _run_target(rest, volumes)
         if target is None:
             raise ValueError('Compose run requires a service')
         targets.append(target)

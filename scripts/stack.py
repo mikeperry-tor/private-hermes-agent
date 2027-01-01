@@ -7,10 +7,10 @@ from pathlib import Path, PurePosixPath
 import shlex
 import subprocess
 import sys
-from deployment import (ROOT, check_bind_sources, check_engine, compose, compose_base, compose_files,
-                        engine, engine_command, inspect_launch, maintenance_command, maintenance_compose, prepare_launch,
-                        parse_launch, read_env_binding, remove_networks, render, require_engine_executable, settings,
-                        split_passthrough, subprocess_exit)
+from deployment import (IGNORE_ORPHANS_ENV, ROOT, check_bind_sources, check_engine, compose, compose_base,
+                        compose_files, engine, engine_command, inspect_launch, maintenance_command,
+                        maintenance_compose, prepare_launch, parse_launch, read_env_binding, remove_networks,
+                        render, require_engine_executable, settings, split_passthrough, subprocess_exit)
 from addressing import DEFAULT_NETWORK_PREFIX, validate_network_prefix
 from auth import validate
 sys.path.insert(0, str(ROOT / 'components/provisioning'))
@@ -23,8 +23,8 @@ import shared_permissions
 from project_mounts import (PROJECTS, SETTING, bind_sources, check_project_model, engine_views, parse_mounts,
                             overlaps, project_override, source_ids, valid_destination, validate_sources)
 from sidecars import (build_enabled_sidecars, core_model_info, list_managed_sidecars,
-                      read_enabled_sidecars, start_enabled_sidecars, stop_managed_sidecars,
-                      validate_enabled_sidecars)
+                      read_enabled_sidecars, report_extra_managed_sidecars,
+                      start_enabled_sidecars, stop_managed_sidecars, validate_enabled_sidecars)
 
 
 EXECUTOR_ROOTS = 'PRIVATE_HERMES_EXECUTOR_ROOTS'
@@ -247,9 +247,12 @@ def main_unlocked():
             return
         if maintenance_command(launch):
             is_build = rest[0] == 'build'
+            maint_env = dict(project_env or {})
+            if rest[0] == 'run' and not launch.remove_orphans:
+                maint_env.update(IGNORE_ORPHANS_ENV)
             command = maintenance_compose(
                 all_ingress=True, executor_build=is_build, extra=files,
-                validate_project=is_build, env=project_env, env_path=env_path,
+                validate_project=is_build, env=maint_env or None, env_path=env_path,
             ) + options
             if rest[0] == 'down':
                 command += ['--profile', '*']
@@ -265,7 +268,10 @@ def main_unlocked():
         model, networked = inspect_launch(command, launch, dry_run=dry_run)
         if not dry_run and networked:
             prepare_launch(command, model, build_missing=launch.build)
-        run(command + rest)
+        if launch.action == 'run' and not launch.remove_orphans:
+            run(command + rest, env={**os.environ, **IGNORE_ORPHANS_ENV})
+        else:
+            run(command + rest)
         return
     config, prefix = settings(allow_unused_teep=args.action == 'up')
     mounts = parse_mounts(config.executor_bind_mounts)
@@ -332,23 +338,23 @@ def start_stack(config, prefix, command, mounts, original_sources):
     # directories before rendering ingress configuration or starting services.
     ensure_research_config_dir(ROOT)
     workspace_acls = shared_permissions.enabled()
-    initialize_setup(command, workspace_acls=workspace_acls)
-    render(config)
-    model = check_bind_sources(command, ['up', '--no-deps', *selected])
-    if mounts:
-        check_project_model(model, mounts)
-        for source, identity in source_ids(mounts).items():
-            if identity != original_sources[source]:
-                raise ValueError(f'{SETTING} source changed before creation: {source}.')
-    if workspace_acls:
-        shared_permissions.prepare(command, model['services']['executor']['image'],
-                                   ROOT / 'data/executor/workspace', original_sources)
-        if source_ids(mounts) != original_sources:
-            raise ValueError(f'{SETTING} source changed before creation.')
-    prepare_launch(command, model)
-    prev_remove_orphans = os.environ.get('COMPOSE_REMOVE_ORPHANS')
-    os.environ['COMPOSE_REMOVE_ORPHANS'] = 'false'
+    prev_orphan_env = {key: os.environ.get(key) for key in IGNORE_ORPHANS_ENV}
+    os.environ.update(IGNORE_ORPHANS_ENV)
     try:
+        initialize_setup(command, workspace_acls=workspace_acls)
+        render(config)
+        model = check_bind_sources(command, ['up', '--no-deps', *selected])
+        if mounts:
+            check_project_model(model, mounts)
+            for source, identity in source_ids(mounts).items():
+                if identity != original_sources[source]:
+                    raise ValueError(f'{SETTING} source changed before creation: {source}.')
+        if workspace_acls:
+            shared_permissions.prepare(command, model['services']['executor']['image'],
+                                       ROOT / 'data/executor/workspace', original_sources)
+            if source_ids(mounts) != original_sources:
+                raise ValueError(f'{SETTING} source changed before creation.')
+        prepare_launch(command, model)
         run(command + ['up', '-d', '--wait', '--no-deps', *infrastructure])
         if inference:
             # Force-recreate Teep so changes to config/teep/api_key or TEEP_HOST_PORT
@@ -372,11 +378,15 @@ def start_stack(config, prefix, command, mounts, original_sources):
         if funnel:
             run(command + ['up', '-d', '--no-deps', *funnel])
         controller.startup()
+        report_extra_managed_sidecars(
+            config.project_name, enabled_sidecars, engine_command(), capture_fn=capture
+        )
     finally:
-        if prev_remove_orphans is None:
-            os.environ.pop('COMPOSE_REMOVE_ORPHANS', None)
-        else:
-            os.environ['COMPOSE_REMOVE_ORPHANS'] = prev_remove_orphans
+        for key, value in prev_orphan_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 def main():
