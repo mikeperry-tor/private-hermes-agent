@@ -852,6 +852,57 @@ def split_passthrough(arguments):
     return files, options, dry_run, rest, launch
 
 
+def parse_hermes_profile_args(argv, env=None):
+    """Extract an optional leading profile selector and forwarded Hermes CLI args."""
+    args = list(argv)
+    profile = None
+    while args:
+        first = args[0]
+        if first in ('-p', '--profile'):
+            if profile is not None:
+                raise ValueError('Specify only one profile.')
+            if len(args) < 2 or not args[1].strip():
+                raise ValueError(f'Missing profile name for {first}.')
+            profile = args[1].strip()
+            args = args[2:]
+        elif first.startswith('--profile='):
+            if profile is not None:
+                raise ValueError('Specify only one profile.')
+            value = first.split('=', 1)[1].strip()
+            if not value:
+                raise ValueError('Profile name cannot be empty for --profile.')
+            profile = value
+            args = args[1:]
+        else:
+            break
+    if profile is None:
+        source = os.environ if env is None else env
+        profile = source.get('PRIVATE_HERMES_PROFILE', '').strip()
+    return profile, args
+
+
+def exec_hermes_cli(subcommand, argv=None, *, stopped_message):
+    """Run a native Hermes CLI subcommand inside the running container as UID/GID 10000."""
+    profile, forwarded = parse_hermes_profile_args(sys.argv[1:] if argv is None else argv)
+    command = maintenance_compose()
+    require_engine_executable()
+    running = subprocess.check_output(
+        [*command, 'ps', '-q', '--status', 'running', 'hermes'],
+        cwd=ROOT,
+        text=True,
+    ).strip()
+    if not running:
+        raise SystemExit(stopped_message)
+    terminal = [] if sys.stdin.isatty() and sys.stdout.isatty() else ['-T']
+    hermes_args = [f'--profile={profile}', subcommand, *forwarded] if profile else [subcommand, *forwarded]
+    result = subprocess.run(
+        [*command, 'exec', *terminal, '--user', '10000:10000', 'hermes',
+         '/opt/hermes/.venv/bin/hermes', *hermes_args],
+        cwd=ROOT,
+    )
+    return result.returncode
+
+
 if __name__ == '__main__':
     # For the Makefile: print the selected Compose command.
     if sys.argv[1:] == ['compose-command']:

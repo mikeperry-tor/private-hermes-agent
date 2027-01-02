@@ -92,6 +92,102 @@ Run `hermes cron doctor` from the Hermes administration shell to see the
 expected script location and interpreter errors. A failed one-shot can consume
 its scheduled occurrence. Check its run history before scheduling another.
 
+## Manage skills
+
+With the stack running, you can browse, install, toggle, and remove Hermes
+skills either through the WebApp or from the host shell. Both paths run inside
+Hermes over Tor and share persistent profile storage in `hermes-data`.
+
+### Toggle and install from the WebApp
+
+Use the WebApp **Skills** page to inspect or toggle installed skills. When
+`WEBAPP_EXTERNAL_CONTENT` is not `off` (see
+[external content policy](webapp.md#external-content-policy)), use the WebApp
+**Market** to browse and install hub skills (`tor_proxied` and `ask` fetch
+catalog metadata through Hermes over Tor).
+
+### Toggle and manage from the host shell
+
+As a terminal alternative to the WebApp, run commands from the host shell:
+
+```sh
+make skills                                             # Open the interactive skill toggle menu
+make skills PROFILE=<name>                              # Open the skill toggle menu for a named profile
+python3 scripts/skills.py list                          # List installed skills
+python3 scripts/skills.py -p <name> list --enabled-only # List enabled skills for a named profile
+python3 scripts/skills.py install OWNER/REPO/PATH       # Install a skill directory from GitHub
+python3 scripts/skills.py uninstall SKILL_NAME          # Remove a hub-installed skill
+python3 scripts/skills.py --help                        # Show all native hermes skills subcommands
+```
+
+`make skills` runs `hermes skills config` to open Hermes's interactive skill
+enable and disable menu in a terminal (changes apply to new sessions or after
+`/reset`). `python3 scripts/skills.py` runs `hermes skills` subcommands as
+UID/GID `10000` inside Hermes's Tor namespace while preserving interactive scan
+and confirmation prompts without adding `--yes` or `--force`. Passing no
+arguments to `python3 scripts/skills.py` prints Hermes's usage line rather than
+opening the toggle menu; use `make skills` or `python3 scripts/skills.py config`
+to toggle skills interactively.
+
+Pass `PROFILE=<name>` to `make skills`, or pass a leading `-p <name>`,
+`--profile <name>`, or `--profile=<name>` before the subcommand on
+`python3 scripts/skills.py`, to target a specific profile (including `default`
+when a sticky active profile is set). Note that `snapshot` file paths and
+`publish` paths operate inside the `hermes` container filesystem rather than on
+the host (except `snapshot export -`, which writes JSON to stdout).
+
+### Install multi-file skill repositories and project skills
+
+Hermes does not run `git clone` during `hermes skills install`; choose the
+source format that matches the repository layout:
+
+- **GitHub repositories:** Pass the shorthand identifier
+  `OWNER/REPO/path/to/skill` (or `OWNER/REPO/<skill-name>`). For a single-skill
+  repository whose `SKILL.md` sits at the repository root, pass `OWNER/REPO/`
+  (with a trailing slash) or `OWNER/REPO/<skill-name>`. Hermes downloads the
+  full skill directory from the repository's default branch at one resolved
+  tree revision over Tor via the GitHub API and `raw.githubusercontent.com`,
+  skipping dotfiles and symlinks (and rejecting bundles whose linked files are
+  symlinks). Full `https://github.com/OWNER/REPO` URLs route to the direct URL
+  adapter instead of GitHub and fail.
+- **Direct Markdown URLs:** Pass a raw Markdown URL such as
+  `https://raw.githubusercontent.com/.../SKILL.md` (not a GitHub `/blob/...`
+  HTML page). Hermes downloads `SKILL.md` and explicitly linked files under
+  `references/`, `templates/`, `scripts/`, `assets/`, `examples/`, or
+  same-directory `./FILE` paths on the same host, without enumerating
+  unreferenced files.
+- **SSH executor sync and limits:** Profile skills live in `hermes-data`
+  (`/opt/data/skills/` or `/opt/data/profiles/<name>/skills/`). With
+  `terminal.ssh_sync_files` enabled (the default), Hermes syncs regular
+  non-symlink files one-way to `~/.hermes/skills/` on the SSH executor,
+  excluding `.git`, `.hub`, `.venv`, `node_modules`, `__pycache__`, and similar
+  dependency or cache directories. Edits made under `~/.hermes/skills/` on the
+  executor do not sync back, and skill scripts run on the executor without the
+  `hermes` CLI, `HERMES_HOME`, or provider keys, using only packages installed
+  in the executor. If `terminal.ssh_sync_files` is disabled, profile skill files
+  do not sync and inline skill shell commands for profile skills are refused.
+- **Trusted project skills in the executor:** For repositories that need a full
+  Git checkout, symlinks, local dependencies, or large file trees, clone the
+  repository inside an applied executor workspace and trust it using its
+  absolute executor path (such as `/workspace/<repo>` or `/mnt/projects/<repo>`,
+  never a host path):
+
+  ```sh
+  python3 scripts/skills.py trust /workspace/<repo>
+  python3 scripts/skills.py untrust /workspace/<repo>
+  ```
+
+  `trust` requires the `executor` container to be running and verifies the path
+  against applied workspace grants (canonicalizing to the Git worktree root).
+  `untrust` works without SSH and matches the stored canonical path. Keep large
+  file trees, symlinks, and local dependencies in the surrounding repository
+  checkout rather than inside `.hermes/skills/<skill>/` or
+  `.agents/skills/<skill>/`: Hermes snapshots each discovered skill directory
+  for security scanning (skipping symlinks and skipping or rejecting skill
+  directories over 50 entries, 256 KB per file, or 5 MB total). Trusted project
+  skills load only in sessions using that checkout and cannot request profile
+  environment variables, credential files, or packages.
+
 ## Inspect and reset bundled skills
 
 Hermes automatically syncs bundled skills from `/opt/hermes/skills/` in the
@@ -132,20 +228,18 @@ With the stack running:
 
 ```sh
 # List bundled skills currently marked user-modified
-python3 scripts/stack.py compose exec --user 10000:10000 hermes \
-  /opt/hermes/.venv/bin/hermes skills list-modified
+python3 scripts/skills.py list-modified
 
 # Diff one skill against the packaged image version
-python3 scripts/stack.py compose exec --user 10000:10000 hermes \
-  /opt/hermes/.venv/bin/hermes skills diff <skill>
+python3 scripts/skills.py diff <skill>
 
 # Restore one skill to the packaged image version (add --yes to skip prompt)
-python3 scripts/stack.py compose exec --user 10000:10000 hermes \
-  /opt/hermes/.venv/bin/hermes skills reset <skill> --restore
+python3 scripts/skills.py reset <skill> --restore
 ```
 
-With the stack stopped (or without `hermes` running), use the networkless
-`hermes-config` service instead:
+With the stack stopped (or without `hermes` running), use `make skills-diff`
+and `make skills-reset SKILL=<name>`, or run Hermes directly in the networkless
+`hermes-config` service:
 
 ```sh
 python3 scripts/stack.py compose run --rm --no-deps \
@@ -157,12 +251,13 @@ python3 scripts/stack.py compose run --rm --no-deps \
   skills reset <skill> --restore
 ```
 
-Keep `--user 10000:10000` on `compose exec` so files under `/opt/data/skills/`
-stay owned by `hermes`. For a named profile, pass `-p <profile>` immediately
-before `skills` (or `-p default` if a sticky active profile is set). Running
-`hermes skills reset <skill>` without `--restore` removes the manifest entry
-and only re-baselines if the local copy already matches the packaged version
-(otherwise the modified copy stays untracked and is skipped by future upgrades).
+For a named profile, pass `-p <profile>` before the subcommand on
+`python3 scripts/skills.py` (or before `skills` in `hermes-config`, using
+`-p default` if a sticky active profile is set). Running
+`python3 scripts/skills.py reset <skill>` (or `hermes skills reset <skill>`)
+without `--restore` removes the manifest entry and only re-baselines if the
+local copy already matches the packaged version (otherwise the modified copy
+stays untracked and is skipped by future upgrades).
 
 ## Manage persistent user plugins
 
@@ -172,12 +267,12 @@ inside Hermes over Tor and share the same persistent storage in `hermes-data`.
 
 ### Install and manage from the WebApp
 
-When `WEBAPP_EXTERNAL_CONTENT` is not `off` (see
+Use the WebApp **Plugins** page to enable, disable, or configure installed
+plugins. When `WEBAPP_EXTERNAL_CONTENT` is not `off` (see
 [external content policy](webapp.md#external-content-policy)), use the WebApp
-**Market** to browse and install catalog plugins and the **Plugins** page to
-enable, disable, or configure them (`tor_proxied` and `ask` fetch the catalog
-through Hermes over Tor). You do not need `make plugins` or `scripts/plugins.py`
-when managing plugins through the WebApp. Private Hermes's
+**Market** to browse and install catalog plugins (`tor_proxied` and `ask` fetch
+the catalog through Hermes over Tor). You do not need `make plugins` or
+`scripts/plugins.py` when managing plugins through the WebApp. Private Hermes's
 `security.allow_lazy_installs: false` setting blocks automatic plugin installs,
 not explicit Market or CLI installs.
 

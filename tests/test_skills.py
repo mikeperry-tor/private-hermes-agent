@@ -1,4 +1,4 @@
-"""Unit and filesystem regression tests for scripts/skills.py and components/hermes/skills_ops.py."""
+"""Unit and filesystem regression tests for skills CLI and bundled skills helpers."""
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import importlib.util
@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+import deployment
 
 
 def _load_module(name, path):
@@ -24,11 +25,107 @@ def _load_module(name, path):
     return module
 
 
-host_cli = _load_module('skills_host_cli', ROOT / 'scripts/skills.py')
+skills_cli = _load_module('skills_native_cli', ROOT / 'scripts/skills.py')
+host_cli = _load_module('bundled_skills_host_cli', ROOT / 'scripts/bundled_skills.py')
 container_ops = _load_module('skills_container_ops', ROOT / 'components/hermes/skills_ops.py')
 
 
-class SkillsHostCliTests(unittest.TestCase):
+class NativeSkillsCliTests(unittest.TestCase):
+    def test_native_arguments_are_forwarded_without_automatic_consent_or_force(self):
+        for argv, expected_tail in (
+            ([], ['skills']),
+            (['config'], ['skills', 'config']),
+            (['install', 'owner/repo/path/to/skill'], ['skills', 'install', 'owner/repo/path/to/skill']),
+            (['diff', 'grounded-citations'], ['skills', 'diff', 'grounded-citations']),
+            (['reset', 'grounded-citations', '--restore'], ['skills', 'reset', 'grounded-citations', '--restore']),
+            (['list', '--enabled-only'], ['skills', 'list', '--enabled-only']),
+        ):
+            with self.subTest(argv=argv):
+                with patch.object(deployment, 'maintenance_compose', return_value=['docker', 'compose']), \
+                        patch.object(deployment, 'require_engine_executable'), \
+                        patch.object(deployment.subprocess, 'check_output', return_value='agent-container\n'), \
+                        patch.object(deployment.subprocess, 'run',
+                                     return_value=subprocess.CompletedProcess([], 0)) as run, \
+                        patch.object(sys.stdin, 'isatty', return_value=False), \
+                        patch.object(sys.stdout, 'isatty', return_value=False), \
+                        patch.dict(deployment.os.environ, {'PRIVATE_HERMES_PROFILE': ''}, clear=False):
+                    with self.assertRaises(SystemExit) as stopped:
+                        skills_cli.main(argv)
+                self.assertEqual(stopped.exception.code, 0)
+                self.assertEqual(run.call_args.args[0], [
+                    'docker', 'compose', 'exec', '-T', '--user', '10000:10000',
+                    'hermes', '/opt/hermes/.venv/bin/hermes', *expected_tail,
+                ])
+
+    def test_interactive_tty_and_exit_code_propagation(self):
+        with patch.object(deployment, 'maintenance_compose', return_value=['docker', 'compose']), \
+                patch.object(deployment, 'require_engine_executable'), \
+                patch.object(deployment.subprocess, 'check_output', return_value='agent-container\n'), \
+                patch.object(deployment.subprocess, 'run', return_value=subprocess.CompletedProcess([], 23)) as run, \
+                patch.object(sys.stdin, 'isatty', return_value=True), \
+                patch.object(sys.stdout, 'isatty', return_value=True), \
+                patch.dict(deployment.os.environ, {'PRIVATE_HERMES_PROFILE': 'research'}, clear=False):
+            with self.assertRaises(SystemExit) as stopped:
+                skills_cli.main(['config'])
+        self.assertEqual(stopped.exception.code, 23)
+        self.assertEqual(run.call_args.args[0], [
+            'docker', 'compose', 'exec', '--user', '10000:10000',
+            'hermes', '/opt/hermes/.venv/bin/hermes', '--profile=research', 'skills', 'config',
+        ])
+
+    def test_leading_cli_profile_flags_override_env_and_forward_before_skills(self):
+        for argv, expected_tail in (
+            (['-p', 'research', 'list'], ['--profile=research', 'skills', 'list']),
+            (['--profile', 'research', 'uninstall', 'my-skill'],
+             ['--profile=research', 'skills', 'uninstall', 'my-skill']),
+            (['--profile=default', 'config'], ['--profile=default', 'skills', 'config']),
+            (['--help'], ['--profile=env-profile', 'skills', '--help']),
+        ):
+            with self.subTest(argv=argv):
+                with patch.object(deployment, 'maintenance_compose', return_value=['docker', 'compose']), \
+                        patch.object(deployment, 'require_engine_executable'), \
+                        patch.object(deployment.subprocess, 'check_output', return_value='agent-container\n'), \
+                        patch.object(deployment.subprocess, 'run',
+                                     return_value=subprocess.CompletedProcess([], 0)) as run, \
+                        patch.object(sys.stdin, 'isatty', return_value=False), \
+                        patch.object(sys.stdout, 'isatty', return_value=False), \
+                        patch.dict(deployment.os.environ, {'PRIVATE_HERMES_PROFILE': 'env-profile'}, clear=False):
+                    with self.assertRaises(SystemExit) as stopped:
+                        skills_cli.main(argv)
+                self.assertEqual(stopped.exception.code, 0)
+                self.assertEqual(run.call_args.args[0], [
+                    'docker', 'compose', 'exec', '-T', '--user', '10000:10000',
+                    'hermes', '/opt/hermes/.venv/bin/hermes', *expected_tail,
+                ])
+
+    def test_invalid_leading_profile_flags_fail_before_running_compose(self):
+        for argv, pattern in (
+            (['-p'], 'Missing profile name'),
+            (['--profile'], 'Missing profile name'),
+            (['-p', '   ', 'list'], 'Missing profile name'),
+            (['--profile=', 'list'], 'cannot be empty'),
+            (['-p', 'one', '--profile=two', 'list'], 'only one profile'),
+        ):
+            with self.subTest(argv=argv):
+                with patch.object(deployment, 'maintenance_compose') as mcomp, \
+                        patch.object(deployment.subprocess, 'run') as run:
+                    with self.assertRaisesRegex(ValueError, pattern):
+                        skills_cli.main(argv)
+                mcomp.assert_not_called()
+                run.assert_not_called()
+
+    def test_stopped_agent_does_not_start_a_container(self):
+        with patch.object(deployment, 'maintenance_compose', return_value=['docker', 'compose']), \
+                patch.object(deployment, 'require_engine_executable'), \
+                patch.object(deployment.subprocess, 'check_output', return_value=''), \
+                patch.object(deployment.subprocess, 'run') as run, \
+                patch.dict(deployment.os.environ, {'PRIVATE_HERMES_PROFILE': ''}, clear=False):
+            with self.assertRaisesRegex(SystemExit, 'make up'):
+                skills_cli.main(['config'])
+        run.assert_not_called()
+
+
+class BundledSkillsHostCliTests(unittest.TestCase):
     def test_parse_yes_handles_valid_and_invalid_values(self):
         for truthy in ('1', 'true', 'TRUE', 'yes', 'y', ' 1 '):
             self.assertTrue(host_cli.parse_yes(truthy))

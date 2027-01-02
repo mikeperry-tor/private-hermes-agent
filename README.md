@@ -460,12 +460,13 @@ defaults change; see
 for diff, merge, and reset commands.
 
 Use `make check-updates` to check stack versions, `make plugins` to manage
-persistent Hermes plugins, and `make skills-diff` and `make skills-reset` to
-inspect or restore bundled skills modified locally (including by the curator)
-so they receive packaged updates again. See
+persistent Hermes plugins, `make skills` to toggle Hermes skills interactively,
+and `make skills-diff` and `make skills-reset` to inspect or restore bundled
+skills modified locally (including by the curator) so they receive packaged
+updates again. See
 [updates, plugins, and privacy defaults](docs/updates-and-plugins.md) for
-applying plugin updates, keeping a subset of skill edits, and understanding
-plugin authority.
+installing skills and plugins from the host shell, applying plugin updates,
+keeping a subset of skill edits, and understanding plugin authority.
 
 Back up any directories listed in `CODE_EXECUTOR_BIND_MOUNTS` separately. Copy
 archives off-machine for disaster recovery. See

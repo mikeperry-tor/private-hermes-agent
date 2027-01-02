@@ -8,7 +8,7 @@ COMPOSE = $(shell python3 scripts/deployment.py compose-command || echo false)
 	webapp-credentials webapp-rotate onion-address \
 	x402_treazury-init x402_treazury-prepare x402_treazury-status x402_treazury-config \
 	x402_treazury-config-diff x402_treazury-config-merge x402_treazury-config-reset \
-	check-updates plugins skills-diff skills-reset \
+	check-updates plugins skills skills-diff skills-reset \
 	check test-build test webapp-test webapp-live-test onion-test onion-live-test \
 	computer-use-test browser-use-test storage-test backup-test x402_treazury-test \
 	plugins-test images-test hermes-ui-test library-curator-test podman-paths-test
@@ -38,9 +38,10 @@ help:
 	@echo "  make x402_treazury-config-merge # Merge image default updates into local research_desk.toml and validate"
 	@echo "  make x402_treazury-config-reset # Return to packaged image defaults (backs up edited local copy)"
 	@echo ""
-	@echo "Updates and plugins:"
+	@echo "Updates, plugins, and skills:"
 	@echo "  make check-updates              # Check upstream image and source versions over Tor without changing pins"
 	@echo "  make plugins                    # Manage persistent Hermes plugins (running stack; optional PROFILE=...)"
+	@echo "  make skills                     # Toggle Hermes skills interactively (running stack; optional PROFILE=...)"
 	@echo "  make skills-diff                # Diff bundled skills against defaults (optional SKILL=..., PROFILE=...)"
 	@echo "  make skills-reset               # Restore bundled skills to defaults (optional SKILL=..., PROFILE=...)"
 	@echo ""
@@ -112,7 +113,7 @@ x402_treazury-config-merge:
 x402_treazury-config-reset:
 	python3 scripts/x402_treazury.py config-reset
 
-# Updates and plugins
+# Updates, plugins, and skills
 
 check-updates:
 	python3 scripts/check-updates.py
@@ -121,16 +122,20 @@ plugins: export PRIVATE_HERMES_PROFILE := $(value PROFILE)
 plugins:
 	python3 scripts/plugins.py
 
+skills: export PRIVATE_HERMES_PROFILE := $(value PROFILE)
+skills:
+	python3 scripts/skills.py config
+
 skills-diff: export PRIVATE_HERMES_SKILL := $(value SKILL)
 skills-diff: export PRIVATE_HERMES_PROFILE := $(value PROFILE)
 skills-diff:
-	python3 scripts/skills.py diff
+	python3 scripts/bundled_skills.py diff
 
 skills-reset: export PRIVATE_HERMES_SKILL := $(value SKILL)
 skills-reset: export PRIVATE_HERMES_PROFILE := $(value PROFILE)
 skills-reset: export PRIVATE_HERMES_YES := $(value YES)
 skills-reset:
-	python3 scripts/skills.py reset
+	python3 scripts/bundled_skills.py reset
 
 # Development and qualification
 

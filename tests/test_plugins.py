@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+import deployment
+
 spec = importlib.util.spec_from_file_location('plugin_command', ROOT / 'scripts/plugins.py')
 cli = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cli)
@@ -15,12 +17,13 @@ spec.loader.exec_module(cli)
 
 class PluginCommandTests(unittest.TestCase):
     def test_native_arguments_are_forwarded_without_automatic_consent_or_force(self):
-        with patch.object(cli, 'maintenance_compose', return_value=['docker', 'compose']), \
-                patch.object(cli, 'require_engine_executable'), \
-                patch.object(cli.subprocess, 'check_output', return_value='agent-container\n'), \
-                patch.object(cli.subprocess, 'run', return_value=subprocess.CompletedProcess([], 17)) as run, \
-                patch.object(sys.stdin, 'isatty', return_value=False), patch.object(sys.stdout, 'isatty', return_value=False), \
-                patch.dict(cli.os.environ, {'PRIVATE_HERMES_PROFILE': ''}, clear=False), \
+        with patch.object(deployment, 'maintenance_compose', return_value=['docker', 'compose']), \
+                patch.object(deployment, 'require_engine_executable'), \
+                patch.object(deployment.subprocess, 'check_output', return_value='agent-container\n'), \
+                patch.object(deployment.subprocess, 'run', return_value=subprocess.CompletedProcess([], 17)) as run, \
+                patch.object(sys.stdin, 'isatty', return_value=False), \
+                patch.object(sys.stdout, 'isatty', return_value=False), \
+                patch.dict(deployment.os.environ, {'PRIVATE_HERMES_PROFILE': ''}, clear=False), \
                 patch.object(sys, 'argv', ['plugins.py', 'install', 'owner/repo']):
             with self.assertRaises(SystemExit) as stopped:
                 cli.main()
@@ -28,13 +31,28 @@ class PluginCommandTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ['docker', 'compose', 'exec', '-T', '--user', '10000:10000',
                          'hermes', '/opt/hermes/.venv/bin/hermes', 'plugins', 'install', 'owner/repo'])
 
+    def test_interactive_tty_omits_non_tty_flag(self):
+        with patch.object(deployment, 'maintenance_compose', return_value=['docker', 'compose']), \
+                patch.object(deployment, 'require_engine_executable'), \
+                patch.object(deployment.subprocess, 'check_output', return_value='agent-container\n'), \
+                patch.object(deployment.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
+                patch.object(sys.stdin, 'isatty', return_value=True), \
+                patch.object(sys.stdout, 'isatty', return_value=True), \
+                patch.dict(deployment.os.environ, {'PRIVATE_HERMES_PROFILE': ''}, clear=False):
+            with self.assertRaises(SystemExit) as stopped:
+                cli.main([])
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertEqual(run.call_args.args[0], ['docker', 'compose', 'exec', '--user', '10000:10000',
+                         'hermes', '/opt/hermes/.venv/bin/hermes', 'plugins'])
+
     def test_env_profile_passes_equals_flag_before_plugins_subcommand(self):
-        with patch.object(cli, 'maintenance_compose', return_value=['docker', 'compose']), \
-                patch.object(cli, 'require_engine_executable'), \
-                patch.object(cli.subprocess, 'check_output', return_value='agent-container\n'), \
-                patch.object(cli.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
-                patch.object(sys.stdin, 'isatty', return_value=False), patch.object(sys.stdout, 'isatty', return_value=False), \
-                patch.dict(cli.os.environ, {'PRIVATE_HERMES_PROFILE': ' -weird-profile '}, clear=False):
+        with patch.object(deployment, 'maintenance_compose', return_value=['docker', 'compose']), \
+                patch.object(deployment, 'require_engine_executable'), \
+                patch.object(deployment.subprocess, 'check_output', return_value='agent-container\n'), \
+                patch.object(deployment.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
+                patch.object(sys.stdin, 'isatty', return_value=False), \
+                patch.object(sys.stdout, 'isatty', return_value=False), \
+                patch.dict(deployment.os.environ, {'PRIVATE_HERMES_PROFILE': ' -weird-profile '}, clear=False):
             with self.assertRaises(SystemExit) as stopped:
                 cli.main([])
         self.assertEqual(stopped.exception.code, 0)
@@ -50,13 +68,13 @@ class PluginCommandTests(unittest.TestCase):
             (['--help'], ['--profile=env-profile', 'plugins', '--help']),
         ):
             with self.subTest(argv=argv):
-                with patch.object(cli, 'maintenance_compose', return_value=['docker', 'compose']), \
-                        patch.object(cli, 'require_engine_executable'), \
-                        patch.object(cli.subprocess, 'check_output', return_value='agent-container\n'), \
-                        patch.object(cli.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
+                with patch.object(deployment, 'maintenance_compose', return_value=['docker', 'compose']), \
+                        patch.object(deployment, 'require_engine_executable'), \
+                        patch.object(deployment.subprocess, 'check_output', return_value='agent-container\n'), \
+                        patch.object(deployment.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)) as run, \
                         patch.object(sys.stdin, 'isatty', return_value=False), \
                         patch.object(sys.stdout, 'isatty', return_value=False), \
-                        patch.dict(cli.os.environ, {'PRIVATE_HERMES_PROFILE': 'env-profile'}, clear=False):
+                        patch.dict(deployment.os.environ, {'PRIVATE_HERMES_PROFILE': 'env-profile'}, clear=False):
                     with self.assertRaises(SystemExit) as stopped:
                         cli.main(argv)
                 self.assertEqual(stopped.exception.code, 0)
@@ -76,18 +94,19 @@ class PluginCommandTests(unittest.TestCase):
             (['-p', 'one', '--profile=two', 'list'], 'only one profile'),
         ):
             with self.subTest(argv=argv):
-                with patch.object(cli, 'maintenance_compose') as mcomp, \
-                        patch.object(cli.subprocess, 'run') as run:
+                with patch.object(deployment, 'maintenance_compose') as mcomp, \
+                        patch.object(deployment.subprocess, 'run') as run:
                     with self.assertRaisesRegex(ValueError, pattern):
                         cli.main(argv)
                 mcomp.assert_not_called()
                 run.assert_not_called()
 
     def test_stopped_agent_does_not_start_a_container_or_run_plugin_code(self):
-        with patch.object(cli, 'maintenance_compose', return_value=['docker', 'compose']), \
-                patch.object(cli, 'require_engine_executable'), \
-                patch.object(cli.subprocess, 'check_output', return_value=''), patch.object(cli.subprocess, 'run') as run, \
-                patch.dict(cli.os.environ, {'PRIVATE_HERMES_PROFILE': ''}, clear=False):
+        with patch.object(deployment, 'maintenance_compose', return_value=['docker', 'compose']), \
+                patch.object(deployment, 'require_engine_executable'), \
+                patch.object(deployment.subprocess, 'check_output', return_value=''), \
+                patch.object(deployment.subprocess, 'run') as run, \
+                patch.dict(deployment.os.environ, {'PRIVATE_HERMES_PROFILE': ''}, clear=False):
             with self.assertRaisesRegex(SystemExit, 'make up'):
                 cli.main([])
         run.assert_not_called()
