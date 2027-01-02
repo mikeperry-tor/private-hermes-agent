@@ -182,6 +182,7 @@ without editing `.env`.
 | Target | Scope | Owning details |
 | --- | --- | --- |
 | `make check` | Unit tests, `make help`, Docker and Podman Compose models, and Python compilation | [Core unit and smoke suites](#core-unit-and-smoke-suites) |
+| `make check-pins` | Compare pinned Dockerfile image digests and Git commits against upstream over Tor without changing pins | [Check pinned stack versions](updates-and-plugins.md#check-pinned-stack-versions-maintainer-check) |
 | `make test-build` | Build shared same-engine test images (`private-hermes-test-*:local`, lean and desktop) | [Core unit and smoke suites](#core-unit-and-smoke-suites) |
 | `make test` | Isolated live stack (SSH executor, secret separation, Tor, Teep, and MCP) | [Core unit and smoke suites](#core-unit-and-smoke-suites) |
 | `make webapp-test` | Isolated WebApp auth, Code and Agent terminals, and browser content containment | [WebApp verification](webapp.md#verification-and-qualification) |

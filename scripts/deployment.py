@@ -881,9 +881,8 @@ def parse_hermes_profile_args(argv, env=None):
     return profile, args
 
 
-def exec_hermes_cli(subcommand, argv=None, *, stopped_message):
-    """Run a native Hermes CLI subcommand inside the running container as UID/GID 10000."""
-    profile, forwarded = parse_hermes_profile_args(sys.argv[1:] if argv is None else argv)
+def running_hermes_compose(stopped_message):
+    """Return the Compose prefix for an already-running hermes container."""
     command = maintenance_compose()
     require_engine_executable()
     running = subprocess.check_output(
@@ -893,13 +892,25 @@ def exec_hermes_cli(subcommand, argv=None, *, stopped_message):
     ).strip()
     if not running:
         raise SystemExit(stopped_message)
-    terminal = [] if sys.stdin.isatty() and sys.stdout.isatty() else ['-T']
-    hermes_args = [f'--profile={profile}', subcommand, *forwarded] if profile else [subcommand, *forwarded]
-    result = subprocess.run(
-        [*command, 'exec', *terminal, '--user', '10000:10000', 'hermes',
-         '/opt/hermes/.venv/bin/hermes', *hermes_args],
+    return command
+
+
+def run_hermes_exec(command, container_args, *, interactive=True, **kwargs):
+    """Run a command inside the running hermes container as UID/GID 10000."""
+    terminal = [] if interactive and sys.stdin.isatty() and sys.stdout.isatty() else ['-T']
+    return subprocess.run(
+        [*command, 'exec', *terminal, '--user', '10000:10000', 'hermes', *container_args],
         cwd=ROOT,
+        **kwargs,
     )
+
+
+def exec_hermes_cli(subcommand, argv=None, *, stopped_message):
+    """Run a native Hermes CLI subcommand inside the running container as UID/GID 10000."""
+    profile, forwarded = parse_hermes_profile_args(sys.argv[1:] if argv is None else argv)
+    command = running_hermes_compose(stopped_message)
+    hermes_args = [f'--profile={profile}', subcommand, *forwarded] if profile else [subcommand, *forwarded]
+    result = run_hermes_exec(command, ['/opt/hermes/.venv/bin/hermes', *hermes_args], interactive=True)
     return result.returncode
 
 

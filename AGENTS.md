@@ -23,7 +23,7 @@ contracts and defaults live there rather than in copies here.
 | `.env` settings, offline setup, local inference, and backups | [configuration and backups](docs/configuration.md) | `.env.example`, `scripts/deployment.py`, `scripts/backup.py`, `components/provisioning/` |
 | Local webapp, Funnel, onion ingress, content policy, and terminals | [webapp](docs/webapp.md) | `components/webapp/`, `components/tailscale/`, `components/hermes/` |
 | Paid research MCP endpoints, wallet preparation, and funding policy | [x402_treazury](docs/x402_treazury.md) | `components/x402_treazury/`, `scripts/x402_treazury.py` |
-| Derived Hermes image, patches, plugins, and privacy defaults | [updates, plugins, and privacy](docs/updates-and-plugins.md) | `components/hermes/`, `components/updates/`, `scripts/plugins.py`, `scripts/skills.py`, `scripts/bundled_skills.py` |
+| Derived Hermes image, patches, plugins, and privacy defaults | [updates, plugins, and privacy](docs/updates-and-plugins.md) | `components/hermes/`, `components/updates/`, `scripts/check-updates.py`, `scripts/check-pins.py`, `scripts/plugins.py`, `scripts/skills.py`, `scripts/bundled_skills.py` |
 | Upgrading to a new official Hermes release | [Hermes update workflow](docs/update-workflow.md) | `components/hermes/Dockerfile`, `components/hermes/patches/`, `tests/hermes_build.py` |
 | Test commands, security invariants, diagnostics, and qualification | [development and qualification](docs/development.md) | `Makefile`, `tests/` |
 | Independent subagent review, fixups, and integration boundaries | [review workflow](docs/workflows/review.md) | `AGENTS.md`, `docs/workflows/review.md` |

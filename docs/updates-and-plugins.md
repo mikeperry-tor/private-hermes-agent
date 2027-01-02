@@ -5,19 +5,58 @@ digest, and pins Teep and `x402_treazury` by Git commit. Operator settings in
 `.env` do not choose component versions. User plugins use Hermes's own plugin
 manager and persist inside `hermes-data`.
 
-## Check stack versions
+## Check plugin and skill updates
 
 With the stack running:
 
 ```sh
 make check-updates
-python3 scripts/check-updates.py --json
+make check-updates PROFILE=<name>
+python3 scripts/check-updates.py -p <name>
 ```
 
-The checker runs as UID 10000 inside Hermes's Tor-routed namespace and makes
-anonymous `GET` requests to Docker Hub and GitHub without using provider keys or
-stored registry credentials (public pull tokens stay in memory). For each
-pinned component, it reports:
+`make check-updates` runs `hermes plugins check-updates` and
+`hermes skills check` as UID/GID `10000` inside Hermes's Tor-routed namespace.
+It checks for updates without applying plugin or skill updates; Hermes may
+still run its normal startup migrations and refresh check and catalog cache
+metadata inside `hermes-data` as UID/GID `10000`. Pass `PROFILE=<name>` (or
+`-p <name>`, `--profile <name>`, or `--profile=<name>`, using `default` when a
+sticky active profile is set) to target a specific profile.
+
+- **Scope:** `skills check` checks hub-installed skills recorded in
+  `.hub/lock.json` only (not bundled skills checked with `make skills-diff`,
+  local user-authored skills, or trusted project skills). When no hub skills
+  are installed, `skills check` makes no network requests.
+- **Inspect table output, not exit code alone:** Upstream
+  `plugins check-updates` and `skills check` exit `0` even when rows report
+  `unknown`, `unavailable`, `needs fixing`, `revoked`, or `orphaned`. During a
+  Tor outage, catalog-backed plugins fall back to cached or packaged pins and
+  can still report `up to date`. Non-catalog Git plugins pinned with `--ref`
+  also report `up to date` without comparing upstream, and non-catalog
+  subdirectory installs (which omit `.git`) report `unknown` with a
+  provenance-drift warning.
+- **Apply updates explicitly:** `make up` does not update user plugin code or
+  hub skills, and `plugins.auto_apply` is disabled by default. Apply updates
+  from the host shell with
+  `python3 scripts/plugins.py [-p <name>] update [NAME]` and
+  `python3 scripts/skills.py [-p <name>] update [NAME]`, or use the WebApp
+  **Plugins** and **Skills** pages.
+
+## Check pinned stack versions (maintainer check)
+
+To compare the repository's Dockerfile image digests and Git source pins
+against upstream without modifying any pins, run the developer target while the
+stack is running:
+
+```sh
+make check-pins
+python3 scripts/check-pins.py --json
+```
+
+The pin checker runs as UID/GID `10000` inside Hermes's Tor-routed namespace
+and makes anonymous `GET` requests to Docker Hub and GitHub without using
+provider keys or stored registry credentials (public pull tokens stay in
+memory). For each pinned component, it reports:
 
 - **`matches`:** The published manifest or commit matches the repository pin
   (including a pinned platform manifest inside a multi-platform index).
@@ -29,8 +68,8 @@ pinned component, it reports:
 
 Hermes and Tor track `latest`, the desktop executor tracks `desktop` (following
 `hermes-sandbox`), Tailscale tracks `stable`, and HAProxy tracks its pinned
-release channel. Unpinned build-base tags are listed separately. The checker
-modifies no pins, installs no packages, and pulls no image layers.
+release channel. Unpinned build-base tags are listed separately. The pin
+checker modifies no pins, installs no packages, and pulls no image layers.
 
 ## Apply stack updates
 
@@ -63,8 +102,11 @@ commands. Check these steps before you start.
   Invalid treasury policy blocks research activation without discarding
   preparation history.
 - **In-place Hermes updates:** The official Hermes image disables in-place core
-  updates, so its built-in core version check reports an unsupported install;
-  use `make check-updates` instead.
+  updates, so its built-in core version check reports an unsupported install.
+  Update the stack with `git pull` and `make up` per
+  [Updates and Backups](../README.md#updates-and-backups), or run
+  `make check-pins` to compare the repository's Dockerfile pins against
+  upstream.
 
 ### Move scheduled scripts to the executor
 
@@ -327,8 +369,8 @@ run it through either:
   and `make down` without modifying the container image. Plugins that require OS
   packages or external services still need deployment-level changes.
 - **Update cadence:** Hermes checks for plugin updates every 24 hours without
-  auto-applying them. Apply updates explicitly and follow Hermes's reload or
-  restart instructions.
+  auto-applying them by default. Apply updates explicitly and follow Hermes's
+  reload or restart instructions.
 - **Rebuilding plugin Python environments after Hermes upgrades:** When a Hermes
   image upgrade changes `uv.lock` or the baked extras, Hermes's container
   startup (`stage2-hook.sh`) automatically refreshes enabled plugins' Python

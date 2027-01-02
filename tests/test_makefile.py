@@ -63,6 +63,9 @@ class MakefileHelpTests(unittest.TestCase):
         referenced = set(re.findall(r'\bmake\s+([A-Za-z0-9_-]+)', result.stdout))
         self.assertTrue(referenced)
         self.assertEqual(referenced - targets, set())
+        self.assertIn('check-updates', referenced)
+        self.assertIn('check-pins', targets)
+        self.assertNotIn('check-pins', referenced)
 
 
 if __name__ == '__main__':

@@ -9,7 +9,7 @@ COMPOSE = $(shell python3 scripts/deployment.py compose-command || echo false)
 	x402_treazury-init x402_treazury-prepare x402_treazury-status x402_treazury-config \
 	x402_treazury-config-diff x402_treazury-config-merge x402_treazury-config-reset \
 	check-updates plugins skills skills-diff skills-reset \
-	check test-build test webapp-test webapp-live-test onion-test onion-live-test \
+	check check-pins test-build test webapp-test webapp-live-test onion-test onion-live-test \
 	computer-use-test browser-use-test storage-test backup-test x402_treazury-test \
 	plugins-test images-test hermes-ui-test library-curator-test podman-paths-test
 
@@ -39,7 +39,7 @@ help:
 	@echo "  make x402_treazury-config-reset # Return to packaged image defaults (backs up edited local copy)"
 	@echo ""
 	@echo "Updates, plugins, and skills:"
-	@echo "  make check-updates              # Check upstream image and source versions over Tor without changing pins"
+	@echo "  make check-updates              # Check installed plugins and hub skills for updates (optional PROFILE=...)"
 	@echo "  make plugins                    # Manage persistent Hermes plugins (running stack; optional PROFILE=...)"
 	@echo "  make skills                     # Toggle Hermes skills interactively (running stack; optional PROFILE=...)"
 	@echo "  make skills-diff                # Diff bundled skills against defaults (optional SKILL=..., PROFILE=...)"
@@ -115,6 +115,7 @@ x402_treazury-config-reset:
 
 # Updates, plugins, and skills
 
+check-updates: export PRIVATE_HERMES_PROFILE := $(value PROFILE)
 check-updates:
 	python3 scripts/check-updates.py
 
@@ -151,6 +152,9 @@ check:
 	$(COMPOSE) -f compose.yaml -f sidecars/library-curator/compose.yaml -f compose.podman.yaml config --quiet
 	$(COMPOSE) -f compose.yaml -f compose.funnel.yaml -f compose.podman.yaml -f compose.podman.funnel.yaml config --quiet
 	python3 -m compileall -q components scripts tests
+
+check-pins:
+	python3 scripts/check-pins.py
 
 test-build:
 	IMAGE_PREFIX=$(TEST_IMAGE_PREFIX) COMPOSE_PROJECT_NAME=private-hermes-test NETWORK_PREFIX=10.203 COMPUTER_USE_ENABLED=false $(COMPOSE) -f compose.yaml build tor teep hermes executor webapp-proxy x402_treazury

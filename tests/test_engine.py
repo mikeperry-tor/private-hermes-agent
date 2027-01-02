@@ -1236,6 +1236,7 @@ class MissingEngineExecutableTests(unittest.TestCase):
                     ['scripts/skills.py', 'list'],
                     ['scripts/bundled_skills.py', 'diff'],
                     ['scripts/check-updates.py'],
+                    ['scripts/check-pins.py'],
                     ['scripts/x402_treazury.py', 'status'],
                     ['scripts/preflight.py'],
                 )
