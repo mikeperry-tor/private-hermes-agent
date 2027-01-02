@@ -46,13 +46,15 @@ the offline onion identity job so it can render the onion listener):
   preserves matching credentials, finishes an interrupted creation using the
   saved password, and resyncs a mismatched hash to the saved password while
   keeping the signing secret.
-- If `config/webapp/password` is missing while `auth.json` remains valid,
-  existing authentication continues to work and initialization warns without
-  replacing the identity. Restore the password from backup or run
+- If `config/webapp/password` is missing or empty while `auth.json` remains
+  valid, existing authentication continues to work and initialization warns
+  without replacing the identity. Restore the password from backup or run
   `make webapp-rotate` intentionally.
 - `make webapp-credentials` creates missing credentials and prints the
   configured `WEBAPP_USERNAME` and password file path (`config/webapp/password`)
-  without printing the password. Both `make webapp-credentials` and
+  without printing the password. `make webapp-rotate` generates a new random
+  password in `config/webapp/password` and a new signing secret in
+  `config/webapp/auth.json`. Both `make webapp-credentials` and
   `make webapp-rotate` touch only credential files, so unrelated invalid
   settings in `.env` never block login repair. If rotation is interrupted, rerun
   `make webapp-rotate` to rotate both password and signing secret cleanly.
@@ -213,16 +215,33 @@ ownership (UID 101 and GID 102) and private permissions intact.
 ## Authentication, origins, and authority
 
 Hermes password auth uses scrypt hashes, 12-hour access tokens, and 30-day
-refresh tokens. Because tokens are stateless, clearing browser cookies or
-logging out does not revoke already-captured tokens, open WebSockets, or
-already-issued display tickets (single-use, 30-second expiry). To revoke all
-outstanding sessions across every ingress path, rotate both the password and
-signing secret and recreate Hermes:
+refresh tokens. Logging out revokes that browser session's tokens, but clearing
+browser cookies alone does not revoke already-captured tokens, and logging out
+one session does not revoke other devices' logins, open WebSockets, or
+already-issued display tickets (single-use, 30-second expiry). To generate a
+new random password, rotate the base signing secret, and revoke all outstanding
+sessions across every ingress path, run:
 
 ```sh
 make webapp-rotate
 make up
 ```
+
+`make webapp-rotate` always generates a new random password in
+`config/webapp/password` alongside the new signing secret. To set a
+user-selected password instead, write a non-empty, single-line password to
+`config/webapp/password` (preserving mode `0600`; leading and trailing
+whitespace is stripped) and run `make up`. Choose a strong, unique password
+rather than reusing one from elsewhere, because `config/webapp/password` stays
+in plaintext on disk so `make init` and `make up` can resync
+`config/webapp/auth.json`. Changing `config/webapp/password` to a different
+password and running `make up` computes a new scrypt hash and recreates Hermes,
+which derives the session key from the username, password hash, and base
+signing secret and therefore revokes all active sessions. If
+`config/webapp/auth.json` or `config.yaml` may have been exposed and you also
+want to replace the base signing secret while keeping a custom password, run
+`make webapp-rotate` first, overwrite `config/webapp/password` with your chosen
+password, and then run `make up`.
 
 HTTP and HTTPS sessions use separate cookie names (`Secure` on HTTPS), and every
 hostname requires its own login.

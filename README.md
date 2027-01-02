@@ -127,7 +127,17 @@ make up
 Builds need Internet access and use your host's default networking, not Tor.
 
 Once the stack is up, open **[http://localhost:9120](http://localhost:9120)**
-and log in as `admin` with the password in `config/webapp/password`.
+and log in as `admin` (or your configured `WEBAPP_USERNAME`) with the generated
+password in `config/webapp/password`. To generate a new random password and
+revoke all active browser sessions, run `make webapp-rotate` and `make up`. To
+set your own password instead, write a single-line password to
+`config/webapp/password` (choose a unique password and keep mode `0600`,
+because the file stays in plaintext on disk) and run `make up`; changing the
+password already ends all active sessions (run `make webapp-rotate` before
+editing `config/webapp/password` if you also want to replace the base signing
+secret in `config/webapp/auth.json`). See
+[WebApp authentication](docs/webapp.md#authentication-origins-and-authority)
+for details.
 
 With Teep enabled and `TEEP_INSTALL_MODEL` blank, choose **I'll choose a
 provider later** if prompted in the WebApp. Open **Settings -> Model**, select
