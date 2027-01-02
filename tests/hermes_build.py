@@ -600,7 +600,7 @@ asyncio.run(check())
 """, check=False)
     if result.returncode:
         raise RuntimeError(result.stderr)
-    # Standalone candidates 0011-0013, synced wave hotfix 0014, and bundled skills reach the runtime image as UID 10000.
+    # Standalone candidates 0011-0013, synced wave hotfixes 0014-0015, and bundled skills reach the runtime image as UID 10000.
     result = run('run', '--rm', '--user', '10000:10000', '--network', 'none', '-e', 'HERMES_HOME=/tmp/web-candidates-smoke',
                  '--entrypoint', PYTHON, IMAGE, '-c', r"""
 import importlib.util
@@ -609,6 +609,22 @@ from pathlib import Path
 import stat
 from unittest.mock import patch
 from tools import web_tools
+
+# 0015: skills_config category picker preserves mixed categories on cancel and excludes essential skills.
+from hermes_cli import skills_config
+with patch('hermes_cli.curses_ui.curses_checklist', lambda _t, _l, pre, **kw: set(kw['cancel_returns'])):
+    kept = skills_config._toggle_by_category(
+        [{'name': 'alpha', 'category': 'research'}, {'name': 'beta', 'category': 'research'}],
+        {'beta'},
+    )
+assert kept == {'beta'}, kept
+with patch('hermes_cli.curses_ui.curses_checklist',
+           lambda _t, labels, pre, **_kw: {0} if pre == set() and labels == ['autonomous-ai-agents (1 skills)'] else set()):
+    reenabled = skills_config._toggle_by_category(
+        [{'name': 'hermes-agent', 'category': 'autonomous-ai-agents'}, {'name': 'codex', 'category': 'autonomous-ai-agents'}],
+        {'codex'},
+    )
+assert reenabled == set(), reenabled
 
 # 0014: host-owned profile read routing reaches session_files and files routers in the runtime image.
 from hermes_cli.web_routers import files as files_routes, session_files

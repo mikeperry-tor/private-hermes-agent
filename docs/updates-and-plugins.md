@@ -145,11 +145,16 @@ source format that matches the repository layout:
   `OWNER/REPO/path/to/skill` (or `OWNER/REPO/<skill-name>`). For a single-skill
   repository whose `SKILL.md` sits at the repository root, pass `OWNER/REPO/`
   (with a trailing slash) or `OWNER/REPO/<skill-name>`. Hermes downloads the
-  full skill directory from the repository's default branch at one resolved
-  tree revision over Tor via the GitHub API and `raw.githubusercontent.com`,
+  skill directory from the repository's default branch at one resolved tree
+  revision over Tor via the GitHub API and `raw.githubusercontent.com`,
   skipping dotfiles and symlinks (and rejecting bundles whose linked files are
-  symlinks). Full `https://github.com/OWNER/REPO` URLs route to the direct URL
-  adapter instead of GitHub and fail.
+  symlinks). If the GitHub tree API is unavailable or truncated, Hermes falls
+  back to unpinned, link-only fetching, and if an individual support-file
+  download fails, Hermes logs a warning and installs a partial bundle (clearing
+  the recorded revision so a later update check can retry); inspect the install
+  output when a skill relies on bundled scripts. Full
+  `https://github.com/OWNER/REPO` URLs route to the direct URL adapter instead
+  of GitHub and fail.
 - **Direct Markdown URLs:** Pass a raw Markdown URL such as
   `https://raw.githubusercontent.com/.../SKILL.md` (not a GitHub `/blob/...`
   HTML page). Hermes downloads `SKILL.md` and explicitly linked files under
@@ -219,12 +224,14 @@ run `make backup` while the stack is stopped if you want a restorable backup.
 
 ### Keep a subset of modified skills (per-skill commands)
 
-If you want to keep some local or curator skill edits and restore only a chosen
-subset, either run `make skills-reset SKILL=<name>` for each skill you want to
-restore, or use Hermes's native per-skill CLI commands directly inside the
-container as UID/GID `10000`.
+To keep some local or curator skill edits and restore only a chosen subset, run
+`make skills-reset SKILL=<name>` (with optional `PROFILE=<name>`) for each
+bundled skill you want to restore. It works whether the stack is running or
+stopped, verifies manifest ownership, refuses to overwrite hub-owned,
+external-directory, curator-pruned, and opted-out skills, and attempts to
+restore the original directory if copying fails.
 
-With the stack running:
+To inspect modified bundled skills directly against the running stack:
 
 ```sh
 # List bundled skills currently marked user-modified
@@ -232,32 +239,18 @@ python3 scripts/skills.py list-modified
 
 # Diff one skill against the packaged image version
 python3 scripts/skills.py diff <skill>
-
-# Restore one skill to the packaged image version (add --yes to skip prompt)
-python3 scripts/skills.py reset <skill> --restore
-```
-
-With the stack stopped (or without `hermes` running), use `make skills-diff`
-and `make skills-reset SKILL=<name>`, or run Hermes directly in the networkless
-`hermes-config` service:
-
-```sh
-python3 scripts/stack.py compose run --rm --no-deps \
-  --entrypoint /opt/hermes/.venv/bin/hermes hermes-config \
-  skills list-modified
-
-python3 scripts/stack.py compose run --rm --no-deps \
-  --entrypoint /opt/hermes/.venv/bin/hermes hermes-config \
-  skills reset <skill> --restore
 ```
 
 For a named profile, pass `-p <profile>` before the subcommand on
-`python3 scripts/skills.py` (or before `skills` in `hermes-config`, using
-`-p default` if a sticky active profile is set). Running
-`python3 scripts/skills.py reset <skill>` (or `hermes skills reset <skill>`)
-without `--restore` removes the manifest entry and only re-baselines if the
-local copy already matches the packaged version (otherwise the modified copy
-stays untracked and is skipped by future upgrades).
+`python3 scripts/skills.py` (using `-p default` if a sticky active profile is
+set). Avoid native `python3 scripts/skills.py reset <skill>` in favor of
+`make skills-reset SKILL=<name>`: without `--restore`, upstream `reset` removes
+the `.bundled_manifest` entry and runs `sync_skills()`, which can reinstall
+missing bundled skills while leaving a modified local copy untracked (causing
+`make skills-reset` to refuse to overwrite it later); with `--restore`,
+upstream deletes the local copy before calling `sync_skills()` without rollback
+or opt-out checks, which can delete a non-essential skill without restoring it
+on a profile opted out of bundled skills.
 
 ## Manage persistent user plugins
 
@@ -501,6 +494,7 @@ for upgrade steps.
 | `0012-grounded-citations-ingest` | Extends `grounded-citations` (`sources.py` and `citation_provenance.py`) to decode concatenated and NDJSON tool outputs (such as multi-block MCP results), prefer `finalUrl` and `metadata.url` on redirects, classify HTTP `>= 400` status codes and `metadata.error` as `unavailable`, classify Exa and Markdown extractor fields (`text` on result-shaped entries, `markdown`, `highlights`, `summary`, `truncated`, and `statuses[]` errors), and skip non-source `next`, `related`, `entities`, and link-list subtrees. | Verify with upstream `tests/skills/test_grounded_citations_ingest.py` and `tests/hermes_build.py`. Drop once promoted and adopted in an official Hermes release. |
 | `0013-blocked-page-auth-wall` | Adds a manual auth-wall-redirect check to `blocked-page-recovery/SKILL.md` so HTTP 200 redirects to login, SSO, or sign-up pages are treated as blocked fetches rather than page content. | Verify with `tests/hermes_build.py`. Drop once promoted and adopted in an official Hermes release. |
 | `0014-ssh-host-profile-files` | Routes read-only WebApp `/api/fs/*` and `/api/files/{stream,ticket}` requests for existing non-symlink host files under the requesting profile's `skills/` (excluding dot-prefixed metadata such as `.hub/` and `.bundled_manifest`), flat `attachments/`, `<document_cache>/native-inputs/<sha256>/`, and `cache/generated/{images,videos}/` to the Hermes host on both stock and managed SSH profiles without lifting `HERMES_DASHBOARD_FILES_ROOT`, refuses `POST /api/fs/write-text` to those files with HTTP 403 across both SSH modes (without dialing SSH), marks those text previews `readOnly: true` from the same routing decision so the workspace preview editor hides Edit and ignores the edit hotkey, and returns HTTP 404 directly for genuinely missing skills under managed SSH. | Verify with upstream `tests/hermes_cli/test_web_server_fs_ssh_host_files.py`, `make hermes-ui-test` (`preview-file-readonly.test.tsx`), and `tests/hermes_build.py`. Drop on next release upgrade; already in `W3-3` on `origin/main`. |
+| `0015-skills-config-category-cancel` | Excludes `ESSENTIAL_SKILLS` from configurable category membership (omitting essential-only categories) and skips unchanged categories in `hermes_cli/skills_config.py::_toggle_by_category()` so pressing Escape or toggling an unrelated category preserves individually disabled skills in untouched mixed categories while allowing categories with essential skills to be disabled and re-enabled. | Verify with upstream `tests/hermes_cli/test_skills_config.py` and `tests/hermes_build.py`. Drop on next release upgrade; already in `W4-6` on `origin/main`. |
 
 ### Managed container config and executor packaging
 
@@ -578,7 +572,7 @@ merge order in the
 | `W4-3` | `feat/messaging-connectors` | Adds Matrix card settings, Signal attachment and voice note handling, Google Chat audio detection, and an opt-in SimpleX transfer directory (`platforms.simplex.extra.files_folder`). |
 | `W4-4` | `feat/voice-stt-tts` | Controls audio paths in transcripts, handles MP3 fallback, adds `voice.spoken_acks` and `voice.cap_spoken_replies` conversation options, uses CommonMark fenced-code speech chunking, preserves stored JSON media during bare-path extraction, and restores voice delivery only when all selected audio files qualify. |
 | `W4-5` | `feat/tool-call-approval-hardening` | Blocks dispatch after hook failures and applies guardian policy to scheduled jobs, including the script supplied to the gateway browser harness. |
-| `W4-6` | `fix/general-bugfixes` | Validates Matrix encryption and session settings, records saved manual cron report paths in the execution ledger (including external-worker runs), repairs mixed-case screenshot media tags, filters unsupported platform extras during PM baseline gap refreshes, and fixes browser retirement, desktop control, SSH file inspection and cleanup, saved gateway removal, and live voice ownership. |
+| `W4-6` | `fix/general-bugfixes` | Validates Matrix encryption and session settings, records saved manual cron report paths in the execution ledger (including external-worker runs), repairs mixed-case screenshot media tags, filters unsupported platform extras during PM baseline gap refreshes, preserves mixed categories on `hermes skills config` cancel and unrelated category toggles, and fixes browser retirement, desktop control, SSH file inspection and cleanup, saved gateway removal, and live voice ownership. |
 | Deferred | `upstream-pr/webapp-content-privacy` | Design only. Private Hermes retains its downstream content, raster-proxy, and consent patches (`0008`-`0010`). |
 
 WebApp content privacy (`deferred-webapp-content-privacy.md`) is not

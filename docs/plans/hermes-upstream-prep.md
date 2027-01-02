@@ -115,10 +115,10 @@ Update this table in place as each phase and branch completes.
 | `W4-3` Messaging connectors | `feat/messaging-connectors` | `6f45ed3342` | `746e3b1a76` | 22 checks (0 blocking), 55 Python tests (`main/W4-3.log`), and Desktop `tsc` (`main/combined-main.log`) | `W4-3-messaging-connectors.md` | Reviewed | Done |
 | `W4-4` Voice STT and TTS delivery | `feat/voice-stt-tts` | `6f45ed3342` | `2eaad023a7` | 22 checks (0 blocking), 155 Python tests (12 skipped; `main/W4-4.log` on tree-identical `fbeaf418ac`), Desktop `tsc`, and 11 voice Vitest suites totaling 157 passed (`main/W4-4-desktop.log`) | `W4-4-voice-stt-tts.md` | Reviewed | Done |
 | `W4-5` Tool-call and cron approval hardening | `feat/tool-call-approval-hardening` | `6f45ed3342` | `1d341654ad` | 22 checks (0 blocking) and 44 approval and hook Python tests (`main/W4-5.log`) | `W4-5-tool-call-approval-hardening.md` | Reviewed | Done |
-| `W4-6` General bug fixes | `fix/general-bugfixes` | `6f45ed3342` | `1d1bd9a8dc` | 23 checks (0 blocking), 253 Python tests (10 skipped; `main/W4-6.log`), Desktop `tsc`, and 8 voice live-grant and routing Vitest tests (`main/combined-main.log`) | `W4-6-general-bugfixes.md` | Reviewed | Done |
+| `W4-6` General bug fixes | `fix/general-bugfixes` | `6f45ed3342` | `5392b5389b` | 23 checks (0 blocking, 0 advisory), 253 Python tests (10 skipped; `main/W4-6.log`) plus `test_skills_config.py` (13 passed), Desktop `tsc`, and 8 voice live-grant and routing Vitest tests (`main/combined-main.log`) | `W4-6-general-bugfixes.md` | Reviewed | Done |
 | Phase 2: Combined replay | `stack-patches/v1.1.1/combined` | `4f19896848` | `6322613102` | 24 checks (1 skipped), combined W3-1, W3-3, and W4-5 Python suites (including `browser_exec` cron `always_llm` guardian probe, edit-approval, attachments, and contract tests), full Desktop `tsc` and Vitest (`make hermes-ui-test`, 31 files, 614 tests), and prior full-tree 7,100 Python, 641 Desktop, and 16 `ui-tui` baseline | n/a | Reviewed | Done |
 | Pause: Private Hermes v1.1.1 | Candidate export and downstream patches | `4f19896848` | `0001`-`0004` and `0008`-`0010` (`0011`-`0014` dropped) | All seven patches apply in order; cross-engine qualification passed on macOS Docker Desktop ARM64, Debian 13 ARM64 native Linux Docker, and Debian 13 ARM64 rootless Podman | n/a | Reviewed | Done |
-| Phase 3: Rebase for submission | `W1-1` through `W4-6` | `6f45ed3342` (`origin/main`) | Pre-hotfix temporary combined merge `a3a6d57736` (removed after check; `W3-3` later advanced with `0014` host-profile read routing); `stack-patches/v1.1.1/combined` untouched at `6322613102` | 24 checks (1 skipped, 0 blocking, 2 advisory), 621 combined Python tests across two batches (10 skipped, zero-diff OpenRPC contracts, prompt surface, ledger, docs drift), Desktop and Electron `tsc` (0 errors), 22 combined Vitest files (615 passed, 4 skipped), and 11 `W4-4` voice Vitest files (157 passed); `main/combined-main.log` and `main/W4-4-desktop.log` | All 17 drafts refreshed | Reviewed | Done |
+| Phase 3: Rebase for submission | `W1-1` through `W4-6` | `6f45ed3342` (`origin/main`) | Pre-hotfix temporary combined merge `a3a6d57736` (removed after check; `W3-3` later advanced with `0014` host-profile read routing and `W4-6` with `0015` skills-config category cancel); `stack-patches/v1.1.1/combined` untouched at `6322613102` | 24 checks (1 skipped, 0 blocking, 2 advisory), 621 combined Python tests across two batches (10 skipped, zero-diff OpenRPC contracts, prompt surface, ledger, docs drift), Desktop and Electron `tsc` (0 errors), 22 combined Vitest files (615 passed, 4 skipped), and 11 `W4-4` voice Vitest files (157 passed); `main/combined-main.log` and `main/W4-4-desktop.log` | All 17 drafts refreshed | Reviewed | Done |
 
 #### Open findings and next action
 
@@ -128,9 +128,11 @@ Update this table in place as each phase and branch completes.
   `components/hermes/patches/0001-upstream-candidates.patch` are unchanged.
   Temporary combined merge `a3a6d57736` verified the Stage 2 rebase across all
   17 waves before `W3-3` advanced with the post-Stage-2 `0014` host-profile
-  read-routing hotfix below (only `W1-2` commit 3 conflict-marker cleanup and
-  `W4-1` and `W4-4` commit-message cleanups followed `a3a6d57736` on the other
-  branches, each verified zero-diff on its branch tree).
+  read-routing hotfix and `W4-6` advanced with the post-Stage-2 `0015`
+  skills-config category-cancel hotfix below (only `W1-2` commit 3
+  conflict-marker cleanup and `W4-1` and `W4-4` commit-message cleanups
+  followed `a3a6d57736` on the other branches, each verified zero-diff on its
+  branch tree).
 - Evidence lives in `upstream_work/wave-rebase-evidence/v1.1.1/` and
   `upstream_work/wave-rebase-evidence/main/`.
 - Standalone upstream candidates added after Stage 2 (outside the 17 active
@@ -146,8 +148,8 @@ Update this table in place as each phase and branch completes.
     `related`, `entities`, and link-list filtering.
   - `components/hermes/patches/0013-blocked-page-auth-wall.patch`: adds a
     manual auth-wall-redirect check to `blocked-page-recovery/SKILL.md`.
-- Synced wave hotfix added after Stage 2 (already committed on its owning wave
-  branch on `origin/main`; fold and drop on next release upgrade when
+- Synced wave hotfixes added after Stage 2 (already committed on their owning
+  wave branches on `origin/main`; fold and drop on next release upgrade when
   `0001-upstream-candidates.patch` is re-exported):
   - `components/hermes/patches/0014-ssh-host-profile-files.patch` (`W3-3`
     `feat/ssh-executor-isolation` commit `c3c6f58980`): routes read-only
@@ -160,6 +162,13 @@ Update this table in place as each phase and branch completes.
     403 across both stock and managed SSH (without dialing SSH), and marks
     those text previews `readOnly: true` from the same routing decision so the
     workspace preview editor hides Edit.
+  - `components/hermes/patches/0015-skills-config-category-cancel.patch` (`W4-6`
+    `fix/general-bugfixes` commit `5392b5389b`): excludes `ESSENTIAL_SKILLS`
+    from configurable category membership and skips unchanged categories in
+    `hermes_cli/skills_config.py::_toggle_by_category()` so pressing Escape or
+    toggling an unrelated category preserves individually disabled skills in
+    untouched mixed categories while allowing categories with essential skills
+    to be disabled and re-enabled.
 - Next operator action: review the push command and push the refreshed wave
   branches to `fork` when ready to open upstream PRs (do not push or open PRs
   without explicit operator authorization). `ui-tui` `tsc` and Vitest were not

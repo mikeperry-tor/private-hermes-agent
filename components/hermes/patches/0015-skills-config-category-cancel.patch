@@ -1,0 +1,38 @@
+diff --git a/hermes_cli/skills_config.py b/hermes_cli/skills_config.py
+index 1d1dabf142..5eb5ee47ca 100644
+--- a/hermes_cli/skills_config.py
++++ b/hermes_cli/skills_config.py
+@@ -90,19 +90,28 @@ def _select_platform() -> Optional[str]:
+ 
+ 
+ def _toggle_by_category(skills: list[dict], disabled: set[str]) -> set[str]:
+-    """Toggle all skills in a category at once."""
++    """Toggle all configurable skills in a category at once."""
++    from agent.skill_utils import ESSENTIAL_SKILLS
+     from hermes_cli.curses_ui import curses_checklist
+     categories = _get_categories(skills)
+-    cat_skills = [{s["name"] for s in skills if (s["category"] or "uncategorized") == cat}
+-                  for cat in categories]
+-    cat_labels = [f"{cat} ({len(names)} skills)" for cat, names in zip(categories, cat_skills)]
+-    # A category is "enabled" (checked) when NOT all its skills are disabled
++    configurable = [
++        (cat, names)
++        for cat in categories
++        if (names := {s["name"] for s in skills if (s["category"] or "uncategorized") == cat} - ESSENTIAL_SKILLS)
++    ]
++    if not configurable:
++        return set(disabled)
++    cat_skills = [names for _, names in configurable]
++    cat_labels = [f"{cat} ({len(names)} skills)" for cat, names in configurable]
++    # A category is "enabled" (checked) when NOT all its configurable skills are disabled
+     pre_selected = {i for i, names in enumerate(cat_skills)
+                     if not all(s in disabled for s in names)}
+     chosen = curses_checklist("Categories — toggle entire categories",
+                               cat_labels, pre_selected, cancel_returns=pre_selected)
+     new_disabled = set(disabled)
+     for i, names in enumerate(cat_skills):
++        if (i in chosen) == (i in pre_selected):
++            continue
+         if i in chosen:
+             new_disabled -= names  # category enabled → remove from disabled
+         else:
